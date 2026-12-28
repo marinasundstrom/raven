@@ -161,16 +161,24 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundMemberAccessExpression memberAccessExpression:
-                EmitMemberAccessExpression(memberAccessExpression);
+                var discard = !_preserveResult && ReferenceEquals(expression, _expression);
+                MemberAccessEmission.Read(this, memberAccessExpression.Receiver, memberAccessExpression.Member, discard);
+                if (discard)
+                    info = EmitInfo.None;
                 break;
 
             case BoundPointerMemberAccessExpression pointerMemberAccess:
-                info = EmitPointerMemberAccessExpression(pointerMemberAccess, context);
+                info = MemberAccessEmission.ReadPointer(this, pointerMemberAccess);
                 break;
 
-
             case BoundConditionalAccessExpression conditionalAccess:
-                EmitConditionalAccessExpression(conditionalAccess, context);
+                ConditionalAccessEmission.EmitAccess(this, conditionalAccess, _preserveResult);
+                if (!_preserveResult)
+                    info = EmitInfo.None;
+                break;
+
+            case BoundConditionalReceiverExpression:
+                ConditionalAccessEmission.ReadReceiver(this);
                 break;
 
             case BoundCarrierConditionalAccessExpression carrier:
@@ -178,7 +186,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundInvocationExpression invocationExpression:
-                EmitInvocationExpression(invocationExpression);
+                InvocationEmission.Emit(this, invocationExpression, receiverAlreadyLoaded: false, _preserveResult);
                 if (invocationExpression.Type.SpecialType == SpecialType.System_Void ||
                     !_preserveResult && invocationExpression.Type.SpecialType == SpecialType.System_Unit)
                     info = EmitInfo.None;
@@ -1124,209 +1132,6 @@ internal partial class ExpressionGenerator : Generator
         return MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol);
     }
 
-    private void EmitMemberAccessExpression(BoundMemberAccessExpression memberAccessExpression, bool receiverAlreadyLoaded = false)
-    {
-        var symbol = memberAccessExpression.Symbol;
-        var receiver = memberAccessExpression.Receiver;
-
-        switch (symbol)
-        {
-            case StructuralFunctionPropertySymbol functionProperty:
-                var functionReceiver = ILGenerator.DeclareLocal(ResolveClrType(receiver.Type));
-                if (!receiverAlreadyLoaded)
-                    EmitExpression(receiver);
-                ILGenerator.Emit(OpCodes.Stloc, functionReceiver);
-                ILGenerator.Emit(OpCodes.Call, GetMethodInfo(functionProperty.Binding.CurrentGetter));
-                ILGenerator.Emit(OpCodes.Ldloc, functionReceiver);
-                if (receiver.Type is TypeParameterSymbol || receiver.Type.IsValueType)
-                    ILGenerator.Emit(OpCodes.Box, ResolveClrType(receiver.Type));
-                ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(functionProperty.Binding.Resolver));
-                if (ShouldDiscardCurrentResult(memberAccessExpression))
-                    ILGenerator.Emit(OpCodes.Pop);
-                break;
-            case PropertySymbol propertySymbol:
-                PropertyAccessEmission.Read(this, propertySymbol, receiver, receiverAlreadyLoaded,
-                    ShouldDiscardCurrentResult(memberAccessExpression));
-                break;
-
-            case FieldSymbol fieldSymbol:
-                FieldAccessEmission.ReadMember(this, receiver, fieldSymbol, receiverAlreadyLoaded,
-                    ShouldDiscardCurrentResult(memberAccessExpression));
-                break;
-
-            default:
-                throw new Exception($"Unsupported member access: {memberAccessExpression}");
-        }
-    }
-
-    private EmitInfo EmitPointerMemberAccessExpression(BoundPointerMemberAccessExpression expr, EmitContext context)
-    {
-        // Pointer member access `x->A` is conceptually `(*x).A`.
-        // For reads, we can reuse the normal member-access pipeline by binding the receiver as a dereference.
-        // For writes, the assignment path should request an address; address emission is handled in TryEmitAddress.
-
-        BoundExpression derefReceiver;
-        if (expr.PointerReceiver.Type is PointerTypeSymbol ptr)
-            derefReceiver = new BoundDereferenceExpression(expr.PointerReceiver, ptr.PointedAtType);
-        else
-            derefReceiver = new BoundDereferenceExpression(expr.PointerReceiver, expr.Member.ContainingType ?? expr.Type);
-
-        // Fast-path for fields (common in unsafe structs) to avoid any accidental copies.
-        if (expr.Member is FieldSymbol field)
-            return FieldAccessEmission.Read(this, derefReceiver, field);
-
-        // Fallback: reuse the existing member access emission.
-        var memberAccess = new BoundMemberAccessExpression(derefReceiver, expr.Member, expr.Reason);
-        EmitMemberAccessExpression(memberAccess);
-        return EmitInfo.ForValue();
-    }
-
-    private void EmitConditionalAccessExpression(BoundConditionalAccessExpression conditional, EmitContext context, bool receiverAlreadyLoaded = false)
-    {
-        var receiverType = conditional.Receiver.Type;
-        var isNullableValue = receiverType.IsNullable && receiverType.IsValueType;
-
-        var receiverClrType = ResolveClrType(receiverType);
-        var local = ILGenerator.DeclareLocal(receiverClrType);
-
-        if (!receiverAlreadyLoaded)
-            EmitExpression(conditional.Receiver);
-        ILGenerator.Emit(OpCodes.Stloc, local);
-
-        var whenNullLabel = ILGenerator.DefineLabel();
-        var endLabel = ILGenerator.DefineLabel();
-
-        if (!_preserveResult)
-        {
-            if (isNullableValue)
-            {
-                ILGenerator.Emit(OpCodes.Ldloca, local);
-                var hasValue = GetNullableHasValueGetter(receiverClrType);
-                ILGenerator.Emit(OpCodes.Call, hasValue);
-                ILGenerator.Emit(OpCodes.Brfalse, endLabel);
-
-                ILGenerator.Emit(OpCodes.Ldloca, local);
-                var getValueOrDefault = GetNullableGetValueOrDefault(receiverClrType);
-                ILGenerator.Emit(OpCodes.Call, getValueOrDefault);
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Ldloc, local);
-                ILGenerator.Emit(OpCodes.Brfalse, endLabel);
-                ILGenerator.Emit(OpCodes.Ldloc, local);
-            }
-
-            EmitWhenNotNull(conditional.WhenNotNull);
-
-            // A nested conditional access already discards its own result on the taken path.
-            if (conditional.WhenNotNull is not BoundConditionalAccessExpression &&
-                conditional.WhenNotNull.Type.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit)
-                ILGenerator.Emit(OpCodes.Pop);
-
-            ILGenerator.MarkLabel(endLabel);
-            MethodBodyGenerator.EmitDebugNop();
-            return;
-        }
-
-        if (isNullableValue)
-        {
-            ILGenerator.Emit(OpCodes.Ldloca, local);
-            var hasValue = GetNullableHasValueGetter(receiverClrType);
-            ILGenerator.Emit(OpCodes.Call, hasValue);
-            ILGenerator.Emit(OpCodes.Brfalse, whenNullLabel);
-
-            ILGenerator.Emit(OpCodes.Ldloca, local);
-            var getValueOrDefault = GetNullableGetValueOrDefault(receiverClrType);
-            ILGenerator.Emit(OpCodes.Call, getValueOrDefault);
-        }
-        else
-        {
-            ILGenerator.Emit(OpCodes.Ldloc, local);
-            ILGenerator.Emit(OpCodes.Brfalse, whenNullLabel);
-            ILGenerator.Emit(OpCodes.Ldloc, local);
-        }
-
-        EmitWhenNotNull(conditional.WhenNotNull);
-
-        if (conditional.Type is NullableTypeSymbol nullableResult &&
-            nullableResult.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-        {
-            var whenNotNullType = conditional.WhenNotNull.Type;
-
-            // normalize: if WhenNotNull is a literal type, unwrap like you do in patterns
-            whenNotNullType = whenNotNullType?.UnwrapLiteralType();
-
-            if (whenNotNullType is not null &&
-                SymbolEqualityComparer.Default.Equals(whenNotNullType, nullableResult.UnderlyingType))
-            {
-                var nullableClr = ResolveClrType(conditional.Type);                // Nullable<T>
-                var underlyingClr = ResolveClrType(nullableResult.UnderlyingType); // T
-
-                var ctor = GetNullableConstructor(nullableClr, underlyingClr);
-
-                ILGenerator.Emit(OpCodes.Newobj, ctor); // stack: Nullable<T>
-            }
-        }
-
-        ILGenerator.Emit(OpCodes.Br, endLabel);
-
-        ILGenerator.MarkLabel(whenNullLabel);
-        EmitDefaultValue(conditional.Type);
-
-        ILGenerator.MarkLabel(endLabel);
-    }
-
-    private void EmitWhenNotNull(BoundExpression expression)
-    {
-        // The null test left the unwrapped root receiver on the stack. Walk the
-        // access spine so each intermediate receiver is evaluated exactly once.
-        if (expression is BoundConditionalReceiverExpression)
-            return;
-
-        switch (expression)
-        {
-            case BoundMemberAccessExpression memberAccess:
-                if (memberAccess.Receiver is not null)
-                    EmitWhenNotNull(memberAccess.Receiver);
-                EmitMemberAccessExpression(memberAccess, receiverAlreadyLoaded: true);
-                break;
-            case BoundInvocationExpression invocation:
-                // Extension lowering moves the receiver into the first argument.
-                // Its member/invocation spine still belongs to this conditional
-                // branch and must run before the call consumes that argument.
-                var invocationReceiver = invocation.ExtensionReceiver ?? invocation.Receiver;
-                if (invocationReceiver is null && invocation.Method.IsExtensionMethod)
-                    invocationReceiver = invocation.Arguments.FirstOrDefault();
-                if (invocationReceiver is not null)
-                    EmitWhenNotNull(invocationReceiver);
-                EmitInvocationExpression(invocation, receiverAlreadyLoaded: true);
-                break;
-            case BoundArrayAccessExpression arrayAccess:
-                EmitWhenNotNull(arrayAccess.Receiver);
-                ArrayAccessEmission.Read(this, arrayAccess, receiverAlreadyLoaded: true);
-                break;
-            case BoundIndexerAccessExpression indexerAccess:
-                EmitWhenNotNull(indexerAccess.Receiver);
-                PropertyAccessEmission.EmitIndexer(this, indexerAccess, null, receiverAlreadyLoaded: true);
-                break;
-            case BoundConversionExpression conversion:
-                EmitWhenNotNull(conversion.Expression);
-                EmitConversion(conversion.Expression.Type, conversion.Type, conversion.Conversion, conversion.IsChecked);
-                break;
-            case BoundDereferenceExpression dereference:
-                EmitWhenNotNull(dereference.Reference);
-                IndirectAccessEmission.Load(this, dereference.ElementType);
-                break;
-            case BoundConditionalAccessExpression conditional:
-                EmitWhenNotNull(conditional.Receiver);
-                EmitConditionalAccessExpression(conditional, EmitContext.Value, receiverAlreadyLoaded: true);
-                break;
-            default:
-                EmitExpression(expression);
-                break;
-        }
-    }
-
     internal MethodInfo ResolveBaseCall(MethodSymbol method, MethodInfo target)
     {
         if (!method.IsVirtual && !method.IsOverride && !method.IsAbstract)
@@ -1365,12 +1170,6 @@ internal partial class ExpressionGenerator : Generator
             _preserveResult = saved;
         }
     }
-
-    private bool ShouldDiscardCurrentResult(BoundExpression expression)
-        => !_preserveResult && ReferenceEquals(expression, _expression);
-
-    private void EmitInvocationExpression(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
-        => InvocationEmission.Emit(this, invocationExpression, receiverAlreadyLoaded, _preserveResult);
 
     /// <summary>
     /// Emit a value required for call: always preserve result (for receivers and normal arguments).

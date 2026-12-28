@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET member and conditional access emission (2026-12-28)
+
+`MemberAccessEmission` dispatches structural function properties, ordinary
+properties and fields. Pointer reads use the dereferenced receiver directly
+without constructing a second member node. `ConditionalAccessEmission`
+saves the receiver once and supplies it to the ordinary expression and
+statement emitters through the enclosing generator scope. This replaces
+the separate recursive dispatcher for each possible continuation shape.
+
+All four new cases previously failed to emit a conditional receiver after
+invocation lowering introduced a block. The C# tests check skipped and
+taken paths, evaluation order, value and discard contexts, nested calls,
+spreads, comprehensions and explicit block arguments. The portable
+carrier path for Optional and Result remains separate.
+
+Follow-up: audit the receiver-already-loaded parameters on call, field,
+indexer and property helpers now that conditional access uses normal
+receiver emission.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 584
+focused and 7,673 parity tests by name. Both Raven assemblies passed
+IL verification and replaced the member and conditional access helpers.
+Native neoCLR was not run.
+
 ## Port .NET binary operations and lifted comparisons (2026-12-28)
 
 `BinaryOperationEmission` selects primitive instructions, constrained

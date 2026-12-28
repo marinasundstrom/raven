@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET emission of conditional calls such as `receiver?.Read([...items])`
+  with spread, comprehension or block arguments. A null receiver skips
+  argument evaluation.
+
 - Fixed overloaded `==` and `!=` on nullable value types. Operators that
   explicitly accept nullable operands now receive nulls directly.
 

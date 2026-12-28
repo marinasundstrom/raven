@@ -1,0 +1,49 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MemberAccessEmission {
+    internal static func Read(host: ExpressionGenerator, receiver: BoundExpression?, member: Symbol, discard: bool) {
+        match member {
+            StructuralFunctionPropertySymbol property => {
+                let instance = receiver!
+                let type = instance.Type!
+                let clr = host.ResolveClrType(type)
+                host.EmitPreservedValue(instance)
+                let local = AssignmentEmission.Save(host, clr)
+                let il = host.ILGenerator
+                il.Emit(OpCodes.Call, host.GetMethodInfo(property.Binding.CurrentGetter))
+                il.Emit(OpCodes.Ldloc, local)
+                if type is TypeParameterSymbol || type.IsValueType {
+                    il.Emit(OpCodes.Box, clr)
+                }
+                il.Emit(OpCodes.Callvirt, host.GetMethodInfo(property.Binding.Resolver))
+                if discard {
+                    il.Emit(OpCodes.Pop)
+                }
+            }
+            PropertySymbol property => PropertyAccessEmission.Read(host, property, receiver, false, discard)
+            FieldSymbol @field => FieldAccessEmission.ReadMember(host, receiver, @field, false, discard)
+            _ => throw InvalidOperationException("Unsupported member access: ${member}")
+        }
+    }
+
+    internal static func ReadPointer(host: ExpressionGenerator, access: BoundPointerMemberAccessExpression) -> EmitInfo {
+        // Read x->A as (*x).A without copying the struct or synthesizing a member node.
+        let type = if let pointer: PointerTypeSymbol = access.PointerReceiver.Type {
+            pointer.PointedAtType
+        } else {
+            access.Member.ContainingType ?? access.Type!
+        }
+        let receiver = BoundDereferenceExpression(access.PointerReceiver, type)
+        if let @field: FieldSymbol = access.Member {
+            return FieldAccessEmission.Read(host, receiver, @field)
+        }
+
+        Read(host, receiver, access.Member, discard: false)
+        return EmitInfo.ForValue()
+    }
+}

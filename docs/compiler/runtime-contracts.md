@@ -220,7 +220,14 @@ member only on success. Each failure converts its original payload to the
 shared interface through the ordinary propagation conversion service.
 See the [native fixture](../../test/fixtures/neoclr/mixed-error-chain/README.md).
 
-## Discarded conditional calls (.NET)
+## Conditional calls (.NET)
+
+Evaluate the receiver once and save it in a local. Only the non-null
+branch can read this local through its conditional receiver. Nested
+accesses use the nearest enclosing branch. This lets ordinary expression
+emission handle lowered blocks, including temporary variables for
+arguments, without keeping the receiver on the evaluation stack across
+enumerator cleanup. A null receiver skips all argument evaluation.
 
 When a conditional access chain is a statement, the .NET emitter discards
 a returned value once on the path that invokes the final member. A void
@@ -8828,8 +8835,8 @@ See [native validation](neoclr-cli-bridge.md#constrained-receiver-storage-2026-1
 ### Ordinary and extension arguments (.NET only)
 
 An extension receiver supplies the first parameter of the static method.
-It can arrive separately, as the first lowered argument, or already on
-the evaluation stack after conditional access. A static type qualifier
+It can arrive separately or as the first lowered argument. Conditional
+access supplies it from the saved receiver. A static type qualifier
 contributes no runtime value. Explicit static calls supply the receiver
 as an ordinary argument. If conditional access short-circuits, the
 remaining arguments must not run.
