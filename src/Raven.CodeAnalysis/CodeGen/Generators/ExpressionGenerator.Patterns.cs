@@ -4,7 +4,7 @@ namespace Raven.CodeAnalysis.CodeGen;
 
 internal partial class ExpressionGenerator
 {
-    private void EmitIsPatternExpression(BoundIsPatternExpression e, EmitContext context)
+    private void EmitIsPatternExpression(BoundIsPatternExpression e)
     {
         EmitExpression(e.Expression);
 

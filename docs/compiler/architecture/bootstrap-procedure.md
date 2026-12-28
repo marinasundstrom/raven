@@ -981,6 +981,23 @@ return type. Keep both declarations unchanged throughout the two passes.
    payloads on both hosts. Include `MethodBodyExitTests` and compare
    individual test names as well as counts.
 
+### Testing the .NET expression generator
+
+Replace both `Generators/ExpressionGenerator.cs` and
+`Generators/ExpressionGenerator.Patterns.cs` with the single Raven
+`Generators/ExpressionGenerator.rvn`. Compile it alongside the expression
+helpers and `StatementValueEmission`. Check the rebuilt host forwards
+`ExpressionGenerator`, constructs it and calls `EmitExpression`. Within
+the Raven assembly check that `StatementValueEmission` calls `Emit2`
+on the local type. Calls to the virtual `Emit` can reference the base slot.
+
+Verify the image against the rebuilt host, then compile the same sources
+with that hybrid compiler and verify the second image. Exercise grouped
+and discarded assignments, required match results, addressable operands,
+async and iterator base calls, collection spreads and nullable coalescing
+with the same C# cases on all three hosts. Track which other generators
+are still supplied by the seed when reporting the result.
+
 ### Generated symbol partials
 
 Keep concrete symbol visitor dispatch generated in both implementations. For symbols

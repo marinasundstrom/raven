@@ -130,6 +130,9 @@ public class CheckedMutationTests
     [Theory]
     [InlineData("checked(x++)", 42)]
     [InlineData("unchecked(x++)", 1)]
+    [InlineData("(((checked(x++))))", 42)]
+    [InlineData("(((unchecked(x++))))", 1)]
+    [Trait("Target", "DotNet")]
     public void DiscardedPostfixUsesInstanceOperator(string expression, int expected)
     {
         using var loaded = Load($$"""

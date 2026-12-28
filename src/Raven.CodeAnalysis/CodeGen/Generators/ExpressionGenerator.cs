@@ -1,13 +1,7 @@
 using System;
-using System.Collections;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Globalization;
-using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
-using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.CodeGen.DebugUtils;
@@ -15,22 +9,21 @@ using static Raven.CodeAnalysis.CodeGen.ValueConversionEmission;
 
 namespace Raven.CodeAnalysis.CodeGen;
 
-internal partial class ExpressionGenerator : Generator
+internal partial class ExpressionGenerator(Generator parent, BoundExpression root, EmitContext initialContext) : Generator(parent)
 {
-    private readonly BoundExpression _expression;
-    private bool _preserveResult;
-    private readonly EmitContext _rootContext;
+    private readonly BoundExpression _expression = Unwrap(root);
+    private bool _preserveResult = initialContext.ResultKind == EmitResultKind.Value;
 
     public ExpressionGenerator(Generator parent, BoundExpression expression, bool preserveResult = true)
         : this(parent, expression, preserveResult ? EmitContext.Value : EmitContext.None)
     {
     }
 
-    public ExpressionGenerator(Generator parent, BoundExpression expression, EmitContext context) : base(parent)
+    private static BoundExpression Unwrap(BoundExpression expression)
     {
-        _expression = expression;
-        _rootContext = context;
-        _preserveResult = context.ResultKind == EmitResultKind.Value;
+        while (expression is BoundParenthesizedExpression grouped)
+            expression = grouped.Expression;
+        return expression;
     }
 
     public override void Emit()
@@ -40,9 +33,6 @@ internal partial class ExpressionGenerator : Generator
 
     public EmitInfo Emit2()
     {
-        if (_expression is BoundParenthesizedExpression parenthesized)
-            return new ExpressionGenerator(this, parenthesized.Expression, _rootContext).Emit2();
-
         if (!_preserveResult && _expression is BoundAssignmentExpression assignmentExpression)
         {
             AssignmentEmission.Emit(this, assignmentExpression, preserveResult: false);
@@ -176,8 +166,8 @@ internal partial class ExpressionGenerator : Generator
 
             case BoundInvocationExpression invocationExpression:
                 InvocationEmission.Emit(this, invocationExpression, receiverAlreadyLoaded: false, _preserveResult);
-                if (invocationExpression.Type.SpecialType == SpecialType.System_Void ||
-                    !_preserveResult && invocationExpression.Type.SpecialType == SpecialType.System_Unit)
+                var result = invocationExpression.Type!.SpecialType;
+                if (result == SpecialType.System_Void || !_preserveResult && result == SpecialType.System_Unit)
                     info = EmitInfo.None;
                 break;
 
@@ -186,7 +176,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundDefaultValueExpression defaultValueExpression:
-                EmitDefaultValue(defaultValueExpression.Type);
+                EmitDefaultValue(defaultValueExpression.Type!);
                 break;
 
             case BoundParenthesizedExpression parenthesized:
@@ -258,7 +248,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundIsPatternExpression isPatternExpression:
-                EmitIsPatternExpression(isPatternExpression, context);
+                EmitIsPatternExpression(isPatternExpression);
                 break;
 
             case BoundSelfExpression selfExpression:
@@ -278,16 +268,17 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundTypeExpression typeExpression:
-                ConversionExpressionEmission.TryEmitEmptyCase(this, typeExpression.Type);
+                ConversionExpressionEmission.TryEmitEmptyCase(this, typeExpression.TypeSymbol);
                 break;
 
             case BoundUnionCaseExpression unionCaseExpression:
                 ConversionExpressionEmission.EmitCase(this, unionCaseExpression);
                 break;
 
-            case BoundUnitExpression unitExpression:
-                EmitUnitExpression(unitExpression);
-                if (!_preserveResult)
+            case BoundUnitExpression:
+                if (_preserveResult)
+                    EmitUnitValue();
+                else
                     info = EmitInfo.None;
                 break;
 
@@ -312,7 +303,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundRequiredResultExpression requiredResultExpression:
-                EmitRequiredResultExpression(requiredResultExpression);
+                EmitPreservedValue(requiredResultExpression.Operand);
                 break;
 
             case BoundThrowExpression throwExpression:
@@ -338,22 +329,6 @@ internal partial class ExpressionGenerator : Generator
         return info;
     }
 
-    private void EmitRequiredResultExpression(BoundRequiredResultExpression e)
-    {
-        // RequiredResult means: this expression must materialize a value,
-        // regardless of the surrounding discard context.
-        var saved = _preserveResult;
-        _preserveResult = true;
-        try
-        {
-            EmitExpression(e.Operand);
-        }
-        finally
-        {
-            _preserveResult = saved;
-        }
-    }
-
     private void EmitBaseExpression(BoundBaseExpression baseExpression)
     {
         if (baseExpression.Receiver is { } receiver)
@@ -370,13 +345,8 @@ internal partial class ExpressionGenerator : Generator
 
     private void EmitErrorExpression(BoundErrorExpression errorExpression)
     {
-        if (!_preserveResult)
-            return;
-
-        if (errorExpression.Type.SpecialType == SpecialType.System_Void)
-            return;
-
-        EmitDefaultValue(errorExpression.Type);
+        if (_preserveResult && errorExpression.Type is { SpecialType: not SpecialType.System_Void } type)
+            EmitDefaultValue(type);
     }
 
     private void EmitThrowExpression(BoundThrowExpression throwExpression)
@@ -390,12 +360,6 @@ internal partial class ExpressionGenerator : Generator
     {
         var returnStatement = new BoundReturnStatement(returnExpression.Expression);
         new StatementGenerator(this, returnStatement).Emit();
-    }
-
-    private void EmitUnitExpression(BoundUnitExpression unitExpression)
-    {
-        if (_preserveResult)
-            EmitUnitValue();
     }
 
     internal void EmitPatternAssignment(BoundPattern? pattern, IILocal valueLocal, TypeSymbol valueType)

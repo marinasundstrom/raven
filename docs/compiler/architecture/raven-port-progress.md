@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the .NET expression dispatcher (2026-12-28)
+
+`Generators/ExpressionGenerator.rvn` combines the two C# partial files.
+The Raven match covers all 55 switch cases, including address requests,
+pattern dispatch and the fallback for an unlowered match. It delegates
+collection spreads, nullable coalescing and carrier access to their
+existing helpers. Base calls in async and iterator methods retain their
+bridge on the original declaring type.
+
+Both constructors unwrap grouped roots iteratively, avoiding a generator
+allocation for every nested pair of parentheses. A required result uses
+the existing helper that restores the surrounding discard mode in a
+`finally` block. Two shared runtime cases cover nested parentheses
+around discarded checked and unchecked postfix mutations.
+
+The C# reference, Raven hybrid and hybrid rebuild passed the same
+1,096 distinct focused and adjacent tests and 7,673 compiler parity
+tests on .NET 11. Both images passed IL verification. The host forwards
+the dispatcher to Raven, and Raven's statement value emitter calls its
+`Emit2`. This check retained the C# generator base, statement generator
+and method body generator. Native neoCLR execution was not tested.
+
 ## Port .NET async field tracing (2026-12-28)
 
 `AsyncInvestigationEmission` owns optional field tracing in C# and Raven.
