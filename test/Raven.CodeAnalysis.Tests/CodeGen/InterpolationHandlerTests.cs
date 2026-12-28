@@ -44,6 +44,15 @@ public class InterpolationHandlerTests
         Assert.Equal(expected, Run("let value = HandlerFixture.Choose(logger.GetEnabled(), \"x${logger.Next()}\")\n return \"${value}/${logger.Reads}\"", enabled));
 
     [Theory]
+    [InlineData(false, "1/1:/1")]
+    [InlineData(true, "1/1:x2/2")]
+    public void ParenthesizedInterpolationPreservesForwardingAndShortCircuiting(bool enabled, string expected) =>
+        Assert.Equal(expected, Run("""
+            let value = HandlerFixture.Choose(logger.GetEnabled(), (("x${logger.Next()}")))
+            return "${value}/${logger.Reads}"
+            """, enabled));
+
+    [Theory]
     [InlineData(true, "1/1:x2/2")]
     [InlineData(false, "1/1:/1")]
     public void ExtensionForwardsReceiver(bool enabled, string expected) =>

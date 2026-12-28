@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port call argument conversion (2026-12-28)
+
+`ArgumentConversion` maps arguments to parameters and fills omitted
+slots using the variadic, caller information and optional argument
+helpers. Ordinary arguments and receivers share conversions, null checks
+and by-reference handling. Only ordinary arguments replay lambdas and
+cache the chosen delegate for semantic queries. The block binder supplies
+the context for these operations through `ArgumentConversionServices`.
+
+Both versions inspect direct interpolation once per argument, skip
+nullable metadata lookup for known non-null inputs and reuse the mapping
+buffer for positional recovery. Two shared C# tests wrap an interpolation
+in nested parentheses. Both passed before extraction. They check that
+the forwarded argument runs once and only an enabled handler evaluates
+the interpolation hole.
+
+The .NET 11 C# reference, hybrid and rebuilt hybrid matched by name
+on 7,675 parity cases and 683 distinct focused, adjacent and nullability
+cases. Both Raven images passed IL verification. The host called Raven
+for argument and receiver conversion, and Raven called the ported
+argument mapper, caller information and variadic helpers. Coverage
+included neoCLR named argument semantics without native execution.
+
 ## Port variadic argument binding (2026-12-28)
 
 `ParamsArgumentBinding` first tries to convert a single unspread argument

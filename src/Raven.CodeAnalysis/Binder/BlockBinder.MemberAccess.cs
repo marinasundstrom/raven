@@ -1576,7 +1576,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 // Do not force the lambda into an arbitrary concrete delegate when overloads also
                 // include System.Delegate/MulticastDelegate handlers (e.g. ASP.NET MapGet with
                 // RequestDelegate + Delegate overloads). Let overload resolution choose first.
-                if (IsSystemDelegateLike(namedType))
+                if (OverloadSpecificity.IsSystemDelegateLike(namedType))
                     sawSystemDelegateLike = true;
             }
         }
