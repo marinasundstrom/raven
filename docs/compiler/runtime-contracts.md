@@ -8681,6 +8681,23 @@ call still returns a value when a generic return parameter is instantiated
 with unit, including an imported runtime representation of unit. Discarding
 that value and synthesizing unit after a void call are separate operations.
 
+### Constrained receiver storage (.NET only)
+
+When an interface constraint permits both classes and structs, a call on
+a generic local, by-value parameter or array element uses its storage.
+Two successive mutating calls on a struct must see the same value. A
+by-value parameter still owns its copy. A class receiver keeps its object
+identity. Writable `ref` and `out` aliases and defensive copies for `in`
+parameters retain their existing handling.
+
+For a vector element used as a constrained receiver, the CLI emitter
+uses a controlled-mutability address. This allows a call through an
+interface array backed by a more specific class array without authorizing
+replacement of the element. Ordinary writable element references retain
+the runtime array type check. The portable call planner already requests
+a local address for a constrained call. Its target capabilities still
+determine which receiver forms are supported.
+
 ### Ordinary and extension arguments (.NET only)
 
 An extension receiver supplies the first parameter of the static method.

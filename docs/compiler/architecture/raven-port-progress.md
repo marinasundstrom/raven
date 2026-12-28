@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET invocation dispatch and preserve generic receiver storage (2026-12-28)
+
+`InvocationEmission` coordinates closure loading, receiver evaluation,
+ordinary and extension calls, virtual and base dispatch, and handling of
+unit and never results. The separate call entry point used by loops
+does not adjust the result. `InvocationArgumentEmission` also handles
+omitted unit arguments and expanded params arrays. The host still owns
+general address emission and base method resolution.
+
+An interface constraint alone does not establish that a receiver is a
+value type. The original C# emitter spilled generic locals, by-value
+parameters and array elements into a new temporary on every call.
+Two calls to a struct counter returned 1 and 1 in all six Debug and
+Release cases. Both implementations now use the receiver's storage.
+The shared tests expect 1 and 2, check class identity and array mutation,
+and exercise a covariant reference array through an interface array.
+
+The .NET 11 C# host and both hybrids matched 420 focused tests and
+7,669 parity tests by name. Both hybrids used IL-verified Raven code
+for dispatch, invocation facts, arguments and array access. The first
+hybrid rebuilt those four helpers for the second run. The portable
+planner already takes a constrained local by address. Native neoCLR
+execution was outside this slice.
+
 ## Port .NET argument and extension call emission (2026-12-28)
 
 In each implementation, ordinary and extension calls now share

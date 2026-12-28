@@ -56,7 +56,79 @@ internal static class InvocationArgumentEmission {
         host.ILGenerator.Emit(OpCodes.Call, host.GetMethodInfo(target))
     }
 
-    internal static func TryEmitSpread(host: ExpressionGenerator, collection: BoundCollectionExpression, parameterType: TypeSymbol) -> bool {
+    internal static func EmitOrdinary(host: ExpressionGenerator, invocation: BoundInvocationExpression, target: MethodSymbol,
+        parameters: ImmutableArray<ParameterSymbol>, receiver: BoundExpression?) {
+        let arguments = InvocationFacts.Arguments(invocation)
+        if arguments.Count == 0 && parameters.Length == 1 && parameters[0].RefKind == RefKind.None &&
+            parameters[0].Type.SpecialType == SpecialType.System_Unit {
+            host.EmitUnitValue()
+            return
+        }
+
+        let expanded = arguments.Count > parameters.Length && parameters.Length > 0 && parameters[parameters.Length - 1].IsVarParams
+        if !expanded && arguments.Count != parameters.Length {
+            let shapes = string.Join(", ", arguments.Select(func(argument) => "${argument.GetType().Name}:${argument.Type}"))
+            throw InvalidOperationException(
+                "Invocation '${target}' argument count mismatch during emission. " +
+                "Arguments=${arguments.Count}, Parameters=${parameters.Length}, " +
+                "Receiver=${receiver}, ExtensionReceiver=${invocation.ExtensionReceiver}, " +
+                "ArgumentShapes=[${shapes}].")
+        }
+
+        let count = if expanded then parameters.Length - 1 else arguments.Count
+        for i in 0..count {
+            let parameter = parameters[i]
+            let argument: BoundExpression = arguments[i] else {
+                throw InvalidOperationException("Invocation '${target}' has a missing bound argument at index ${i} during emission.")
+            }
+
+            if parameter.IsVarParams && argument is BoundCollectionExpression collection &&
+                TryEmitSpread(host, collection, parameter.Type) {
+                continue
+            }
+
+            Emit(host, argument, parameter)
+        }
+
+        if expanded {
+            EmitExpanded(host, arguments, count, parameters[count].Type)
+        }
+    }
+
+    private static func EmitExpanded(host: ExpressionGenerator, arguments: IReadOnlyList<BoundExpression>, start: int, destination: TypeSymbol) {
+        let element = InvocationFacts.ParamsElement(destination)
+            ?? throw NotSupportedException("Expanded varargs emission requires a collection-typed params parameter.")
+        let il = host.ILGenerator
+        il.Emit(OpCodes.Ldc_I4, arguments.Count - start)
+        il.Emit(OpCodes.Newarr, host.ResolveClrType(element))
+
+        for i in start..arguments.Count {
+            let argument = arguments[i]
+            il.Emit(OpCodes.Dup)
+            il.Emit(OpCodes.Ldc_I4, i - start)
+            host.EmitRequiredValue(argument)
+            ConvertIfNeeded(host, argument.Type, element)
+            ArrayAccessEmission.Store(host, element)
+        }
+
+        ConvertIfNeeded(host, host.Compilation.CreateArrayTypeSymbol(element), destination)
+    }
+
+    private static func ConvertIfNeeded(host: ExpressionGenerator, source: TypeSymbol?, destination: TypeSymbol) {
+        let type: TypeSymbol = source else {
+            return
+        }
+        if SymbolEqualityComparer.Default.Equals(type, destination) {
+            return
+        }
+
+        let conversion = host.Compilation.ClassifyConversion(type, destination)
+        if conversion.Exists && !conversion.IsIdentity {
+            host.EmitConversion(type, destination, conversion)
+        }
+    }
+
+    private static func TryEmitSpread(host: ExpressionGenerator, collection: BoundCollectionExpression, parameterType: TypeSymbol) -> bool {
         let elements: IReadOnlyList<BoundExpression> = collection.Elements as IReadOnlyList<BoundExpression> ?? collection.Elements.ToArray()
         if elements.Count != 1 {
             return false
@@ -81,7 +153,7 @@ internal static class InvocationArgumentEmission {
         return true
     }
 
-    internal static func Emit(host: ExpressionGenerator, argument: BoundExpression, parameter: ParameterSymbol) {
+    private static func Emit(host: ExpressionGenerator, argument: BoundExpression, parameter: ParameterSymbol) {
         if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In {
             EmitAddress(host, argument)
             return

@@ -4437,7 +4437,7 @@ internal partial class ExpressionGenerator : Generator
         return null;
     }
 
-    private MethodInfo ResolveBaseCall(MethodSymbol method, MethodInfo target)
+    internal MethodInfo ResolveBaseCall(MethodSymbol method, MethodInfo target)
     {
         if (!method.IsVirtual && !method.IsOverride && !method.IsAbstract)
             return target;
@@ -4509,7 +4509,7 @@ internal partial class ExpressionGenerator : Generator
             : MethodSymbol.MethodKind == MethodKind.Constructor && owner is null or BoundSelfExpression));
     }
 
-    private bool TryEmitValueTypeReceiverAddress(BoundExpression? receiver, TypeSymbol? runtimeType, TypeSymbol? declaredType = null)
+    internal bool TryEmitValueTypeReceiverAddress(BoundExpression? receiver, TypeSymbol? runtimeType, TypeSymbol? declaredType = null)
     {
         var effectiveType = runtimeType ?? declaredType;
 
@@ -4551,10 +4551,8 @@ internal partial class ExpressionGenerator : Generator
         return false;
     }
 
-    private bool TryEmitInvocationReceiverAddress(BoundExpression? receiver)
+    internal bool TryEmitInvocationReceiverAddress(BoundExpression? receiver)
     {
-        var requiresAddress = MethodSymbol.ContainingType?.IsValueType == true;
-
         switch (receiver)
         {
             case null:
@@ -4699,27 +4697,7 @@ internal partial class ExpressionGenerator : Generator
     }
 
     private void EmitInvocationExpression(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
-    {
-        EmitInvocationExpressionBase(invocationExpression, receiverAlreadyLoaded);
-
-        if (invocationExpression.Type.IsNever())
-        {
-            // The CLR does not enforce DoesNotReturn. A foreign implementation
-            // that returns must never resume Raven code expecting a value.
-            EmitUnexpectedNeverReturn();
-            return;
-        }
-
-        if (InvocationFacts.ReturnsGenericUnit(Compilation, invocationExpression))
-        {
-            if (!_preserveResult)
-                ILGenerator.Emit(OpCodes.Pop);
-        }
-        else if (_preserveResult && invocationExpression.Type.SpecialType == SpecialType.System_Unit)
-        {
-            EmitUnitValue();
-        }
-    }
+        => InvocationEmission.Emit(this, invocationExpression, receiverAlreadyLoaded, _preserveResult);
 
     /// <summary>
     /// Emit a value required for call: always preserve result (for receivers and normal arguments).
@@ -4741,233 +4719,7 @@ internal partial class ExpressionGenerator : Generator
     }
 
     public void EmitInvocationExpressionBase(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
-    {
-        var target = InvocationFacts.Target(invocationExpression);
-        var receiver = invocationExpression.Receiver;
-
-        if (target is SourceLambdaSymbol { IsStatic: false } lambdaTarget)
-        {
-            var inferredReceiverType = receiver?.Type?.UnwrapLiteralType() ?? receiver?.Type;
-            if (receiver is BoundSelfExpression or BoundBaseExpression ||
-                (inferredReceiverType is not null &&
-                 lambdaTarget.ContainingType is not null &&
-                 !SymbolEqualityComparer.Default.Equals(inferredReceiverType, lambdaTarget.ContainingType)))
-            {
-                receiver = null;
-            }
-        }
-
-        var paramSymbols = target.Parameters;
-        if (target.IsStatic && target.IsExtensionMethod && paramSymbols.Length > 0)
-        {
-            InvocationArgumentEmission.EmitExtension(this, invocationExpression, target, paramSymbols, receiverAlreadyLoaded);
-            return;
-        }
-
-        var targetClosure = MethodGroupEmission.GetClosure(this, target);
-        if (targetClosure is not null)
-            LambdaEmission.EmitClosure(this, targetClosure, targetClosure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen));
-
-        var receiverType = receiver?.Type?.UnwrapLiteralType() ?? receiver?.Type;
-        var useConstrainedCall = InvocationFacts.RequiresConstrainedCall(target, receiverType);
-
-        // Emit receiver (for instance methods)
-        if (!target.IsStatic)
-        {
-            var requiresAddress = invocationExpression.RequiresReceiverAddress ||
-                useConstrainedCall ||
-                (!receiverAlreadyLoaded && target.ContainingType?.IsValueType == true);
-            var receiverAddressLoaded = false;
-
-            if (!receiverAlreadyLoaded)
-            {
-                if (requiresAddress && TryEmitValueTypeReceiverAddress(receiver, receiver?.Type, target.ContainingType))
-                {
-                    receiverAlreadyLoaded = true;
-                    receiverAddressLoaded = true;
-                }
-                else
-                {
-                    if (receiver is null)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldarg_0);
-                    }
-                    else
-                    {
-                        EmitRequiredValue(receiver);
-                    }
-                }
-            }
-            else if (requiresAddress)
-            {
-                receiverAddressLoaded = true;
-            }
-
-            var effectiveReceiverType = receiverType;
-
-            if (receiverType is NullableTypeSymbol nullable
-                && nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType
-                && target.ContainingType?.SpecialType != SpecialType.System_Nullable_T)
-            {
-                if (receiverAlreadyLoaded)
-                    effectiveReceiverType = nullable.UnderlyingType;
-            }
-
-            if (useConstrainedCall)
-            {
-                if (!receiverAddressLoaded && effectiveReceiverType is not null)
-                {
-                    var constrainedClrType = Generator.InstantiateType(ResolveClrType(effectiveReceiverType));
-                    var tmp = ILGenerator.DeclareLocal(constrainedClrType);
-                    ILGenerator.Emit(OpCodes.Stloc, tmp);
-                    ILGenerator.Emit(OpCodes.Ldloca, tmp);
-                    receiverAddressLoaded = true;
-                }
-            }
-            else if (effectiveReceiverType?.IsValueType == true)
-            {
-                var clrType = Generator.InstantiateType(ResolveClrType(effectiveReceiverType));
-                if (!InvocationFacts.CanUseReceiverAddress(effectiveReceiverType, target.ContainingType))
-                {
-                    ILGenerator.Emit(OpCodes.Box, clrType);
-                }
-                else if (!receiverAddressLoaded)
-                {
-                    var tmp = ILGenerator.DeclareLocal(clrType);
-                    ILGenerator.Emit(OpCodes.Stloc, tmp);
-                    ILGenerator.Emit(OpCodes.Ldloca, tmp);
-                    receiverAddressLoaded = true;
-                }
-            }
-        }
-
-        // Emit arguments (in left-to-right order)
-        var args = InvocationFacts.Arguments(invocationExpression);
-        var omittedImplicitUnitArgument =
-            args.Count == 0 &&
-            paramSymbols.Length == 1 &&
-            paramSymbols[0].RefKind == RefKind.None &&
-            paramSymbols[0].Type.SpecialType == SpecialType.System_Unit;
-
-        if (omittedImplicitUnitArgument)
-            EmitUnitValue();
-
-        var hasExpandedParamsArguments =
-            paramSymbols.Length > 0 &&
-            paramSymbols[^1].IsVarParams &&
-            args.Count > paramSymbols.Length;
-
-        if (!hasExpandedParamsArguments &&
-            !omittedImplicitUnitArgument &&
-            args.Count != paramSymbols.Length)
-        {
-            var argumentDebug = string.Join(
-                ", ",
-                args.Select(static argument => $"{argument.GetType().Name}:{argument.Type}"));
-            throw new InvalidOperationException(
-                $"Invocation '{target}' argument count mismatch during emission. " +
-                $"Arguments={args.Count}, Parameters={paramSymbols.Length}, " +
-                $"Receiver={receiver}, ExtensionReceiver={invocationExpression.ExtensionReceiver}, " +
-                $"ArgumentShapes=[{argumentDebug}].");
-        }
-
-        var regularArgumentCount = hasExpandedParamsArguments
-            ? paramSymbols.Length - 1
-            : args.Count;
-
-        for (int i = 0; i < regularArgumentCount; i++)
-        {
-            var paramSymbol = paramSymbols[i];
-            var argument = args[i];
-
-            if (argument is null)
-            {
-                throw new InvalidOperationException(
-                    $"Invocation '{target}' has a missing bound argument at index {i} during emission.");
-            }
-
-            if (paramSymbol.IsVarParams && argument is BoundCollectionExpression collection &&
-                InvocationArgumentEmission.TryEmitSpread(this, collection, paramSymbol.Type))
-                continue;
-
-            InvocationArgumentEmission.Emit(this, argument, paramSymbol);
-        }
-
-        if (hasExpandedParamsArguments)
-        {
-            var paramsParam = paramSymbols[^1];
-            var elementType = InvocationFacts.ParamsElement(paramsParam.Type)
-                ?? throw new NotSupportedException("Expanded varargs emission requires a collection-typed params parameter.");
-
-            var extraCount = args.Count - regularArgumentCount;
-            var emittedArrayType = Compilation.CreateArrayTypeSymbol(elementType);
-
-            ILGenerator.Emit(OpCodes.Ldc_I4, extraCount);
-            ILGenerator.Emit(OpCodes.Newarr, ResolveClrType(elementType));
-
-            for (var i = 0; i < extraCount; i++)
-            {
-                var argument = args[regularArgumentCount + i];
-                ILGenerator.Emit(OpCodes.Dup);
-                ILGenerator.Emit(OpCodes.Ldc_I4, i);
-
-                EmitRequiredValue(argument);
-
-                var argumentType = argument?.Type;
-                if (argumentType is not null && !SymbolEqualityComparer.Default.Equals(argumentType, elementType))
-                {
-                    var conversion = Compilation.ClassifyConversion(argumentType, elementType);
-                    if (conversion.Exists && !conversion.IsIdentity)
-                        EmitConversion(argumentType, elementType, conversion);
-                }
-
-                ArrayAccessEmission.Store(this, elementType);
-            }
-
-            if (!SymbolEqualityComparer.Default.Equals(paramsParam.Type, emittedArrayType))
-            {
-                var conversion = Compilation.ClassifyConversion(emittedArrayType, paramsParam.Type);
-                if (conversion.Exists && !conversion.IsIdentity)
-                    EmitConversion(emittedArrayType, paramsParam.Type, conversion);
-            }
-        }
-
-        // Emit the actual call
-        var isInterfaceCall = target.ContainingType?.TypeKind == TypeKind.Interface;
-        var useConstrainedStaticInterfaceCall =
-            target.IsStatic &&
-            target.IsAbstract &&
-            isInterfaceCall &&
-            receiverType is TypeParameterSymbol;
-
-        var targetMethodInfo = MethodGroupEmission.GetCallableMethod(this, target, targetClosure);
-
-        if (target.IsStatic)
-        {
-            if (useConstrainedStaticInterfaceCall && receiverType is not null)
-                ILGenerator.Emit(OpCodes.Constrained, ResolveClrType(receiverType));
-
-            ILGenerator.Emit(OpCodes.Call, targetMethodInfo);
-        }
-        else
-        {
-            if (useConstrainedCall && receiverType is not null)
-            {
-                ILGenerator.Emit(OpCodes.Constrained, ResolveClrType(receiverType));
-                ILGenerator.Emit(OpCodes.Callvirt, targetMethodInfo);
-            }
-            else
-            {
-                var baseCall = BoundReceiverFacts.IsBaseReceiver(receiver);
-                if (baseCall)
-                    targetMethodInfo = ResolveBaseCall(target, targetMethodInfo);
-                var callOpCode = target.ContainingType!.IsValueType || baseCall ? OpCodes.Call : OpCodes.Callvirt;
-
-                ILGenerator.Emit(callOpCode, targetMethodInfo);
-            }
-        }
-
-    }
+        => InvocationEmission.EmitCall(this, invocationExpression, receiverAlreadyLoaded);
 
     private bool TryGetAsyncInvestigationFieldLabel(FieldSymbol fieldSymbol, out string fieldLabel)
     {

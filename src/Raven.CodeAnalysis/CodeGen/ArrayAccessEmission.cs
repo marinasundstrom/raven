@@ -20,11 +20,16 @@ internal static class ArrayAccessEmission
             EmitAccessor(host, type, "Get");
     }
 
-    internal static void Address(ExpressionGenerator host, BoundArrayAccessExpression access)
+    internal static void Address(ExpressionGenerator host, BoundArrayAccessExpression access, bool constrainedReceiver = false)
     {
         var type = EmitOperands(host, access, false);
         if (type.IsSZArray)
+        {
+            // A constrained call cannot replace a covariant reference element.
+            if (constrainedReceiver)
+                host.ILGenerator.Emit(OpCodes.Readonly);
             host.ILGenerator.Emit(OpCodes.Ldelema, host.ResolveClrType(type.ElementType));
+        }
         else
             EmitAccessor(host, type, "Address");
     }

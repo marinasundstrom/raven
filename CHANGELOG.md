@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET interface calls on generic struct locals, by-value parameters
+  and array elements losing mutations between calls.
+
 - Fixed an unwanted compiler dependency in .NET 10 assemblies containing
   closed classes. Internal compatibility markers no longer override the
   embedded closed hierarchy attribute.
