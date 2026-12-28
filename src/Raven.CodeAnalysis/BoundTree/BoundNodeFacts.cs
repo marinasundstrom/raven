@@ -116,7 +116,8 @@ internal static class BoundNodeFacts
     }
 
     internal static bool RequiresEmptyStack(BoundExpression expression)
-        => ContainsTransfer(expression, includeProtectedRegions: true);
+        => expression is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
+           ContainsTransfer(expression, includeProtectedRegions: true);
 
     private static bool ContainsTransfer(BoundExpression expression, bool includeProtectedRegions)
     {

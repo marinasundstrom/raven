@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET tuple values, unary operations and conversions (2026-12-28)
+
+`TupleValueEmission` uses the tuple storage layout and walks the nested
+constructors from the innermost storage outward. It reuses indexable
+elements and looks up constructors by arity without enumerating the
+elements twice. The stack check for simple values now lives in
+`BoundNodeFacts` so tuple and binary emission share it.
+
+Before the change, an early return in the second element, a comprehension
+in the eighth and an enumerable spread in the fifteenth each produced
+an invalid CLI program. An array spread already worked. Both emitters
+now preserve the evaluated prefix across protected regions and exits.
+The portable target uses its own tuple instruction.
+
+`UnaryExpressionEmission` evaluates its operand once, including checked
+negation. `ConversionExpressionEmission` handles ordinary and checked
+conversions, generic reference tests and the fallback for union cases
+that reach emission before lowering.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 577
+focused and 7,673 parity tests by name. Both Raven assemblies passed
+IL verification and replaced all three emission helpers. Native neoCLR
+was not run.
+
 ## Port .NET member and conditional access emission (2026-12-28)
 
 `MemberAccessEmission` dispatches structural function properties, ordinary

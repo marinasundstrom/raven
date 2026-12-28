@@ -77,7 +77,8 @@ internal static class BoundNodeFacts {
     }
 
     internal static func RequiresEmptyStack(expression: BoundExpression) -> bool =>
-        ContainsTransfer(expression, includeProtectedRegions: true)
+        expression is not (BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression) &&
+           ContainsTransfer(expression, includeProtectedRegions: true)
 
     private static func ContainsTransfer(expression: BoundExpression, includeProtectedRegions: bool) -> bool {
         let finder = ControlTransferFinder(includeProtectedRegions)

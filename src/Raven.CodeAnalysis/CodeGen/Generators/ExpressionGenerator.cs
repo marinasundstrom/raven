@@ -121,7 +121,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundUnaryExpression unaryExpression:
-                EmitUnaryExpression(unaryExpression);
+                UnaryExpressionEmission.Emit(this, unaryExpression);
                 break;
 
             case BoundIndexExpression indexExpression:
@@ -205,11 +205,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundConversionExpression conversionExpression:
-                EmitConversionExpression(conversionExpression);
+                ConversionExpressionEmission.Emit(this, conversionExpression);
                 break;
 
             case BoundAsExpression asExpression:
-                EmitAsExpression(asExpression);
+                ConversionExpressionEmission.EmitAs(this, asExpression);
                 break;
 
             case BoundIfExpression ifStatement:
@@ -221,7 +221,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundTupleExpression tupleExpression:
-                EmitTupleExpression(tupleExpression);
+                TupleValueEmission.Emit(this, tupleExpression);
                 break;
 
             case BoundAssignmentExpression assignmentExpression:
@@ -289,14 +289,11 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundTypeExpression typeExpression:
-                if (!TryEmitDiscriminatedUnionCaseCreation(typeExpression.Type))
-                    break;
-
+                ConversionExpressionEmission.TryEmitEmptyCase(this, typeExpression.Type);
                 break;
 
             case BoundUnionCaseExpression unionCaseExpression:
-                // Should be lowered before reaching codegen, but guard for robustness.
-                EmitUnionCaseExpression(unionCaseExpression);
+                ConversionExpressionEmission.EmitCase(this, unionCaseExpression);
                 break;
 
             case BoundUnitExpression unitExpression:
@@ -443,28 +440,6 @@ internal partial class ExpressionGenerator : Generator
                 return EmitInfo.None;
         }
     }
-
-    private bool TryEmitDiscriminatedUnionCaseCreation(TypeSymbol typeSymbol)
-    {
-        if (typeSymbol is not NamedTypeSymbol namedType)
-            return false;
-
-        if (namedType.TryGetUnionCase() is null &&
-            namedType.ContainingType?.TryGetUnion() is null)
-        {
-            return false;
-        }
-
-        if (UnionLowering.TryCreateEmpty(namedType) is not { } creation)
-            return false;
-
-        ObjectCreationEmission.Emit(this, creation);
-        return true;
-    }
-
-    // Fallback for trees that reach emission before case lowering.
-    private void EmitUnionCaseExpression(BoundUnionCaseExpression node)
-        => ObjectCreationEmission.Emit(this, UnionLowering.CreateCase(node, visitor: null));
 
     private void EmitBaseExpression(BoundBaseExpression baseExpression)
     {
@@ -896,113 +871,6 @@ internal partial class ExpressionGenerator : Generator
         builderField = builder;
         setResultMethod = setResult;
         return true;
-    }
-
-    private void EmitTupleExpression(BoundTupleExpression tupleExpression)
-    {
-        var elements = tupleExpression.Elements;
-        foreach (var element in elements)
-            EmitExpression(element);
-
-        var tuple = (NamedTypeSymbol)tupleExpression.Type!;
-        var underlying = tuple.UnderlyingTupleType ?? tuple;
-        if (TupleStorageLayout.HasRest(underlying))
-        {
-            var constructors = new Stack<MethodSymbol>();
-            var owner = underlying;
-            while (true)
-            {
-                constructors.Push(owner.GetMembers(".ctor").OfType<MethodSymbol>().Single(m => m.Parameters.Length == owner.Arity));
-                if (!TupleStorageLayout.HasRest(owner))
-                    break;
-                owner = (NamedTypeSymbol)owner.TypeArguments[7];
-            }
-            foreach (var nested in constructors)
-                ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(nested));
-            return;
-        }
-        var constructor = underlying.GetMembers(".ctor").OfType<MethodSymbol>()
-            .Single(m => m.Parameters.Length == elements.Count());
-        ILGenerator.Emit(OpCodes.Newobj, GetConstructorInfo(constructor));
-    }
-
-    private void EmitConversionExpression(BoundConversionExpression conversionExpression)
-    {
-        if (conversionExpression.Expression is BoundTypeExpression typeExpression)
-        {
-            TypeSymbol caseTypeToConstruct = typeExpression.Type;
-
-            if (conversionExpression.Conversion.IsUserDefined &&
-                conversionExpression.Conversion.MethodSymbol is MethodSymbol conversionMethod &&
-                conversionMethod.Parameters.Length == 1)
-            {
-                caseTypeToConstruct = conversionMethod.Parameters[0].Type;
-            }
-
-            if (TryEmitDiscriminatedUnionCaseCreation(caseTypeToConstruct))
-            {
-                EmitConversion(caseTypeToConstruct, conversionExpression.Type, conversionExpression.Conversion, conversionExpression.IsChecked);
-                return;
-            }
-        }
-
-        new ExpressionGenerator(this, conversionExpression.Expression).Emit();
-        EmitConversion(conversionExpression.Expression.Type!, conversionExpression.Type, conversionExpression.Conversion, conversionExpression.IsChecked);
-    }
-
-    private void EmitAsExpression(BoundAsExpression asExpression)
-    {
-        new ExpressionGenerator(this, asExpression.Expression).Emit();
-        var target = ResolveClrType(asExpression.Type);
-        ILGenerator.Emit(OpCodes.Isinst, target);
-
-        // A successful test and null both leave an object reference. Restore
-        // the generic stack type before joining a path that produces T directly.
-        if (target.IsGenericParameter && asExpression.Type.GetNonNullableType().IsReferenceType)
-            ILGenerator.Emit(OpCodes.Unbox_Any, target);
-    }
-
-    private void EmitUnaryExpression(BoundUnaryExpression node)
-    {
-        var operand = node.Operand;
-        var op = node.Operator;
-
-        switch (op.OperatorKind)
-        {
-            case BoundUnaryOperatorKind.CheckedUnaryMinus:
-                // Keep the stack empty for returns inside the operand. Multiplication by
-                // -1 has the same signed overflow case as subtraction from zero.
-                EmitExpression(operand);
-                if (op.ResultType.SpecialType == SpecialType.System_Int64)
-                    ILGenerator.Emit(OpCodes.Ldc_I8, -1L);
-                else
-                    ILGenerator.Emit(OpCodes.Ldc_I4_M1);
-                ILGenerator.Emit(OpCodes.Mul_Ovf);
-                break;
-
-            case BoundUnaryOperatorKind.UnaryMinus: // -x
-                EmitExpression(operand);
-                ILGenerator.Emit(OpCodes.Neg);
-                break;
-
-            case BoundUnaryOperatorKind.UnaryPlus: // +x
-                EmitExpression(operand); // no-op
-                break;
-
-            case BoundUnaryOperatorKind.LogicalNot: // !x
-                EmitExpression(operand);
-                ILGenerator.Emit(OpCodes.Ldc_I4_0);
-                ILGenerator.Emit(OpCodes.Ceq);
-                break;
-
-            case BoundUnaryOperatorKind.BitwiseNot: // ~x
-                EmitExpression(operand);
-                ILGenerator.Emit(OpCodes.Not);
-                break;
-
-            default:
-                throw new NotSupportedException($"Unsupported unary operator");
-        }
     }
 
     internal void EmitAddressOfExpression(BoundAddressOfExpression addressOf)

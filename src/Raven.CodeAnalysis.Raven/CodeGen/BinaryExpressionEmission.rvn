@@ -38,10 +38,6 @@ internal static class BinaryExpressionEmission {
 
     private static func SpillIfNeeded(host: ExpressionGenerator, right: BoundExpression, type: TypeSymbol) -> IILocal? {
         // Both early exits and protected regions need an empty evaluation stack.
-        if right is BoundLiteralExpression or BoundLocalAccess or BoundParameterAccess or BoundDefaultValueExpression {
-            return null
-        }
-
         return if BoundNodeFacts.RequiresEmptyStack(right) {
             AssignmentEmission.Save(host, host.ResolveClrType(type))
         } else {

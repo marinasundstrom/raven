@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET code when a later tuple element returns early or
+  enumerates a spread or comprehension. Tuple elements still evaluate
+  once from left to right.
+
 - Fixed .NET emission of conditional calls such as `receiver?.Read([...items])`
   with spread, comprehension or block arguments. A null receiver skips
   argument evaluation.

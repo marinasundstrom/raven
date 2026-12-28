@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TupleValueEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundTupleExpression) {
+        let tuple: NamedTypeSymbol = node.Type else {
+            throw InvalidOperationException("Missing tuple type.")
+        }
+        let items: IReadOnlyList<BoundExpression> = node.Elements as IReadOnlyList<BoundExpression> ?? node.Elements.ToArray()
+        var last = items.Count - 1
+        while last > 0 && !BoundNodeFacts.RequiresEmptyStack(items[last]) {
+            last -= 1
+        }
+
+        // Keep the stack empty through the last element that can branch out or enter a protected region.
+        var index = 0
+        if last > 0 {
+            let slots = IILocal[](last + 1)
+            let fields = tuple.TupleElements
+            while index <= last {
+                let item = items[index]
+                let type = if fields.Length == items.Count then fields[index].Type else item.Type!
+                host.EmitPreservedValue(item)
+                slots[index] = AssignmentEmission.Save(host, host.ResolveClrType(type))
+                index += 1
+            }
+            for slot in slots {
+                host.ILGenerator.Emit(OpCodes.Ldloc, slot)
+            }
+        }
+        while index < items.Count {
+            host.EmitPreservedValue(items[index])
+            index += 1
+        }
+
+        var owner = tuple.UnderlyingTupleType ?? tuple
+        var outer: Stack<MethodSymbol>? = null
+        while TupleStorageLayout.HasRest(owner) {
+            outer ??= Stack<MethodSymbol>()
+            outer!.Push(Constructor(owner))
+            owner = (NamedTypeSymbol)owner.TypeArguments[7]
+        }
+        host.ILGenerator.Emit(OpCodes.Newobj, host.GetConstructorInfo(Constructor(owner)))
+        if let constructors: Stack<MethodSymbol> = outer {
+            for constructor in constructors {
+                host.ILGenerator.Emit(OpCodes.Newobj, host.GetConstructorInfo(constructor))
+            }
+        }
+    }
+
+    private static func Constructor(owner: NamedTypeSymbol) -> MethodSymbol {
+        for member in owner.GetMembers(".ctor") {
+            if member is MethodSymbol method && method.Parameters.Length == owner.Arity {
+                return method
+            }
+        }
+
+        throw InvalidOperationException("Missing tuple constructor on '${owner}'.")
+    }
+}

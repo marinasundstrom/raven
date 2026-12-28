@@ -1,0 +1,55 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ConversionExpressionEmission {
+    internal static func Emit(host: ExpressionGenerator, node: BoundConversionExpression) {
+        let source = node.Expression.Type!
+        let conversion = node.Conversion
+        if node.Expression is BoundTypeExpression {
+            let candidate = if conversion.IsUserDefined && conversion.MethodSymbol is MethodSymbol { Parameters.Length: 1 } method {
+                method.Parameters[0].Type
+            } else {
+                source
+            }
+            if TryEmitEmptyCase(host, candidate) {
+                host.EmitConversion(candidate, node.Type!, conversion, node.IsChecked)
+                return
+            }
+        }
+
+        host.EmitRequiredValue(node.Expression)
+        host.EmitConversion(source, node.Type!, conversion, node.IsChecked)
+    }
+
+    internal static func EmitAs(host: ExpressionGenerator, node: BoundAsExpression) {
+        host.EmitRequiredValue(node.Expression)
+        let target = host.ResolveClrType(node.Type!)
+        host.ILGenerator.Emit(OpCodes.Isinst, target)
+
+        // Restore the generic stack type before joining a path that produces T directly.
+        if target.IsGenericParameter && node.Type!.GetNonNullableType().IsReferenceType {
+            host.ILGenerator.Emit(OpCodes.Unbox_Any, target)
+        }
+    }
+
+    internal static func TryEmitEmptyCase(host: ExpressionGenerator, type: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        if named.TryGetUnionCase() is null && named.ContainingType?.TryGetUnion() is null {
+            return false
+        }
+        let creation: BoundObjectCreationExpression = UnionLowering.TryCreateEmpty(named) else {
+            return false
+        }
+        ObjectCreationEmission.Emit(host, creation)
+        return true
+    }
+
+    // Fallback for trees that reach emission before case lowering.
+    internal static func EmitCase(host: ExpressionGenerator, node: BoundUnionCaseExpression) =>
+        ObjectCreationEmission.Emit(host, UnionLowering.CreateCase(node, visitor: null))
+}

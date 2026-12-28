@@ -1,3 +1,10 @@
+> **Tuple construction (.NET only).** If a later element can transfer
+> control or enter a protected region, store the prefix through that
+> element in typed locals. Reload it in source order before emitting the
+> remaining elements. Ordinary tuples need no such locals. For wide
+> tuples, construct the innermost `ValueTuple` first and then its
+> enclosing `Rest` containers.
+
 > **Binary operands (.NET only).** Evaluate operands once from left
 > to right, including the offset in `offset + pointer`. A protected
 > region for enumerator cleanup must start with an empty CLI evaluation
