@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET field reads (2026-12-28)
+
+`FieldAccessEmission` handles direct, member and pointer field reads in
+both sources. Pointer reads pass the dereferenced receiver directly,
+avoiding an intermediate bound field node. A traced load resolves its
+runtime field once for both the address and the read. The host still
+owns the trace format and pointer local.
+
+An async method on `DisplayClassCounter` read its own field twice
+instead of reading an inherited field on a second instance. With
+both struct and heap state machines, the original compiler returned
+3 instead of 42 after suspension. Field emission now uses the generated
+closure prefix from async lowering and preserves explicit receivers.
+
+The .NET 11 C# host, Raven hybrid and rebuilt hybrid matched 764
+focused cases and 7,669 parity cases by name. Both Raven components
+passed IL verification and forwarding checks for the direct and
+member read paths. The portable emitter has no corresponding name
+check. Native neoCLR execution was outside this slice.
+
 ## Port .NET property and indexer access (2026-12-28)
 
 `PropertyAccessEmission` handles implicit and explicit property reads,

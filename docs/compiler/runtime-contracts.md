@@ -1000,6 +1000,16 @@ own their receivers. Reusing an existing state machine skips this lookup.
 This is shared lowering logic. The compilation supplies runtime async
 availability and heap policy independently of receiver discovery.
 
+### Field receivers after suspension (.NET only)
+
+The CLI emitter recognizes generated closure frames by the same
+`<>c__DisplayClass` prefix used in lowering. A user type such as
+`DisplayClassCounter` is an ordinary field owner. When a method reads
+`other.Value`, the declaring type of `Value` can be a base of the
+receiver type. That difference does not authorize replacing `other`
+with the state machine’s captured instance. This applies to both
+struct and heap state machines.
+
 ## Async enumeration (2026-12-13)
 
 BoundAwaitAnalysis recognizes an asynchronous iteration before the

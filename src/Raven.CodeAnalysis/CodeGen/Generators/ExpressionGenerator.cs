@@ -157,7 +157,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case BoundFieldAccess fieldAccess:
-                info = EmitFieldAccess(fieldAccess, context);
+                info = FieldAccessEmission.Read(this, fieldAccess.Receiver, fieldAccess.Field);
                 break;
 
             case BoundMemberAccessExpression memberAccessExpression:
@@ -3973,89 +3973,8 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case FieldSymbol fieldSymbol:
-                if (!fieldSymbol.IsStatic &&
-                    fieldSymbol.ContainingType is { } memberFieldContainingType &&
-                    (!SymbolEqualityComparer.Default.Equals(receiver?.Type, memberFieldContainingType)) &&
-                    MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol memberStateMachine &&
-                    memberStateMachine.GetConstructedMembers(memberStateMachine.AsyncMethod).ThisField is { } memberClosureField &&
-                    memberFieldContainingType.Name.Contains("DisplayClass", StringComparison.Ordinal))
-                {
-                    ILGenerator.Emit(OpCodes.Ldarg_0);
-                    ILGenerator.Emit(OpCodes.Ldfld, GetField(memberClosureField));
-
-                    var memberFieldInfo = fieldSymbol switch
-                    {
-                        SourceFieldSymbol sfs => (FieldInfo)GetMemberBuilder(sfs)!,
-                        _ => MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol)
-                    };
-
-                    ILGenerator.Emit(OpCodes.Ldfld, memberFieldInfo);
-                    break;
-                }
-
-                if (!fieldSymbol.IsStatic &&
-                    fieldSymbol.ContainingType is { } closureContainingType &&
-                    receiver is BoundSelfExpression self &&
-                    MethodGenerator.LambdaClosure is not null &&
-                    !SymbolEqualityComparer.Default.Equals(self.Type, closureContainingType) &&
-                    closureContainingType.Name.Contains("DisplayClass", StringComparison.Ordinal))
-                {
-                    MethodBodyGenerator.EmitLoadClosure();
-
-                    var closureFieldInfo = fieldSymbol switch
-                    {
-                        SourceFieldSymbol sfs => (FieldInfo)GetMemberBuilder(sfs)!,
-                        _ => MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol)
-                    };
-
-                    ILGenerator.Emit(OpCodes.Ldfld, closureFieldInfo);
-                    break;
-                }
-
-                if (!fieldSymbol.IsStatic && fieldSymbol.ContainingType!.IsValueType)
-                {
-                    var containingType = fieldSymbol.ContainingType!;
-
-                    if (receiverAlreadyLoaded)
-                    {
-                        ReceiverAddressEmission.SpillValue(this, receiver?.Type ?? containingType, containingType);
-                    }
-                    else if (!ReceiverAddressEmission.TryEmit(this, receiver))
-                    {
-                        if (receiver is not null)
-                        {
-                            EmitExpression(receiver);
-                            ReceiverAddressEmission.SpillValue(this, receiver.Type, containingType);
-                        }
-                        else
-                        {
-                            ILGenerator.Emit(OpCodes.Ldarg_0);
-                        }
-                    }
-                }
-                else
-                {
-                    ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol, receiverAlreadyLoaded);
-                }
-
-                if (fieldSymbol.IsConst)
-                {
-                    LiteralEmission.Value(this, fieldSymbol.GetConstantValue());
-                }
-                else
-                {
-                    var opCode = fieldSymbol.IsStatic ? OpCodes.Ldsfld : OpCodes.Ldfld;
-                    var fieldInfo = fieldSymbol switch
-                    {
-                        SourceFieldSymbol sfs => (FieldInfo)GetMemberBuilder(sfs)!,
-                        _ => MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(fieldSymbol)
-                    };
-
-                    ILGenerator.Emit(opCode, fieldInfo);
-                }
-
-                if (ShouldDiscardCurrentResult(memberAccessExpression))
-                    ILGenerator.Emit(OpCodes.Pop);
+                FieldAccessEmission.ReadMember(this, receiver, fieldSymbol, receiverAlreadyLoaded,
+                    ShouldDiscardCurrentResult(memberAccessExpression));
                 break;
 
             default:
@@ -4077,10 +3996,7 @@ internal partial class ExpressionGenerator : Generator
 
         // Fast-path for fields (common in unsafe structs) to avoid any accidental copies.
         if (expr.Member is FieldSymbol field)
-        {
-            var fieldAccess = new BoundFieldAccess(derefReceiver, field, expr.Reason);
-            return EmitFieldAccess(fieldAccess, context);
-        }
+            return FieldAccessEmission.Read(this, derefReceiver, field);
 
         // Fallback: reuse the existing member access emission.
         var memberAccess = new BoundMemberAccessExpression(derefReceiver, expr.Member, expr.Reason);
@@ -4439,110 +4355,8 @@ internal partial class ExpressionGenerator : Generator
 
     private IILocal? _asyncInvestigationPointerLocal;
 
-    private EmitInfo EmitFieldAccess(BoundFieldAccess fieldAccess, EmitContext context)
-    {
-        var fieldSymbol = fieldAccess.Field;
-
-        if (!fieldSymbol.IsStatic &&
-            MethodGenerator.TypeGenerator.TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine &&
-            asyncStateMachine.GetConstructedMembers(asyncStateMachine.AsyncMethod).ThisField is { } asyncClosureField &&
-            fieldSymbol.ContainingType is { } closureContainingType &&
-            closureContainingType.Name.Contains("DisplayClass", StringComparison.Ordinal))
-        {
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-            ILGenerator.Emit(OpCodes.Ldfld, GetField(asyncClosureField));
-            ILGenerator.Emit(OpCodes.Ldfld, GetField(fieldSymbol));
-            return EmitInfo.ForValue(fieldSymbol);
-        }
-        if (fieldSymbol.IsConst)
-        {
-            LiteralEmission.Value(this, fieldSymbol.GetConstantValue());
-            return EmitInfo.ForValue(fieldSymbol);
-        }
-
-        if (fieldSymbol.IsStatic)
-        {
-            if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var staticLabel))
-            {
-                ILGenerator.Emit(OpCodes.Ldsflda, GetField(fieldSymbol));
-                EmitAsyncInvestigationLog(staticLabel, AsyncInvestigationOperation.Load);
-            }
-
-            ILGenerator.Emit(OpCodes.Ldsfld, GetField(fieldSymbol));
-            return EmitInfo.ForValue(fieldSymbol);
-        }
-
-        var containingType = fieldSymbol.ContainingType;
-        var requiresReceiverAddress = containingType?.IsValueType == true;
-        var loadedByReference = false;
-
-        if (requiresReceiverAddress)
-        {
-            loadedByReference = ReceiverAddressEmission.TryEmitValue(this,
-                fieldAccess.Receiver,
-                fieldAccess.Receiver?.Type,
-                containingType);
-        }
-
-        if (!loadedByReference)
-        {
-            var shouldLoadClosureReceiver = false;
-            FieldInfo? closureFieldInfo = null;
-
-            if (MethodGenerator.TypeGenerator.TypeSymbol is SynthesizedAsyncStateMachineTypeSymbol stateMachine &&
-                stateMachine.GetConstructedMembers(stateMachine.AsyncMethod).ThisField is { } thisField &&
-                fieldSymbol.ContainingType is { } fieldContainingType &&
-                (SymbolEqualityComparer.Default.Equals(fieldContainingType, thisField.Type) ||
-                 fieldContainingType.Name.Contains("DisplayClass", StringComparison.Ordinal)))
-            {
-                var receiverType = fieldAccess.Receiver?.Type;
-                if (receiverType is null || !SymbolEqualityComparer.Default.Equals(receiverType, fieldContainingType))
-                {
-                    shouldLoadClosureReceiver = true;
-                    closureFieldInfo = GetField(thisField);
-                }
-            }
-
-            if (shouldLoadClosureReceiver && closureFieldInfo is not null)
-            {
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-                ILGenerator.Emit(OpCodes.Ldfld, closureFieldInfo);
-
-                if (requiresReceiverAddress)
-                    ReceiverAddressEmission.SpillValue(this, fieldSymbol.ContainingType, containingType);
-            }
-            else if (fieldAccess.Receiver is not null)
-            {
-                if (requiresReceiverAddress)
-                {
-                    EmitExpression(fieldAccess.Receiver);
-                    ReceiverAddressEmission.SpillValue(this, fieldAccess.Receiver.Type, containingType);
-                }
-                else
-                {
-                    ReceiverAddressEmission.EmitReferenceOwner(this, fieldAccess.Receiver, fieldSymbol);
-                }
-            }
-            else
-            {
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-
-                if (requiresReceiverAddress)
-                    ReceiverAddressEmission.SpillValue(this, null, containingType);
-            }
-        }
-
-        if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var label))
-        {
-            ILGenerator.Emit(OpCodes.Dup);
-            ILGenerator.Emit(OpCodes.Ldflda, GetField(fieldSymbol));
-            EmitAsyncInvestigationLog(label, AsyncInvestigationOperation.Load);
-        }
-
-        ILGenerator.Emit(OpCodes.Ldfld, GetField(fieldSymbol));
-        return EmitInfo.ForValue(fieldSymbol);
-    }
-
+    internal void EmitAsyncInvestigationLoad(string fieldLabel)
+        => EmitAsyncInvestigationLog(fieldLabel, AsyncInvestigationOperation.Load);
 
     internal void EmitDecimalConstant(decimal value) => LiteralEmission.EmitDecimal(ILGenerator, value);
 }

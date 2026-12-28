@@ -1,0 +1,103 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Reflection.Emit.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class FieldAccessEmission {
+    internal static func Read(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol) -> EmitInfo {
+        Load(host, receiver, @field, alreadyLoaded: false, direct: true)
+        return EmitInfo.ForValue(@field)
+    }
+
+    internal static func ReadMember(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
+        alreadyLoaded: bool, discard: bool) {
+        Load(host, receiver, @field, alreadyLoaded, direct: false)
+        if discard {
+            host.ILGenerator.Emit(OpCodes.Pop)
+        }
+    }
+
+    private static func Load(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
+        alreadyLoaded: bool, direct: bool) {
+        if @field.IsConst {
+            LiteralEmission.Value(host, @field.GetConstantValue())
+            return
+        }
+
+        if !@field.IsStatic {
+            EmitOwner(host, receiver, @field, alreadyLoaded, direct)
+        }
+
+        let il = host.ILGenerator
+        let info = host.GetField(@field)
+        if direct && host.TryGetAsyncInvestigationFieldLabel(@field, out let label) {
+            if !@field.IsStatic {
+                il.Emit(OpCodes.Dup)
+            }
+            il.Emit(if @field.IsStatic then OpCodes.Ldsflda else OpCodes.Ldflda, info)
+            host.EmitAsyncInvestigationLoad(label)
+        }
+
+        il.Emit(if @field.IsStatic then OpCodes.Ldsfld else OpCodes.Ldfld, info)
+    }
+
+    private static func EmitOwner(host: ExpressionGenerator, receiver: BoundExpression?, @field: FieldSymbol,
+        alreadyLoaded: bool, direct: bool) {
+        let owner = @field.ContainingType
+        if !alreadyLoaded && owner is NamedTypeSymbol declaring && TryLoadCapturedOwner(host, receiver, declaring, direct) {
+            return
+        }
+
+        if owner?.IsValueType != true {
+            ReceiverAddressEmission.EmitReferenceOwner(host, receiver, @field, alreadyLoaded)
+            return
+        }
+
+        if !alreadyLoaded {
+            if ReceiverAddressEmission.TryEmit(host, receiver) {
+                return
+            }
+            host.EmitPreservedValue(receiver ?? throw InvalidOperationException("Field '${@field.Name}' requires a receiver."))
+        }
+
+        ReceiverAddressEmission.SpillValue(host, receiver?.Type, owner)
+    }
+
+    private static func TryLoadCapturedOwner(host: ExpressionGenerator, receiver: BoundExpression?, owner: TypeSymbol, direct: bool) -> bool {
+        let generator = host.MethodGenerator
+        let container = if direct then generator.TypeGenerator.TypeSymbol else host.MethodSymbol.ContainingType
+        let machine = container as SynthesizedAsyncStateMachineTypeSymbol
+        if machine is null && (direct || receiver is not BoundSelfExpression || generator.LambdaClosure is null) {
+            return false
+        }
+
+        // A derived instance can access a base field without being a captured receiver.
+        let frame = owner.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal)
+        if !frame && (!direct || receiver is not (null or BoundSelfExpression)) {
+            return false
+        }
+        if SymbolEqualityComparer.Default.Equals(receiver?.Type, owner) {
+            return false
+        }
+
+        if machine is SynthesizedAsyncStateMachineTypeSymbol state &&
+            state.GetConstructedMembers(state.AsyncMethod).ThisField is FieldSymbol storage &&
+            (frame || SymbolEqualityComparer.Default.Equals(storage.Type, owner)) {
+            host.ILGenerator.Emit(OpCodes.Ldarg_0)
+            host.ILGenerator.Emit(OpCodes.Ldfld, host.GetField(storage))
+            if owner.IsValueType {
+                ReceiverAddressEmission.SpillValue(host, owner)
+            }
+            return true
+        }
+
+        if !direct && frame && receiver is BoundSelfExpression && generator.LambdaClosure is not null {
+            host.MethodBodyGenerator.EmitLoadClosure()
+            return true
+        }
+
+        return false
+    }
+}
