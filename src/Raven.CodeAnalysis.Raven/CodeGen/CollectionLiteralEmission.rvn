@@ -10,7 +10,7 @@ import Raven.CodeAnalysis.Symbols.*
 internal static class CollectionLiteralEmission {
     internal static func Emit(host: ExpressionGenerator, node: BoundCollectionExpression) {
         let target = node.Type!.GetNonNullableType()
-        if let element: TypeSymbol = SpanElement(target) {
+        if let element: TypeSymbol = host.Compilation.SpanElement(target) {
             let array = host.Compilation.CreateArrayTypeSymbol(element)
             ArrayLiteralEmission.Emit(host, element, node.Elements)
             let conversion = host.Compilation.ClassifyConversion(array, target)
@@ -40,22 +40,13 @@ internal static class CollectionLiteralEmission {
             return
         }
 
-        if SpanElement(target) is not null {
+        if host.Compilation.SpanElement(target) is not null {
             host.EmitDefaultValue(target)
         } else if let array: ArrayTypeSymbol = target {
             EmptyArray(host, array.ElementType)
         } else if let named: NamedTypeSymbol = target {
             Named(host, named, null)
         }
-    }
-
-    internal static func SpanElement(type: TypeSymbol) -> TypeSymbol? {
-        if type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } named &&
-            named.ContainingNamespace?.ToDisplayString() == "System" {
-            return named.TypeArguments[0]
-        }
-
-        return null
     }
 
     private static func Named(host: ExpressionGenerator, target: NamedTypeSymbol, node: BoundCollectionExpression?) {

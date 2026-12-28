@@ -2,6 +2,13 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal abstract partial class CliRuntimeContract
 {
+    internal virtual TypeSymbol? SpanElement(TypeSymbol? type)
+        => type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } named &&
+            named.ContainingNamespace?.ToDisplayString() == "System" ? named.TypeArguments[0] : null;
+
+    internal virtual TypeSymbol? StackSpan(RuntimeContractServices compilation, TypeSymbol element)
+        => compilation.GetTypeByMetadataName("System.Span`1")?.Construct(element);
+
     internal virtual LockMethods? ResolveLockMethods(RuntimeContractServices compilation)
         => LockMethods.Resolve(compilation.GetTypeByMetadataName("System.Threading.Monitor"));
 

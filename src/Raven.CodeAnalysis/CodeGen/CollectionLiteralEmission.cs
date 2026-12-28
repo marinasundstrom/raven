@@ -12,7 +12,7 @@ internal static class CollectionLiteralEmission
     internal static void Emit(ExpressionGenerator host, BoundCollectionExpression node)
     {
         var target = node.Type!.GetNonNullableType();
-        if (SpanElement(target) is { } element)
+        if (host.Compilation.SpanElement(target) is { } element)
         {
             var array = host.Compilation.CreateArrayTypeSymbol(element);
             ArrayLiteralEmission.Emit(host, element, node.Elements);
@@ -42,17 +42,13 @@ internal static class CollectionLiteralEmission
         if (node.Type is not { } target)
             return;
 
-        if (SpanElement(target) is not null)
+        if (host.Compilation.SpanElement(target) is not null)
             host.EmitDefaultValue(target);
         else if (target is ArrayTypeSymbol array)
             EmptyArray(host, array.ElementType);
         else if (target is NamedTypeSymbol named)
             Named(host, named, null);
     }
-
-    internal static TypeSymbol? SpanElement(TypeSymbol type)
-        => type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } named &&
-            named.ContainingNamespace?.ToDisplayString() == "System" ? named.TypeArguments[0] : null;
 
     private static void Named(ExpressionGenerator host, NamedTypeSymbol target, BoundCollectionExpression? node)
     {

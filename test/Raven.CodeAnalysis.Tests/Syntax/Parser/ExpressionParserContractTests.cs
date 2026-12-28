@@ -21,7 +21,8 @@ public sealed class ExpressionParserContractTests
     [InlineData("\nlet next = 1", SyntaxKind.LetKeyword)]
     [InlineData("\nNext()", SyntaxKind.IdentifierToken)]
     [InlineData(" }", SyntaxKind.CloseBraceToken)]
-    public void ParenthesizedNameLeavesTheNextStatementOrClosingBrace(string after, SyntaxKind expected)
+    [InlineData("]", SyntaxKind.CloseBracketToken)]
+    public void ParenthesizedNameLeavesTheNextStatementOrClosingDelimiter(string after, SyntaxKind expected)
     {
         var parser = Parser("(value)" + after);
         var result = parser.ParseExpression().CreateRed();

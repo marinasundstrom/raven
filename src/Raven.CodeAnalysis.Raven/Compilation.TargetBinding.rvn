@@ -16,6 +16,10 @@ public open partial class Compilation : BinderRuntime {
     func BinderRuntime.IsAccessible(symbol: Symbol, within: Symbol?, filePath: string?) -> bool =>
         AccessibilityUtilities.IsAccessible(symbol, within, filePath)
 
+    internal func SpanElement(type: TypeSymbol?) -> TypeSymbol? => _target.RuntimeContract.SpanElement(type)
+
+    internal func StackSpan(element: TypeSymbol) -> TypeSymbol? => _target.RuntimeContract.StackSpan(self, element)
+
     internal func IsInterpolationTarget(type: TypeSymbol?, refKind: RefKind = RefKind.None) -> bool =>
         (refKind == RefKind.None && (type?.GetNonNullableType().SpecialType == SpecialType.System_String ||
             IsInterpolationCapture(type) || _target.RuntimeContract.IsFormattableInterpolationTarget(type))) ||

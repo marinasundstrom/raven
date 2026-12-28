@@ -106,7 +106,10 @@ Rules:
 * The element type must be unmanaged: it cannot contain managed references.
 * The count must be implicitly convertible to `int` and may be computed at
   runtime.
-* A negative constant count is rejected during compilation.
+* A negative constant count is rejected during compilation. This includes
+  named constants and expressions such as `stackalloc int[1 - 2]`. Grouping
+  a count with parentheses, as in `stackalloc int[(count)]`, preserves its
+  meaning.
 * `Span<T>` and `ReadOnlySpan<T>` targets are available in safe code.
 * An explicit pointer target requires an unsafe context.
 * The resulting storage is valid only while the declaring stack frame remains

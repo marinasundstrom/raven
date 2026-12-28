@@ -9,6 +9,9 @@ public partial class Compilation : BinderRuntime
     bool BinderRuntime.IsAccessible(Symbol symbol, Symbol? within, string? filePath)
         => AccessibilityUtilities.IsAccessible(symbol, within, filePath);
 
+    internal TypeSymbol? SpanElement(TypeSymbol? type) => _target.RuntimeContract.SpanElement(type);
+    internal TypeSymbol? StackSpan(TypeSymbol element) => _target.RuntimeContract.StackSpan(this, element);
+
     internal bool IsInterpolationTarget(TypeSymbol? type, RefKind refKind = RefKind.None) =>
         (refKind == RefKind.None && (type?.GetNonNullableType().SpecialType == SpecialType.System_String ||
             IsInterpolationCapture(type) || IsFormattableInterpolationTarget(type))) ||

@@ -26,6 +26,58 @@ public class ArrayAllocationTests
         Assert.Single(invocation.ArgumentList.Arguments);
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("int[]()", "RAV1501")]
+    [InlineData("int[](1, 2)", "RAV1501")]
+    [InlineData("int[](size: 3)", "RAV1501")]
+    [InlineData("int[](count: 1 - 2)", "RAV0378")]
+    [InlineData("int[](negative)", "RAV0378")]
+    [InlineData("stackalloc int[1 - 2]", "RAV1922")]
+    [InlineData("stackalloc int[negative]", "RAV1922")]
+    [InlineData("stackalloc int[(negative)]", "RAV1922")]
+    public void AllocationRejectsInvalidArguments(string expression, string diagnostic)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Make() {
+                    const negative = -1
+                    let values = {{expression}}
+                }
+            }
+            """);
+        var compilation = Compilation.Create("AllocationArguments", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(diagnostic, error.Id);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("field Next: Node", true)]
+    [InlineData("field Text: string", true)]
+    [InlineData("field A: Cell\n field B: Cell", false)]
+    [InlineData("static field Text: string = \"abc\"\n field X: int", false)]
+    public void StackAllocValidatesInstanceFieldsAlongTheCurrentPath(string fields, bool invalid)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            struct Cell { field X: int }
+            struct Node { {{fields}} }
+            class Probe {
+                static func Make() {
+                    let values = stackalloc Node[3]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("AllocationLayout", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (invalid)
+            Assert.Equal("RAV1920", Assert.Single(errors).Id);
+        else
+            Assert.Empty(errors);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void TupleElementAllocationPreservesShapeAndDefaultValues()

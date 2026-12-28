@@ -2056,8 +2056,8 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
 
     private func CanFollowCast(type: TypeSyntax, token: SyntaxToken) -> bool {
         // A grouped name can end a statement. Never consume the next line
-        // or a closing brace as its cast operand.
-        if (token.IsKind(SyntaxKind.CloseBraceToken) ||
+        // or a closing delimiter as its cast operand.
+        if (token.IsKind(SyntaxKind.CloseBraceToken) || token.IsKind(SyntaxKind.CloseBracketToken) ||
             ((_stopOnOpenBrace || type is NameSyntax) && HasLineBreakBeforePeekToken())) {
             return false
         }

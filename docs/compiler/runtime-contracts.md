@@ -70,6 +70,13 @@ because the bottom type converts to every type.
 > in the right operand, then reload both values in their original order.
 > Short-circuit operators consume the left value before evaluating the right.
 
+> **Allocation binding.** Array and stack allocation use the checked
+> constant evaluator to reject negative counts. The CLI runtime contract
+> recognizes the element type of `System.Span<T>` and `System.ReadOnlySpan<T>`
+> for both binding and collection emission. For untargeted stack allocation
+> it supplies `System.Span<T>` when available. The pointer fallback requires
+> an unsafe context and follows the target's pointer element mapping.
+
 > **Collection factory selection.** When a union has one viable
 > collection target, the binder reuses the builder lookup for that
 > exact type during the same literal binding. This includes a missing

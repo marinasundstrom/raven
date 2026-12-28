@@ -769,7 +769,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
             DefaultExpressionSyntax defaultExpression => BindDefaultExpression(defaultExpression),
             TypeOfExpressionSyntax typeOfExpression => BindTypeOfExpression(typeOfExpression),
             SizeOfExpressionSyntax sizeOfExpression => BindSizeOfExpression(sizeOfExpression),
-            StackAllocExpressionSyntax stackAllocExpression => BindStackAllocExpression(stackAllocExpression),
+            StackAllocExpressionSyntax stackAllocExpression => AllocationBinding.BindStack(this, _diagnostics, stackAllocExpression),
             NameOfExpressionSyntax nameOfExpression => BindNameOfExpression(nameOfExpression),
             TupleExpressionSyntax tupleExpression => BindTupleExpression(tupleExpression),
             IfExpressionSyntax ifExpression => IfExpressionBinding.Bind(this, _diagnostics, ifExpression),
@@ -1650,111 +1650,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         var pointerType = Compilation.CreatePointerTypeSymbol(addressOf.ReferencedType);
         var conversion = Compilation.ClassifyConversion(addressOf.Type, pointerType, includeUserDefined: false);
         return new BoundConversionExpression(addressOf, pointerType, conversion);
-    }
-
-    private BoundExpression BindStackAllocExpression(StackAllocExpressionSyntax syntax)
-    {
-        var elementType = BindTypeSyntaxAndReport(syntax.ElementType);
-        if (elementType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-
-        if (!IsStackAllocElementType(elementType))
-        {
-            _diagnostics.ReportStackAllocElementTypeMustBeUnmanaged(
-                elementType.ToDisplayString(),
-                syntax.ElementType.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
-
-        var intType = Compilation.GetSpecialType(SpecialType.System_Int32);
-        var count = BindExpressionWithTargetType(syntax.Count, intType);
-        var conversion = Compilation.ClassifyConversion(count.Type, intType, includeUserDefined: false);
-        if (!conversion.Exists || !conversion.IsImplicit)
-        {
-            _diagnostics.ReportStackAllocCountMustBeInteger(
-                count.Type.ToDisplayString(),
-                syntax.Count.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
-
-        if (!conversion.IsIdentity)
-            count = new BoundConversionExpression(count, intType, conversion);
-
-        if (count is BoundLiteralExpression { Value: int value } && value < 0)
-        {
-            _diagnostics.ReportStackAllocCountCannotBeNegative(syntax.Count.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
-
-        var targetType = GetTargetType(syntax);
-        TypeSymbol allocationType;
-
-        if (targetType is PointerTypeSymbol pointerTarget &&
-            SymbolEqualityComparer.Default.Equals(pointerTarget.PointedAtType, elementType))
-        {
-            if (!IsUnsafeEnabled)
-            {
-                _diagnostics.ReportPointerOperationRequiresUnsafe(syntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.OtherError);
-            }
-
-            allocationType = targetType;
-        }
-        else if (TryGetSpanElementType(targetType, out var targetElementType) &&
-                 SymbolEqualityComparer.Default.Equals(targetElementType, elementType))
-        {
-            allocationType = targetType!;
-        }
-        else if (Compilation.GetTypeByMetadataName("System.Span`1") is NamedTypeSymbol spanDefinition)
-        {
-            allocationType = spanDefinition.Construct(elementType);
-        }
-        else
-        {
-            allocationType = Compilation.CreatePointerTypeSymbol(elementType);
-            if (!IsUnsafeEnabled)
-            {
-                _diagnostics.ReportPointerOperationRequiresUnsafe(syntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.OtherError);
-            }
-        }
-
-        return new BoundStackAllocExpression(elementType, count, allocationType);
-    }
-
-    private static bool TryGetSpanElementType(TypeSymbol? type, out TypeSymbol elementType)
-    {
-        if (type is NamedTypeSymbol namedType &&
-            namedType.TypeArguments.Length == 1 &&
-            namedType.ContainingNamespace?.ToDisplayString() == "System" &&
-            namedType.Name is "Span" or "ReadOnlySpan")
-        {
-            elementType = namedType.TypeArguments[0];
-            return true;
-        }
-
-        elementType = null!;
-        return false;
-    }
-
-    private static bool IsStackAllocElementType(TypeSymbol type)
-    {
-        if (type.TypeKind is TypeKind.Pointer or TypeKind.Enum)
-            return true;
-
-        if (type.SpecialType is not SpecialType.None)
-            return type.IsValueType;
-
-        if (type is TypeParameterSymbol)
-            return false;
-
-        if (type is not NamedTypeSymbol { IsValueType: true } namedType)
-            return false;
-
-        return namedType.GetMembers()
-            .OfType<FieldSymbol>()
-            .Where(static field => !field.IsStatic)
-            .All(field => IsStackAllocElementType(field.Type));
     }
 
     private static bool IsInsideUseDeclarationInitializer(SyntaxNode syntax)
@@ -4865,49 +4760,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return new BoundBlockExpression(statements, Compilation.GetSpecialType(SpecialType.System_Unit));
     }
 
-    private BoundExpression BindArrayCreation(InvocationExpressionSyntax syntax, ArrayTypeSyntax arraySyntax)
-    {
-        var type = BindTypeSyntaxAndReport(arraySyntax);
-        if (type is not ArrayTypeSymbol arrayType || type.ContainsErrorType())
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        if (syntax.ArgumentList.Arguments.Count != 1 || syntax.Initializer is not null ||
-            syntax.ArgumentList.Arguments[0].NameColon is { Name.Identifier.ValueText: not "count" } ||
-            syntax.ArgumentList.Arguments[0].DotDotDotToken.Kind != SyntaxKind.None ||
-            syntax.ArgumentList.Arguments[0].RefKindKeyword.Kind != SyntaxKind.None)
-        {
-            _diagnostics.ReportNoOverloadForMethod("array constructor", type.ToDisplayString(), syntax.ArgumentList.Arguments.Count, syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-        }
-
-        var argument = syntax.ArgumentList.Arguments[0].Expression;
-        var intType = Compilation.GetSpecialType(SpecialType.System_Int32);
-        var length = BindExpressionWithTargetType(argument, intType);
-        var conversion = Compilation.ClassifyConversion(length.Type, intType);
-        if (!conversion.Exists || !conversion.IsImplicit)
-        {
-            ReportCannotConvertFromTypeToType(length.Type, intType, argument.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (TryEvaluateConstant(length, argument, out var constant) && constant is int value)
-        {
-            if (value < 0)
-            {
-                _diagnostics.ReportArrayLengthCannotBeNegative(argument.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.ArgumentBindingFailed);
-            }
-
-            arrayType = (ArrayTypeSymbol)Compilation.CreateArrayTypeSymbol(arrayType.ElementType, fixedLength: value);
-        }
-
-        return new BoundArrayCreationExpression(arrayType, ApplyConversion(length, intType, conversion, argument));
-    }
-
     private BoundExpression BindInvocationExpressionCore(InvocationExpressionSyntax syntax)
     {
         if (syntax.Expression is ArrayTypeSyntax arraySyntax)
-            return BindArrayCreation(syntax, arraySyntax);
+            return AllocationBinding.BindArray(this, _diagnostics, syntax, arraySyntax);
 
         BoundExpression? receiver;
         string methodName;

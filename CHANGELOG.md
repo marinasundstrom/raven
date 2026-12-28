@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `stackalloc` now reports `RAV1922` for negative named constants and
+  constant expressions. A parenthesized name before `]` stays a grouped
+  expression, including in allocation counts and index arguments.
+
 - Collection literals now ignore inaccessible `Add` overloads when typing
   entries. Direct dictionary construction now checks access to the
   parameterless constructor. The .NET immutable dictionary factory still works.

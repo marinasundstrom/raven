@@ -1,0 +1,153 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface AllocationServices : CheckedBindingServices {
+    func BindAllocationType(syntax: TypeSyntax) -> TypeSymbol
+
+    val CountType: TypeSymbol { get; }
+
+    func CountConversion(source: TypeSymbol, target: TypeSymbol, includeUserDefined: bool) -> Conversion
+
+    func ConvertLength(length: BoundExpression, target: TypeSymbol, conversion: Conversion, syntax: ExpressionSyntax) -> BoundExpression
+
+    func InvalidLength(source: TypeSymbol, target: TypeSymbol, syntax: ExpressionSyntax) -> unit
+
+    func SizedArray(element: TypeSymbol, length: int) -> ArrayTypeSymbol
+
+    func AllocationTarget(syntax: StackAllocExpressionSyntax) -> TypeSymbol?
+
+    func SpanElement(target: TypeSymbol?) -> TypeSymbol?
+
+    func StackSpan(element: TypeSymbol) -> TypeSymbol?
+
+    func Pointer(element: TypeSymbol) -> TypeSymbol
+
+    val UnsafeAllowed: bool { get; }
+
+    func InvalidAllocation(reason: BoundExpressionReason) -> BoundErrorExpression
+}
+
+internal static class AllocationBinding {
+    internal static func BindArray(host: AllocationServices, diagnostics: DiagnosticBag,
+        syntax: InvocationExpressionSyntax, arraySyntax: ArrayTypeSyntax) -> BoundExpression {
+        let type = host.BindAllocationType(arraySyntax)
+        let original: ArrayTypeSymbol = type else {
+            return host.InvalidAllocation(BoundExpressionReason.TypeMismatch)
+        }
+        if type.ContainsErrorType() {
+            return host.InvalidAllocation(BoundExpressionReason.TypeMismatch)
+        }
+
+        let arguments = syntax.ArgumentList.Arguments
+        if arguments.Count != 1 || syntax.Initializer is not null ||
+            arguments[0].NameColon is { Name.Identifier.ValueText: not "count" } ||
+            arguments[0].DotDotDotToken.Kind != SyntaxKind.None || arguments[0].RefKindKeyword.Kind != SyntaxKind.None {
+            DiagnosticBagExtensions.ReportNoOverloadForMethod(diagnostics, "array constructor", type.ToDisplayString(), arguments.Count, syntax.GetLocation())
+            return host.InvalidAllocation(BoundExpressionReason.ArgumentBindingFailed)
+        }
+
+        let argument = arguments[0].Expression
+        let integer = host.CountType
+        let length = host.Operand(argument, integer)
+        let source: TypeSymbol = length.Type else {
+            return host.InvalidAllocation(BoundExpressionReason.TypeMismatch)
+        }
+        let conversion = host.CountConversion(source, integer, includeUserDefined: true)
+        if !conversion.Exists || !conversion.IsImplicit {
+            host.InvalidLength(source, integer, argument)
+            return host.InvalidAllocation(BoundExpressionReason.TypeMismatch)
+        }
+
+        var array = original
+        if let value: int = ConstantCount(host, length, argument) {
+            if value < 0 {
+                DiagnosticBagExtensions.ReportArrayLengthCannotBeNegative(diagnostics, argument.GetLocation())
+                return host.InvalidAllocation(BoundExpressionReason.ArgumentBindingFailed)
+            }
+            array = host.SizedArray(original.ElementType, value)
+        }
+
+        return BoundArrayCreationExpression(array, host.ConvertLength(length, integer, conversion, argument))
+    }
+
+    private static func ConstantCount(host: AllocationServices, count: BoundExpression, syntax: ExpressionSyntax) -> int? {
+        if CheckedBinding.TryEvaluateConstant(host, count, syntax, out let value) && value is int number {
+            return number
+        }
+        return null
+    }
+
+    internal static func BindStack(host: AllocationServices, diagnostics: DiagnosticBag, syntax: StackAllocExpressionSyntax) -> BoundExpression {
+        let element = host.BindAllocationType(syntax.ElementType)
+        if element.TypeKind == TypeKind.Error {
+            return host.InvalidAllocation(BoundExpressionReason.OtherError)
+        }
+        if !IsUnmanaged(element) {
+            DiagnosticBagExtensions.ReportStackAllocElementTypeMustBeUnmanaged(diagnostics, element.ToDisplayString(), syntax.ElementType.GetLocation())
+            return host.InvalidAllocation(BoundExpressionReason.OtherError)
+        }
+
+        let integer = host.CountType
+        var count = host.Operand(syntax.Count, integer)
+        let source: TypeSymbol = count.Type else {
+            return host.InvalidAllocation(BoundExpressionReason.OtherError)
+        }
+        let conversion = host.CountConversion(source, integer, includeUserDefined: false)
+        if !conversion.Exists || !conversion.IsImplicit {
+            DiagnosticBagExtensions.ReportStackAllocCountMustBeInteger(diagnostics, source.ToDisplayString(), syntax.Count.GetLocation())
+            return host.InvalidAllocation(BoundExpressionReason.OtherError)
+        }
+        if !conversion.IsIdentity {
+            count = BoundConversionExpression(count, integer, conversion)
+        }
+
+        if ConstantCount(host, count, syntax.Count) is < 0 {
+            DiagnosticBagExtensions.ReportStackAllocCountCannotBeNegative(diagnostics, syntax.Count.GetLocation())
+            return host.InvalidAllocation(BoundExpressionReason.OtherError)
+        }
+
+        let target = host.AllocationTarget(syntax)
+        let allocation: TypeSymbol = if target is PointerTypeSymbol pointer && SymbolEqualityComparer.Default.Equals(pointer.PointedAtType, element) {
+            pointer
+        } else if target is TypeSymbol span && host.SpanElement(span) is TypeSymbol item && SymbolEqualityComparer.Default.Equals(item, element) {
+            span
+        } else {
+            host.StackSpan(element) ?? host.Pointer(element)
+        }
+        if allocation is PointerTypeSymbol && !host.UnsafeAllowed {
+            DiagnosticBagExtensions.ReportPointerOperationRequiresUnsafe(diagnostics, syntax.GetLocation())
+            return host.InvalidAllocation(BoundExpressionReason.OtherError)
+        }
+        return BoundStackAllocExpression(element, count, allocation)
+    }
+
+    private static func IsUnmanaged(type: TypeSymbol, active: HashSet<TypeSymbol>? = null) -> bool {
+        if type.TypeKind is TypeKind.Pointer or TypeKind.Enum {
+            return true
+        }
+        if type.SpecialType != SpecialType.None {
+            return type.IsValueType
+        }
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        if !named.IsValueType {
+            return false
+        }
+
+        let path = active ?? HashSet<TypeSymbol>(SymbolEqualityComparer.Default)
+        if !path.Add(named) {
+            return false
+        }
+        for member in named.GetMembers() {
+            if member is FieldSymbol { IsStatic: false } instanceField && !IsUnmanaged(instanceField.Type, path) {
+                return false
+            }
+        }
+        path.Remove(named)
+        return true
+    }
+}

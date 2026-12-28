@@ -57,7 +57,7 @@ internal readonly struct CollectionBuilderEmission(ExpressionGenerator host) : C
     private bool TryPack(TypeSymbol element, TypeSymbol parameter, IReadOnlyList<BoundExpression> items, bool spread)
     {
         if (parameter.Name == "ReadOnlySpan" &&
-            SymbolEqualityComparer.Default.Equals(CollectionLiteralEmission.SpanElement(parameter), element))
+            SymbolEqualityComparer.Default.Equals(host.Compilation.SpanElement(parameter), element))
         {
             CollectionLiteralEmission.Emit(host, new BoundCollectionExpression(parameter, items));
             return true;

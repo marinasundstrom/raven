@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port array and stack allocation binding (2026-12-28)
+
+`AllocationBinding` binds array constructor arguments and stack allocation
+counts. Both paths use `CheckedBinding.TryEvaluateConstant` and preserve
+their own conversion and diagnostic rules. The host resolves types and
+supplies conversions. The CLI target contract supplies the default stack
+span and recognizes explicit span targets for binding and emission.
+The pointer fallback uses the target's pointer element mapping.
+
+The original stack binder only checked a literal node for negativity.
+It missed named constants and arithmetic such as `1 - 2`. A parenthesized
+name before `]` was also parsed as a cast without an operand. Both parsers
+now leave that bracket for the enclosing expression. Both binders reject
+negative constant counts and guard against revisiting a struct on the
+current field path. The layout tests distinguish recursive fields from
+repeated sibling types and ignore static storage.
+
+On .NET 11 the C# reference, hybrid and rebuilt hybrid matched by
+name on 569 focused tests and 7,695 parity cases. Both hybrid images
+passed IL verification and included the Raven expression parser,
+allocation binder, checked binding and stack allocation emitter.
+Call checks confirmed that both allocation paths reached Raven binding.
+Native neoCLR execution was not tested.
+
 ## Port collection insertion selection (2026-12-28)
 
 `CollectionDefaultBinding.FindInsertion` checks construction and selects

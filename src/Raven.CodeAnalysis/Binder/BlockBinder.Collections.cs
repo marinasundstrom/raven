@@ -22,7 +22,7 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
         => Compilation.GetTypeByMetadataName(metadataName);
 
     TypeSymbol? CollectionExpressionServices.SpanItem(TypeSymbol? target)
-        => TryGetSpanElementType(target, out var item) ? item : null;
+        => Compilation.SpanElement(target);
 
     CollectionFactory? CollectionBuilderServices.FindBuilder(NamedTypeSymbol target)
         => CollectionBuilderDiscovery.Find(this, target);
