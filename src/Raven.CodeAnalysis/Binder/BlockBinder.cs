@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -332,9 +332,9 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             ArrayExpressionSyntax arrayExpression => BindArrayExpression(arrayExpression),
             ObjectInitializerExpressionSyntax objectInitializer => BindObjectInitializerExpressionForSemanticQuery(objectInitializer),
             CheckedExpressionSyntax checkedExpression => CheckedBinding.Bind(this, checkedExpression),
-            ParenthesizedExpressionSyntax parenthesizedExpression => BindParenthesizedExpression(parenthesizedExpression),
-            CastExpressionSyntax castExpression => BindConversionExpression(castExpression),
-            AsExpressionSyntax asExpression => BindAsExpression(asExpression),
+            ParenthesizedExpressionSyntax parenthesizedExpression => ConversionExpressionBinding.Parenthesized(this, parenthesizedExpression),
+            CastExpressionSyntax castExpression => ConversionExpressionBinding.Cast(this, Compilation, _diagnostics, castExpression),
+            AsExpressionSyntax asExpression => ConversionExpressionBinding.As(this, Compilation, asExpression),
             DefaultExpressionSyntax defaultExpression => LiteralBinding.BindDefault(this, defaultExpression),
             TypeOfExpressionSyntax typeOfExpression => BindTypeOfExpression(typeOfExpression),
             SizeOfExpressionSyntax sizeOfExpression => BindSizeOfExpression(sizeOfExpression),
@@ -732,83 +732,23 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression BindParenthesizedExpression(ParenthesizedExpressionSyntax parenthesizedExpression)
-    {
-        var targetType = GetTargetType(parenthesizedExpression);
-        var expression = targetType is null
-            ? BindExpression(parenthesizedExpression.Expression)
-            : BindExpressionWithTargetType(parenthesizedExpression.Expression, targetType);
+    TypeSymbol? ConversionExpressionServices.Expected(ExpressionSyntax syntax) => GetTargetType(syntax);
 
-        if (expression is BoundErrorExpression)
-            return expression;
+    TypeSymbol? ConversionExpressionServices.ReturnTarget => GetContainingReturnTargetType();
 
-        return new BoundParenthesizedExpression(expression);
-    }
+    TypeSymbol ConversionExpressionServices.Resolve(TypeSyntax syntax) => ResolveTypeSyntaxOrError(syntax);
 
-    private BoundExpression BindConversionExpression(CastExpressionSyntax castExpression)
-    {
-        var expression = BindExpression(castExpression.Expression);
-        var targetType = ResolveTypeSyntaxOrError(castExpression.Type);
+    BoundExpression ConversionExpressionServices.Operand(ExpressionSyntax syntax, TypeSymbol? target) =>
+        BindExpressionWithTargetType(syntax, target);
 
-        if (HasExpressionErrors(expression))
-            return expression;
-        if (targetType.ContainsErrorType())
-            return ErrorExpression(targetType, reason: BoundExpressionReason.NotFound);
+    BoundExpression ConversionExpressionServices.ConvertMethodGroup(BoundMethodGroupExpression group, TypeSymbol target, ExpressionSyntax syntax) =>
+        ConvertMethodGroupToDelegate(group, target, syntax);
 
-        var isChecked = IsCheckedContext(castExpression);
-        var conversion = isChecked
-            ? Compilation.ClassifyCheckedConversion(expression.Type!, targetType)
-            : Compilation.ClassifyConversion(expression.Type!, targetType);
-        if (isChecked && (conversion.IsLifted || conversion.IsPointer ||
-            expression.Type is NullableTypeSymbol || targetType is NullableTypeSymbol))
-        {
-            _diagnostics.ReportCheckedExpressionOperationNotSupported("nullable or pointer conversion", castExpression.GetLocation());
-            return ErrorExpression(targetType, reason: BoundExpressionReason.UnsupportedOperation);
-        }
-        if (!conversion.Exists)
-        {
-            ReportCannotConvertFromTypeToType(expression.Type!, targetType, castExpression.GetLocation());
-            return new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
-        }
+    void ConversionExpressionServices.MissingSignature(BoundMethodGroupExpression group, ExpressionSyntax syntax) =>
+        _diagnostics.ReportMethodGroupRequiresDelegateType(GetMethodGroupDisplay(group), syntax.GetLocation());
 
-        if (conversion.IsImplicit && (conversion.IsIdentity ||
-            !conversion.IsUserDefined && HasMatchingCastContext(castExpression, targetType)))
-        {
-            _diagnostics.ReportRedundantExplicitCast(
-                expression.Type!.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                targetType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                castExpression.GetLocation());
-        }
-
-        return new BoundConversionExpression(expression, targetType, conversion, isChecked: isChecked);
-    }
-
-    private bool HasMatchingCastContext(CastExpressionSyntax cast, TypeSymbol targetType)
-    {
-        // Removing a widening cast can change inference, overload resolution or
-        // arithmetic before the outer conversion. Only cross parentheses.
-        ExpressionSyntax value = cast;
-        while (value.Parent is ParenthesizedExpressionSyntax parent)
-            value = parent;
-
-        if (value.Parent is EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax { TypeAnnotation: not null } })
-            return SymbolEqualityComparer.Default.Equals(GetTargetType(cast), targetType);
-
-        if (value.Parent is not (ReturnStatementSyntax or ArrowExpressionClauseSyntax))
-            return false;
-
-        // An inferred return type may itself come from this cast.
-        for (var owner = value.Parent.Parent; owner is not null; owner = owner.Parent)
-        {
-            if (owner is FunctionExpressionSyntax)
-                return false;
-            if (owner is FunctionStatementSyntax or MethodDeclarationSyntax)
-                return owner is (FunctionStatementSyntax { ReturnType: not null } or MethodDeclarationSyntax { ReturnType: not null }) &&
-                    SymbolEqualityComparer.Default.Equals(GetContainingReturnTargetType(), targetType);
-        }
-
-        return false;
-    }
+    void ConversionExpressionServices.Mismatch(TypeSymbol source, TypeSymbol target, Location location) =>
+        ReportCannotConvertFromTypeToType(source, target, location);
 
     private BoundExpression BindTypeOfExpression(TypeOfExpressionSyntax typeOfExpression)
     {
@@ -1299,43 +1239,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             return ImmutableArray<Symbol>.Empty;
 
         return ImmutableArray<Symbol>.CastUp(methods);
-    }
-
-    private BoundExpression BindAsExpression(AsExpressionSyntax asExpression)
-    {
-        var expression = BindExpression(asExpression.Expression);
-        var targetType = ResolveTypeSyntaxOrError(asExpression.Type);
-
-        if (HasExpressionErrors(expression))
-            return expression;
-        if (targetType.ContainsErrorType())
-            return ErrorExpression(targetType.GetNullableType(), reason: BoundExpressionReason.NotFound);
-
-        if (expression.Type!.IsValueType || targetType.IsValueType)
-        {
-            ReportCannotConvertFromTypeToType(
-                expression.Type!.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                targetType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                asExpression.GetLocation());
-            var errorType = targetType.GetNullableType();
-            return new BoundErrorExpression(errorType, null, BoundExpressionReason.TypeMismatch);
-        }
-
-        // A reference `as` test accepts null and returns null; input annotations
-        // must not require an unsafe nullable-to-nonnullable conversion.
-        var conversion = Compilation.ClassifyConversion(expression.Type!.GetNonNullableType(), targetType.GetNonNullableType());
-        if (!conversion.Exists || conversion.IsNumeric || conversion.IsUserDefined)
-        {
-            ReportCannotConvertFromTypeToType(
-                expression.Type!.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                targetType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                asExpression.GetLocation());
-            var errorType = targetType.GetNullableType();
-            return new BoundErrorExpression(errorType, null, BoundExpressionReason.TypeMismatch);
-        }
-
-        var resultType = targetType.GetNullableType();
-        return new BoundAsExpression(expression, resultType, conversion);
     }
 
     private BoundExpression BindTryExpression(TryExpressionSyntax tryExpression)

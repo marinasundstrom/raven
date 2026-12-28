@@ -1,3 +1,11 @@
+**Conversion binding.** A method group carries a placeholder type until
+the binder resolves its callable target. Explicit casts select overloads
+before propagating operand errors. A non-callable cast or an `as` test on
+a method group reports RAV2201. The semantic model retains the cast target
+or nullable test result for recovery. A null literal in a reference test
+converts to the nullable result. Typed references still use the underlying
+reference conversion.
+
 **Completed async results (.NET only).** When lowering an async function
 without an `await`, construct `ValueTask<T>` with its single `T` argument
 after converting the payload. This selects the result constructor even

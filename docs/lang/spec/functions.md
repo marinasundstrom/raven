@@ -549,6 +549,13 @@ If a method has a unique signature, Raven can often infer the function type:
 let increment = Counter.Increment
 ```
 
+An explicit cast to a function type also selects an overload. For example,
+`(int -> int)F` selects a compatible overload of `F` that accepts and returns
+an integer. Parentheses around the method reference preserve that context.
+A cast to a non-callable type or a direct `as` test on a method group
+reports `RAV2201`. To test a function value at runtime, bind it to a
+variable first.
+
 For overloaded methods, an explicit function type or another target-typed
 context is needed to select the intended overload:
 

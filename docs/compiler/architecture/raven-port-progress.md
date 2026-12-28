@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port parentheses, casts and reference tests (2026-12-29)
+
+`ConversionExpressionBinding` propagates the expected type through
+parentheses, selects checked conversions, tests reference compatibility
+and checks when removing a widening cast preserves the result. The host
+resolves types and method overloads and supplies the contextual types.
+
+Seven new .NET cases failed before the port. The placeholder error type
+of a method group let a cast lose its requested signature. Binding the
+group first lets the requested function type select the overload. Error
+recovery preserves the written target type for invalid casts and the
+nullable result for invalid `as` tests. The tests check diagnostics,
+semantic types and execution, including both spellings of a null literal
+reference test.
+
+All three .NET 11 builds passed the same 1,468 focused tests and 7,709
+parity tests. Both Raven assemblies passed IL verification. The host
+calls Raven for all three expression forms, including in the rebuilt hybrid.
+
+The C# reference and both Raven hybrids compiled a native neoCLR overload
+selection through `(int -> int)(F)` followed by a numeric cast. Both the
+interpreter and JIT printed 8 then 6. Each compiler rejected a cast of a
+single method to `string` with RAV2201 and emitted no assembly. The null
+literal reference tests ran on .NET.
+
 ## Port index and range expression binding (2026-12-29)
 
 `RangeExpressionBinding` binds standalone `^` expressions and range

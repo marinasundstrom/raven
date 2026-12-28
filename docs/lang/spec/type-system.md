@@ -648,7 +648,8 @@ succeeds.
 `expression as T` attempts a reference or nullable conversion and produces `null` when it
 fails. A nullable reference operand is valid: a null operand produces null, and
 the result remains nullable even when the written target type is non-nullable.
-The operand is evaluated once.
+The operand is evaluated once. This also applies to the null literal.
+Both `null as string` and `null as string?` produce a null `string?` value.
 
 ## Overload resolution
 

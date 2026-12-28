@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed explicit casts ignoring the requested callable signature for
+  method references. Invalid targets and unmatched overloads now report
+  diagnostics. A reference test such as `null as string` now returns null.
+
 - Fixed invalid .NET code for async functions returning `ValueTask<T>`
   without an `await`. Returning the payload directly could crash the caller,
   including when the payload was `unit`.
