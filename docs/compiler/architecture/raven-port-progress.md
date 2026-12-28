@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile the published bootstrap branch (2026-12-28)
+
+The published changes through `6ee5de6c4` correspond to the three main
+revisions below. The merge retains the separate `NeverTypeFacts` source,
+the port's instruction builder and a single nested-case filter. Compiler
+and test sources are unchanged from the verified local integration.
+
+The next target contract gap is `ResolveMapLiteral`. The Raven compilation
+adapter already calls it, but the Raven base contract, binding record and
+neoCLR override still need to match their C# counterparts.
+
 ## Check path-sensitive Never reachability (2026-12-28)
 
 Main revision `f60f1832b` adds eleven cases for direct and imported terminal
