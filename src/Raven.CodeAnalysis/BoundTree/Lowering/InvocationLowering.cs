@@ -53,7 +53,7 @@ internal readonly struct InvocationLowering(BoundTreeRewriter visitor, Invocatio
             receiver = null;
         }
 
-        if (receiver is not BoundBlockExpression && !HasBlock(arguments))
+        if (receiver is not BoundBlockExpression && !NeedsHoisting(arguments))
             return new BoundInvocationExpression(method, arguments, receiver, extension, node.RequiresReceiverAddress);
 
         var statements = new List<BoundStatement>(arguments.Length + 2);
@@ -87,10 +87,10 @@ internal readonly struct InvocationLowering(BoundTreeRewriter visitor, Invocatio
         return arguments;
     }
 
-    private static bool HasBlock(BoundExpression[] arguments)
+    private static bool NeedsHoisting(BoundExpression[] arguments)
     {
         foreach (var argument in arguments)
-            if (argument is BoundBlockExpression)
+            if (argument is BoundBlockExpression || CollectionEvaluation.MayEnumerate(argument))
                 return true;
         return false;
     }

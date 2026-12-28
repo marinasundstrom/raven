@@ -42,6 +42,21 @@ internal static class ArrayLiteralEmission
             il.Emit(OpCodes.Newarr, host.ResolveClrType(elementType));
             for (var i = 0; i < items.Count; i++)
             {
+                if (CollectionEvaluation.MayEnumerate(items[i]))
+                {
+                    var array = il.DeclareLocal(host.ResolveClrType(host.Compilation.CreateArrayTypeSymbol(elementType)));
+                    var item = il.DeclareLocal(host.ResolveClrType(elementType));
+                    il.Emit(OpCodes.Stloc, array);
+                    host.EmitExpression(items[i]);
+                    il.Emit(OpCodes.Stloc, item);
+                    il.Emit(OpCodes.Ldloc, array);
+                    il.Emit(OpCodes.Dup);
+                    il.Emit(OpCodes.Ldc_I4, i);
+                    il.Emit(OpCodes.Ldloc, item);
+                    ArrayAccessEmission.Store(host, elementType);
+                    continue;
+                }
+
                 il.Emit(OpCodes.Dup);
                 il.Emit(OpCodes.Ldc_I4, i);
                 host.EmitExpression(items[i]);

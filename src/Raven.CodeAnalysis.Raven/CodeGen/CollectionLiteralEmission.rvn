@@ -188,8 +188,17 @@ internal readonly struct CollectionInsertion(private val host: ExpressionGenerat
             return
         }
 
-        Receiver()
-        host.EmitExpression(item)
+        if CollectionEvaluation.MayEnumerate(item) && item.Type is TypeSymbol type {
+            let temp = host.ILGenerator.DeclareLocal(host.ResolveClrType(type))
+            host.EmitExpression(item)
+            host.ILGenerator.Emit(OpCodes.Stloc, temp)
+            Receiver()
+            host.ILGenerator.Emit(OpCodes.Ldloc, temp)
+        } else {
+            Receiver()
+            host.EmitExpression(item)
+        }
+
         if item.Type is TypeSymbol source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, element) {
             host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source))
         }

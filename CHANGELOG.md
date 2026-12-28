@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET spreads and comprehensions that left disposable enumerators
+  open after completion or an exception.
+
 - Fixed invalid .NET code for dictionary literals with struct receivers
   or non-void `Add` methods. Dictionary spreads now apply implicit
   conversions to both keys and values.

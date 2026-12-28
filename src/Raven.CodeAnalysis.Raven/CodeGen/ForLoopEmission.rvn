@@ -223,19 +223,7 @@ internal static class ForLoopEmission {
         il.Emit(OpCodes.Stloc, cursor)
 
         // A failed acquisition must never dispose an uninitialized enumerator.
-        let compilation = scope.Compilation
-        let contract = compilation.Options.RuntimeDisposalContract
-        var dispose: MethodSymbol? = null
-        var runtimeCheck = false
-        if contract is not { UseExceptionHandling: false } {
-            UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, type, false, out dispose, out _)
-            if dispose is null && contract is null && !type.IsValueType &&
-                type is not NamedTypeSymbol { IsClosed: true } &&
-                compilation.GetTypeByMetadataName("System.IDisposable") is NamedTypeSymbol disposable {
-                runtimeCheck = UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, disposable, false, out dispose, out _)
-            }
-        }
-
+        let dispose = EnumeratorCleanup.Resolve(scope.Compilation, type, out let runtimeCheck)
         var loopScope = scope
         var exhausted = end
         if dispose is not null {
@@ -257,30 +245,7 @@ internal static class ForLoopEmission {
 
         if let cleanup: MethodSymbol = dispose {
             il.MarkLabel(exhausted)
-            il.BeginFinallyBlock()
-            let method = scope.GetMethodInfo(cleanup)
-            if type.IsValueType {
-                il.Emit(OpCodes.Ldloca, cursor)
-                il.Emit(OpCodes.Constrained, clr)
-                il.Emit(OpCodes.Callvirt, method)
-            } else {
-                var resource = cursor
-                if runtimeCheck {
-                    let owner = scope.ResolveClrType(cleanup.ContainingType ?? throw InvalidOperationException("Missing disposal owner."))
-                    resource = il.DeclareLocal(owner)
-                    il.Emit(OpCodes.Ldloc, cursor)
-                    il.Emit(OpCodes.Isinst, owner)
-                    il.Emit(OpCodes.Stloc, resource)
-                }
-
-                let skip = il.DefineLabel()
-                il.Emit(OpCodes.Ldloc, resource)
-                il.Emit(OpCodes.Brfalse, skip)
-                il.Emit(OpCodes.Ldloc, resource)
-                il.Emit(OpCodes.Callvirt, method)
-                il.MarkLabel(skip)
-            }
-            il.EndExceptionBlock()
+            EnumeratorCleanup.Finish(scope, cursor, type, cleanup, runtimeCheck)
         }
         il.MarkLabel(end)
     }

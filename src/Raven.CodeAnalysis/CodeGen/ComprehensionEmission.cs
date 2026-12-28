@@ -45,6 +45,8 @@ internal readonly struct ComprehensionEmission(ExpressionGenerator host, Collect
         }
 
         var loop = CollectionEnumeration.Begin(host, source);
+        if (loop.IsProtected)
+            scope.EnterExceptionRegion(host.MethodBodyGenerator.GetOrCreateReturnLabel());
         loop.Current(variable.Type);
         host.ILGenerator.Emit(OpCodes.Stloc, local);
         Body(scope, loop.Start);
@@ -132,9 +134,11 @@ internal readonly struct ComprehensionEmission(ExpressionGenerator host, Collect
     }
 }
 
-internal readonly struct CollectionEnumeration(ExpressionGenerator host, IILocal iterator, TypeSymbol type, ILLabel start, ILLabel end)
+internal readonly struct CollectionEnumeration(ExpressionGenerator host, IILocal iterator, TypeSymbol type, ILLabel start, ILLabel end,
+    MethodSymbol? dispose, bool runtimeCheck)
 {
     internal ILLabel Start => start;
+    internal bool IsProtected => dispose is not null;
 
     internal static CollectionEnumeration Begin(ExpressionGenerator host, BoundExpression source)
     {
@@ -152,6 +156,10 @@ internal readonly struct CollectionEnumeration(ExpressionGenerator host, IILocal
         var iterator = il.DeclareLocal(host.ResolveClrType(type));
         il.Emit(OpCodes.Stloc, iterator);
 
+        var dispose = EnumeratorCleanup.Resolve(host.Compilation, type, out var runtimeCheck);
+        if (dispose is not null)
+            il.BeginExceptionBlock();
+
         var start = il.DefineLabel();
         var end = il.DefineLabel();
         il.MarkLabel(start);
@@ -159,7 +167,7 @@ internal readonly struct CollectionEnumeration(ExpressionGenerator host, IILocal
         il.Emit(OpCodes.Ldloc, iterator);
         il.Emit(OpCodes.Callvirt, host.GetMethodInfo(move));
         il.Emit(OpCodes.Brfalse, end);
-        return new CollectionEnumeration(host, iterator, type, start, end);
+        return new CollectionEnumeration(host, iterator, type, start, end, dispose, runtimeCheck);
     }
 
     internal void Current(TypeSymbol item)
@@ -176,5 +184,7 @@ internal readonly struct CollectionEnumeration(ExpressionGenerator host, IILocal
     {
         host.ILGenerator.Emit(OpCodes.Br, start);
         host.ILGenerator.MarkLabel(end);
+        if (dispose is not null)
+            EnumeratorCleanup.Finish(host, iterator, type, dispose, runtimeCheck);
     }
 }

@@ -52,7 +52,7 @@ internal readonly struct InvocationLowering(visitor: BoundTreeRewriter, services
             receiver = null
         }
 
-        if receiver is not BoundBlockExpression && !HasBlock(arguments) {
+        if receiver is not BoundBlockExpression && !NeedsHoisting(arguments) {
             return BoundInvocationExpression(method, arguments, receiver, extension, node.RequiresReceiverAddress)
         }
 
@@ -89,9 +89,9 @@ internal readonly struct InvocationLowering(visitor: BoundTreeRewriter, services
         return arguments
     }
 
-    private static func HasBlock(arguments: BoundExpression[]) -> bool {
+    private static func NeedsHoisting(arguments: BoundExpression[]) -> bool {
         for argument in arguments {
-            if argument is BoundBlockExpression {
+            if argument is BoundBlockExpression || CollectionEvaluation.MayEnumerate(argument) {
                 return true
             }
         }

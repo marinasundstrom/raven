@@ -172,8 +172,20 @@ internal readonly struct CollectionInsertion(ExpressionGenerator host, IILocal l
             return;
         }
 
-        Receiver();
-        host.EmitExpression(item);
+        if (CollectionEvaluation.MayEnumerate(item) && item.Type is { } type)
+        {
+            var temp = host.ILGenerator.DeclareLocal(host.ResolveClrType(type));
+            host.EmitExpression(item);
+            host.ILGenerator.Emit(OpCodes.Stloc, temp);
+            Receiver();
+            host.ILGenerator.Emit(OpCodes.Ldloc, temp);
+        }
+        else
+        {
+            Receiver();
+            host.EmitExpression(item);
+        }
+
         if (item.Type is { } source && ValueConversionEmission.ShouldBoxForReferenceTarget(source, element))
             host.ILGenerator.Emit(OpCodes.Box, host.ResolveClrType(source));
         Add();

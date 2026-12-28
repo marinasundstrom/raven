@@ -39,6 +39,20 @@ internal static class ArrayLiteralEmission {
             il.Emit(OpCodes.Ldc_I4, items.Count)
             il.Emit(OpCodes.Newarr, host.ResolveClrType(elementType))
             for i in 0..items.Count {
+                if CollectionEvaluation.MayEnumerate(items[i]) {
+                    let array = il.DeclareLocal(host.ResolveClrType(host.Compilation.CreateArrayTypeSymbol(elementType)))
+                    let item = il.DeclareLocal(host.ResolveClrType(elementType))
+                    il.Emit(OpCodes.Stloc, array)
+                    host.EmitExpression(items[i])
+                    il.Emit(OpCodes.Stloc, item)
+                    il.Emit(OpCodes.Ldloc, array)
+                    il.Emit(OpCodes.Dup)
+                    il.Emit(OpCodes.Ldc_I4, i)
+                    il.Emit(OpCodes.Ldloc, item)
+                    ArrayAccessEmission.Store(host, elementType)
+                    continue
+                }
+
                 il.Emit(OpCodes.Dup)
                 il.Emit(OpCodes.Ldc_I4, i)
                 host.EmitExpression(items[i])

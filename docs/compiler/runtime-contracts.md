@@ -1420,6 +1420,14 @@ address. A replacement collection becomes the next receiver. Other
 non-void results are discarded so the next iteration starts with an
 empty evaluation stack. This does not extend native neoCLR support.
 
+On .NET, spreads and comprehensions that acquire an enumerator follow
+the synchronous `for` disposal contract. The protected region starts
+after successful acquisition. The default contract checks a non-generic
+enumerator for `IDisposable` at runtime and disposes it on completion
+or exception. A contract that disables exception handling does not
+introduce a finally block. Range comprehensions and direct array copies
+do not acquire an enumerator.
+
 The .NET emitter boxes generic sources as needed for non-generic
 enumeration and recovers generic elements from Current for both value
 and reference instantiations. This changes neither the runtime contract

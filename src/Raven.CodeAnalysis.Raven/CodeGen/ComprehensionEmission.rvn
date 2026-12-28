@@ -41,6 +41,9 @@ internal readonly struct ComprehensionEmission(private val host: ExpressionGener
         }
 
         let enumeration = CollectionEnumeration.Begin(host, source)
+        if enumeration.IsProtected {
+            scope.EnterExceptionRegion(host.MethodBodyGenerator.GetOrCreateReturnLabel())
+        }
         enumeration.Current(variable.Type)
         host.ILGenerator.Emit(OpCodes.Stloc, local)
         Body(scope, enumeration.Start)
@@ -118,8 +121,11 @@ internal readonly struct ComprehensionEmission(private val host: ExpressionGener
 }
 
 internal readonly struct CollectionEnumeration(private val host: ExpressionGenerator, private val iterator: IILocal,
-    private val type: TypeSymbol, private val start: ILLabel, private val end: ILLabel) {
+    private val type: TypeSymbol, private val start: ILLabel, private val end: ILLabel,
+    private val dispose: MethodSymbol?, private val runtimeCheck: bool) {
     internal val Start: ILLabel => start
+
+    internal val IsProtected: bool => dispose is not null
 
     internal static func Begin(host: ExpressionGenerator, source: BoundExpression) -> CollectionEnumeration {
         let il = host.ILGenerator
@@ -137,6 +143,11 @@ internal readonly struct CollectionEnumeration(private val host: ExpressionGener
         let storage = il.DeclareLocal(host.ResolveClrType(enumeratorType))
         il.Emit(OpCodes.Stloc, storage)
 
+        let cleanup = EnumeratorCleanup.Resolve(host.Compilation, enumeratorType, out let check)
+        if cleanup is not null {
+            il.BeginExceptionBlock()
+        }
+
         let loopStart = il.DefineLabel()
         let loopEnd = il.DefineLabel()
         il.MarkLabel(loopStart)
@@ -144,7 +155,7 @@ internal readonly struct CollectionEnumeration(private val host: ExpressionGener
         il.Emit(OpCodes.Ldloc, storage)
         il.Emit(OpCodes.Callvirt, host.GetMethodInfo(move))
         il.Emit(OpCodes.Brfalse, loopEnd)
-        return CollectionEnumeration(host, storage, enumeratorType, loopStart, loopEnd)
+        return CollectionEnumeration(host, storage, enumeratorType, loopStart, loopEnd, cleanup, check)
     }
 
     internal func Current(item: TypeSymbol) {
@@ -159,5 +170,8 @@ internal readonly struct CollectionEnumeration(private val host: ExpressionGener
     internal func End() {
         host.ILGenerator.Emit(OpCodes.Br, start)
         host.ILGenerator.MarkLabel(end)
+        if let cleanup: MethodSymbol = dispose {
+            EnumeratorCleanup.Finish(host, iterator, type, cleanup, runtimeCheck)
+        }
     }
 }

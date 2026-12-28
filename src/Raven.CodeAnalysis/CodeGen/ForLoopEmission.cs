@@ -248,21 +248,7 @@ internal static class ForLoopEmission
         il.Emit(OpCodes.Stloc, cursor);
 
         // A failed acquisition must never dispose an uninitialized enumerator.
-        var compilation = scope.Compilation;
-        var contract = compilation.Options.RuntimeDisposalContract;
-        MethodSymbol? dispose = null;
-        var runtimeCheck = false;
-        if (contract is not { UseExceptionHandling: false })
-        {
-            UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, type, false, out dispose, out _);
-            if (dispose is null && contract is null && !type.IsValueType &&
-                type is not NamedTypeSymbol { IsClosed: true } &&
-                compilation.GetTypeByMetadataName("System.IDisposable") is { } disposable)
-            {
-                runtimeCheck = UseDisposalUtilities.TryResolveUseDisposeMethod(compilation, disposable, false, out dispose, out _);
-            }
-        }
-
+        var dispose = EnumeratorCleanup.Resolve(scope.Compilation, type, out var runtimeCheck);
         var loop = scope;
         var exhausted = end;
         if (dispose is not null)
@@ -286,34 +272,7 @@ internal static class ForLoopEmission
         if (dispose is not null)
         {
             il.MarkLabel(exhausted);
-            il.BeginFinallyBlock();
-            var method = scope.GetMethodInfo(dispose);
-            if (type.IsValueType)
-            {
-                il.Emit(OpCodes.Ldloca, cursor);
-                il.Emit(OpCodes.Constrained, clr);
-                il.Emit(OpCodes.Callvirt, method);
-            }
-            else
-            {
-                var resource = cursor;
-                if (runtimeCheck)
-                {
-                    var owner = scope.ResolveClrType(dispose.ContainingType!);
-                    resource = il.DeclareLocal(owner);
-                    il.Emit(OpCodes.Ldloc, cursor);
-                    il.Emit(OpCodes.Isinst, owner);
-                    il.Emit(OpCodes.Stloc, resource);
-                }
-
-                var skip = il.DefineLabel();
-                il.Emit(OpCodes.Ldloc, resource);
-                il.Emit(OpCodes.Brfalse, skip);
-                il.Emit(OpCodes.Ldloc, resource);
-                il.Emit(OpCodes.Callvirt, method);
-                il.MarkLabel(skip);
-            }
-            il.EndExceptionBlock();
+            EnumeratorCleanup.Finish(scope, cursor, type, dispose, runtimeCheck);
         }
         il.MarkLabel(end);
     }

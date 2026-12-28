@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dispose enumerators in .NET spreads and comprehensions (2026-12-28)
+
+`EnumeratorCleanup` now resolves the disposal contract and emits the
+finally block for both `for` and `CollectionEnumeration`. Acquisition
+precedes the protected region. The comprehension scope routes exits
+through the method's return label when cleanup is active. Nested array
+and list items and call arguments can require temporary storage so the
+protected region starts with an empty evaluation stack.
+
+Before the fix, 12 of 13 new lifetime tests observed zero disposals.
+The failed acquisition correctly skipped disposal. Coverage includes
+exceptions from advancement, current access, selectors and insertion,
+along with nested array, list and argument expressions.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid matched 450
+distinct focused and 7,673 parity tests by name. Both hybrids passed
+IL verification and used Raven cleanup from both enumeration paths.
+Native neoCLR was not run. Further nesting to check includes dictionary
+values, assignment destinations, constructors and calls mixing a
+by-reference argument with a spread.
+
 ## Port .NET dictionary literals and comprehensions (2026-12-28)
 
 `DictionaryLiteralEmission` uses one insertion path for direct entries,
@@ -28,8 +49,6 @@ share the two-parameter `Add` lookup. The new implementation reuses
 between keyed and unkeyed comprehensions. `CollectionEnumeration` also
 serves spreads. This removes duplicate enumeration loops, per-entry
 method resolution, callback closures and the unused list-of-pairs path.
-Follow up on enumerator disposal for non-generic spreads and comprehensions,
-including exceptional exits and nested expressions.
 
 The first eight new .NET cases previously threw `InvalidProgramException`.
 Six cover non-void `Add` on classes and structs. Two cover widening
