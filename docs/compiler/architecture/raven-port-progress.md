@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port variadic argument binding (2026-12-28)
+
+`ParamsArgumentBinding` first tries to convert a single unspread argument
+to the whole parameter type. Otherwise it binds each element in order,
+checks spread sources and retains the struct union default-state check.
+Generic inference and collection builders use the same element lookup
+for one-dimensional arrays and enumerable types. The block binder still
+owns conversions and the diagnostic context.
+
+Both implementations use a fixed-size buffer for expanded arguments
+and share the empty buffer. Each spread occupies one slot until runtime
+enumeration. Four C# execution cases mutate the received array to verify
+that a normal call preserves the caller's storage and a spread copies
+its elements. They cover positional and named arguments and passed on
+the original compiler before extraction.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+271 focused and 273 adjacent cases (468 distinct), plus 7,675 parity
+cases. Both Raven component images passed IL verification. The host
+called the Raven binding, syntax and element lookup helpers. Coverage
+includes neoCLR semantic checks for named arguments. Native neoCLR
+execution was outside this slice.
+
 ## Port optional argument binding (2026-12-28)
 
 `OptionalArgumentBinding` handles omitted parameters after caller information

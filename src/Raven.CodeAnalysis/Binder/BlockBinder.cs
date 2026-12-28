@@ -7937,10 +7937,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         SyntaxNode? receiverSyntax = null)
     {
         var converted = new BoundExpression[parameters.Length];
-        BoundArgument[] paramsArguments = Array.Empty<BoundArgument>();
-        var paramsParameterIndex = -1;
-
-        if (!OverloadResolver.TryMapArguments(parameters, arguments, treatAsExtension: false, out var mappedArguments, out paramsArguments, out paramsParameterIndex))
+        if (!OverloadResolver.TryMapArguments(parameters, arguments, treatAsExtension: false, out var mappedArguments, out var paramsArguments, out var paramsParameterIndex))
         {
             mappedArguments = new BoundArgument?[parameters.Length];
 
@@ -7954,112 +7951,12 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         for (int i = 0; i < parameters.Length; i++)
         {
             var parameter = parameters[i];
-            if (i == paramsParameterIndex)
-            {
-                var mappedParamsArgument = mappedArguments[i];
-                if (mappedParamsArgument is not null)
-                {
-                    // Explicit params-array argument (normal form): convert as a regular parameter.
-                }
-                else
-                {
-                    if (paramsArguments.Length == 1 &&
-                        !paramsArguments[0].IsSpread &&
-                        paramsArguments[0].Type is not null &&
-                        TryClassifyParameterArgument(parameter.Type, paramsArguments[0].Expression, out var paramsArrayTargetType, out var paramsArrayConversion))
-                    {
-                        var singleParamsArgument = paramsArguments[0];
-                        var paramsSyntaxNode = singleParamsArgument.Syntax switch
-                        {
-                            ArgumentSyntax argumentSyntax => argumentSyntax.Expression,
-                            SyntaxNode node => node,
-                            _ => null
-                        };
-
-                        converted[i] = ApplyConversion(singleParamsArgument.Expression, paramsArrayTargetType, paramsArrayConversion, paramsSyntaxNode);
-                        continue;
-                    }
-
-                    if (!TryGetVarParamsElementType(parameter.Type, out var elementType))
-                    {
-                        converted[i] = new BoundErrorExpression(parameter.Type, null, BoundExpressionReason.ArgumentBindingFailed);
-                        continue;
-                    }
-
-                    var paramsElements = new List<BoundExpression>(paramsArguments.Length);
-
-                    foreach (var paramsArgument in paramsArguments)
-                    {
-                        var paramsExpression = paramsArgument.Expression;
-                        var paramsSyntaxNode = paramsArgument.Syntax switch
-                        {
-                            ArgumentSyntax argumentSyntax => argumentSyntax.Expression,
-                            SyntaxNode node => node,
-                            _ => null
-                        };
-
-                        if (paramsArgument.IsSpread)
-                        {
-                            if (paramsExpression.Type is not { } sourceType ||
-                                CollectionElementInference.Spread(this, sourceType) is not { IsEnumerable: true, Element: var spreadElementType })
-                            {
-                                var typeName = paramsExpression.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "unknown";
-                                _diagnostics.ReportSpreadSourceMustBeEnumerable(typeName, paramsSyntaxNode?.GetLocation() ?? Location.None);
-                                paramsElements.Add(new BoundErrorExpression(elementType, null, BoundExpressionReason.TypeMismatch));
-                                continue;
-                            }
-
-                            if (!IsAssignable(elementType, spreadElementType, out _))
-                            {
-                                var fromType = spreadElementType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                                var toType = elementType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                                ReportCannotConvertFromTypeToType(fromType, toType, paramsSyntaxNode?.GetLocation() ?? Location.None);
-                                paramsElements.Add(new BoundErrorExpression(elementType, null, BoundExpressionReason.TypeMismatch));
-                                continue;
-                            }
-
-                            paramsElements.Add(new BoundSpreadElement(paramsExpression));
-                            continue;
-                        }
-
-                        if (!ShouldAttemptConversion(paramsExpression) ||
-                            elementType.TypeKind == TypeKind.Error ||
-                            paramsExpression.Type is null)
-                        {
-                            paramsElements.Add(paramsExpression);
-                            continue;
-                        }
-
-                        if (!IsAssignable(elementType, paramsExpression, out var elementConversion))
-                        {
-                            var location = paramsSyntaxNode?.GetLocation() ?? parameter.Locations.FirstOrDefault();
-                            if (location is not null)
-                            {
-                                ReportCannotConvertFromTypeToType(
-                                    paramsExpression.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                                    elementType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                                    location);
-                            }
-
-                            paramsElements.Add(new BoundErrorExpression(elementType, null, BoundExpressionReason.TypeMismatch));
-                            continue;
-                        }
-
-                        if (ReportStructUnionArgumentMayBeDefault(parameter, elementType, paramsExpression, paramsSyntaxNode))
-                        {
-                            paramsElements.Add(new BoundErrorExpression(elementType, null, BoundExpressionReason.ArgumentBindingFailed));
-                            continue;
-                        }
-
-                        paramsElements.Add(ApplyConversion(paramsExpression, elementType, elementConversion, paramsSyntaxNode));
-                    }
-
-                    converted[i] = new BoundCollectionExpression(parameter.Type, paramsElements, parameter);
-                    continue;
-                }
-            }
-
             var argument = mappedArguments[i];
+            if (i == paramsParameterIndex && argument is null)
+            {
+                converted[i] = ParamsArgumentBinding.Bind(this, _diagnostics, parameter, paramsArguments);
+                continue;
+            }
 
             if (argument is null)
             {
@@ -8083,12 +7980,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 !SymbolEqualityComparer.IgnoringNullability.Equals(parameter.Type, expression.Type) &&
                 boundArgument.DirectInterpolation is { } interpolation)
                 expression = BindExpressionWithTargetType(interpolation, parameter.Type);
-            var syntaxNode = boundArgument.Syntax switch
-            {
-                ArgumentSyntax argumentSyntax => argumentSyntax.Expression,
-                SyntaxNode node => node,
-                _ => null
-            };
+            var syntaxNode = ParamsArgumentBinding.ArgumentSyntaxNode(boundArgument);
 
             if (parameter.RefKind == RefKind.Out &&
                 expression is BoundAddressOfExpression { IsUntypedOutDeclaration: true } &&
@@ -8249,27 +8141,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         var unionType = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
         _diagnostics.ReportStructUnionReturnMayBeDefault(unionType, syntaxNode.GetLocation());
         return true;
-    }
-
-    private bool TryGetVarParamsElementType(TypeSymbol parameterType, out TypeSymbol elementType)
-    {
-        parameterType = parameterType.GetNonNullableType();
-
-        if (parameterType is ArrayTypeSymbol { IsSZArray: true } arrayType)
-        {
-            elementType = arrayType.ElementType;
-            return true;
-        }
-
-        if (parameterType is NamedTypeSymbol namedType &&
-            TryGetIEnumerableElementType(namedType, out var enumerableElementType))
-        {
-            elementType = enumerableElementType;
-            return true;
-        }
-
-        elementType = Compilation.ErrorTypeSymbol;
-        return false;
     }
 
     private static bool IsSystemDelegateLike(TypeSymbol type)

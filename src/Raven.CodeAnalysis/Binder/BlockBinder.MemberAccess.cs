@@ -1456,8 +1456,8 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 }
 
                 if (parameter.IsVarParams && naturalBound is BoundCollectionExpression &&
-                    TryGetVarParamsElementType(parameterType, out var parameterElementType) &&
-                    TryGetVarParamsElementType(argumentType, out var argumentElementType))
+                    ParamsArgumentBinding.ElementType(parameterType) is { } parameterElementType &&
+                    ParamsArgumentBinding.ElementType(argumentType) is { } argumentElementType)
                 {
                     // A collection expression's natural collection is provisional.
                     // Infer its elements so the actual argument can bind against

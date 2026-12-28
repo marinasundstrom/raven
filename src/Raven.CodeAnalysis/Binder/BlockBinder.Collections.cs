@@ -134,7 +134,7 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
         => OverloadResolver.ApplyTypeArgumentInference(method, null, arguments, Compilation, this, ImmutableArray<TypeSymbol>.Empty);
 
     TypeSymbol? CollectionBuilderServices.ParamsItem(TypeSymbol type)
-        => TryGetVarParamsElementType(type, out var element) ? element : null;
+        => ParamsArgumentBinding.ElementType(type);
 
     int? CollectionBuilderServices.ArgumentCost(TypeSymbol source, TypeSymbol target)
         => IsAssignable(target, source, out var conversion) ? conversion.IsIdentity ? 0 : 1 : null;

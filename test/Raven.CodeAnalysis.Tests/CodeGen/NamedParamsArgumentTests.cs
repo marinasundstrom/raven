@@ -33,6 +33,28 @@ public sealed class NamedParamsArgumentTests
         Assert.Equal(expected, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("items", 42)]
+    [InlineData("values: items", 42)]
+    [InlineData("...items", 1)]
+    [InlineData("values: ...items", 1)]
+    public void DotNet_ParamsArraySharesStorageOnlyInNormalForm(string arguments, int expected)
+    {
+        var compilation = Create($$"""
+            {
+                let items: int[] = [1, 2]
+                NamedParamsFixture.Replace({{arguments}})
+                return items[0]
+            }
+            """, TargetPlatform.DotNet, block: true);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(expected, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void DotNet_ExpandedNamedArgumentMatchesCSharp()
@@ -71,7 +93,7 @@ public sealed class NamedParamsArgumentTests
         Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
-    private static Compilation Create(string call, TargetPlatform target)
+    private static Compilation Create(string call, TargetPlatform target, bool block = false)
     {
         var source = $$"""
             import Raven.CodeAnalysis.Tests.*
@@ -79,7 +101,7 @@ public sealed class NamedParamsArgumentTests
             public class Probe {
                 static func SourceCount(params values: int[]) -> int => values.Length
                 static func SourceGeneric<T>(params values: T[]) -> int => values.Length
-                static func Run() -> int => {{call}}
+                static func Run() -> int {{(block ? "" : "=> ")}}{{call}}
             }
             """;
         return Compilation.Create("NamedParamsProbe", [SyntaxTree.ParseText(source)],
@@ -90,6 +112,7 @@ public sealed class NamedParamsArgumentTests
 
 public static class NamedParamsFixture
 {
+    public static void Replace(params int[] values) => values[0] = 42;
     public static int Select(params int[] values) => 1;
     public static int Select(params object[] values) => 2;
     public static int[] Array() => [1, 2];
