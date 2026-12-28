@@ -20,7 +20,7 @@ if (args.Skip(1).Contains("--signature-ranges"))
             var contract = Compilation.GetSignatureRange(attributes);
             if (contract?.Range != new Int32RangeRefinement(0, 100) ||
                 (name == "Named" ? !SymbolEqualityComparer.Default.Equals(contract.Value.Declaration, declaration) : contract.Value.Declaration != null) ||
-                attributes.Single().ConstructorArguments.Length != (name == "Named" ? 3 : 2))
+                attributes.Single().ConstructorArguments.Length != 4)
                 throw new Exception($"Incorrect imported refinement on {name}: {contract}, arguments={attributes.Single().ConstructorArguments.Length}");
         }
     }
@@ -33,7 +33,7 @@ if (args.Skip(1).Contains("--signature-ranges"))
             contract?.Range != new Int32RangeRefinement(0, 100) ||
             (name == "NamedField" ? !SymbolEqualityComparer.Default.Equals(contract.Value.Declaration, declaration)
                                   : contract.Value.Declaration != null) ||
-            attributes.Single().ConstructorArguments.Length != (name == "NamedField" ? 3 : 2)))
+            attributes.Single().ConstructorArguments.Length != 4))
             throw new Exception($"Incorrect imported field {name}: {contract}");
     }
     foreach (var name in new[] { "NamedLevel", "InlineLevel", "Unrestricted" })
@@ -52,6 +52,15 @@ if (args.Skip(1).Contains("--signature-ranges"))
                 throw new Exception($"Incorrect imported property contract on {name}: {contract}");
         }
     }
+    var logical = compilation.PrepareRangeSignatures().Logical;
+    var imported = logical.GetTypeByMetadataName("Demo.Progress.Progress")!;
+    var percentage = logical.GetTypeByMetadataName("Demo.Progress.Percentage")!;
+    var named = imported.GetMembers("Named").OfType<MethodSymbol>().Single();
+    foreach (var projected in new[] { named.ReturnType, named.Parameters.Single().Type,
+                 imported.GetMembers("NamedField").OfType<FieldSymbol>().Single().Type,
+                 imported.GetMembers("NamedLevel").OfType<PropertySymbol>().Single().Type })
+        if (!SymbolEqualityComparer.Default.Equals(projected, percentage))
+            throw new Exception($"Expected imported nominal Percentage, got {projected}");
     Console.WriteLine("Named and inline parameter and return slots verified from the imported library.");
     return;
 }

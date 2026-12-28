@@ -245,7 +245,7 @@ internal class TypeDeclarationParser : SyntaxParser
             return false;
 
         var kind = context.PeekToken(2).Kind;
-        return kind == SyntaxKind.LessThanToken || kind == SyntaxKind.EqualsToken && context.PeekToken(3).Kind is SyntaxKind.OpenParenToken or SyntaxKind.IntKeyword;
+        return kind == SyntaxKind.LessThanToken || kind == SyntaxKind.EqualsToken && context.PeekToken(3).Kind is SyntaxKind.OpenParenToken or SyntaxKind.IntKeyword or SyntaxKind.LongKeyword;
     }
 
     internal MemberDeclarationSyntax ParseTypeDefinition(SyntaxList attributes, SyntaxList modifiers)
@@ -256,7 +256,7 @@ internal class TypeDeclarationParser : SyntaxParser
         if (!ConsumeTokenOrMissing(SyntaxKind.EqualsToken, out var equals))
             AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.CharacterExpected, GetSpanOfPeekedToken(), "="));
 
-        if (parameters is null && PeekToken().Kind == SyntaxKind.IntKeyword)
+        if (parameters is null && PeekToken().Kind is SyntaxKind.IntKeyword or SyntaxKind.LongKeyword)
         {
             var underlying = ReadToken();
             var isKeyword = ExpectToken(SyntaxKind.IsKeyword);

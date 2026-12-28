@@ -41,6 +41,11 @@ internal sealed class NativeModuleSymbol : SymbolBase, ModuleSymbol
     private readonly NativeAssemblySymbol assembly;
     private readonly Dictionary<uint, NativeNamedTypeSymbol> typeSymbols;
     private readonly ConcurrentDictionary<NeoCLR.Metadata.Experimental.Introspection.TypeInfo, TypeSymbol> viewSymbols = new();
+    internal TypeSymbol ProjectSlot(TypeSymbol storage, Func<ImmutableArray<AttributeData>> attributes) =>
+        compilation.ProjectNamedRefinements && storage.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64
+            ? Compilation.GetSignatureRange(attributes())?.Declaration ?? storage
+            : storage;
+
     internal NativeModuleSymbol(Compilation compilation, NativeAssemblySymbol assembly)
         : base(SymbolKind.Module, assembly.Reference.Definition.MainModule.Name, assembly, null, null, [], [])
     {
@@ -330,7 +335,7 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
         attributes = new(() => module.MapAttributes(view.GetCustomAttributes()));
         returnAttributes = new(() => module.MapAttributes(view.GetReturnCustomAttributes()));
         declaredFunctionType = new(() => view.FunctionType is FunctionTypeInfo ? null : module.MapView(view.FunctionType));
-        returnType = new(() => DeclaredFunctionType is { } operand ? new FunctionReturnTypeSymbolImplementation(operand, compilation.GetSpecialType(SpecialType.System_Unit)) : MethodKind == MethodKind.Constructor ? compilation.GetSpecialType(SpecialType.System_Void) : module.MapAnnotatedView(view.ReturnType, view.ReturnNullableAnnotation));
+        returnType = new(() => DeclaredFunctionType is { } operand ? new FunctionReturnTypeSymbolImplementation(operand, compilation.GetSpecialType(SpecialType.System_Unit)) : MethodKind == MethodKind.Constructor ? compilation.GetSpecialType(SpecialType.System_Void) : module.ProjectSlot(module.MapAnnotatedView(view.ReturnType, view.ReturnNullableAnnotation), GetReturnTypeAttributes));
         if (owner is NativeNamedTypeSymbol { IsExtensionContainer: true } && IsStatic && MethodKind == MethodKind.UserDefinedOperator)
         {
             foreach (var parameter in view.GetParameters())
@@ -402,10 +407,11 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
 internal sealed class NativeParameterSymbol : SymbolBase, ParameterSymbol
 {
     internal NativeParameterSymbol(int ordinal, string? name, TypeSymbol type, NativeMethodSymbol method, RefKind refKind, bool isParameterArray, Func<ImmutableArray<AttributeData>> readAttributes, bool hasDefaultValue, object? defaultValue)
-        : base(SymbolKind.Parameter, name ?? "$arg" + ordinal, method, null, method.ContainingNamespace, [], []) { Type = type; RefKind = refKind; HasImplicitName = name is null; IsVarParams = isParameterArray; attributes = new(readAttributes); HasExplicitDefaultValue = hasDefaultValue; ExplicitDefaultValue = defaultValue; }
+        : base(SymbolKind.Parameter, name ?? "$arg" + ordinal, method, null, method.ContainingNamespace, [], []) { storage = type; RefKind = refKind; HasImplicitName = name is null; IsVarParams = isParameterArray; attributes = new(readAttributes); HasExplicitDefaultValue = hasDefaultValue; ExplicitDefaultValue = defaultValue; }
     private readonly Lazy<ImmutableArray<AttributeData>> attributes;
     public override ImmutableArray<AttributeData> GetAttributes() => attributes.Value;
-    public TypeSymbol Type { get; }
+    private readonly TypeSymbol storage;
+    public TypeSymbol Type => ((NativeModuleSymbol)ContainingModule).ProjectSlot(storage, GetAttributes);
     public bool HasImplicitName { get; }
     public bool IsVarParams { get; }
     public RefKind RefKind { get; }

@@ -27,7 +27,7 @@ internal static class UnaryExpressionBinding
         {
             SyntaxKind.PreIncrementExpression or SyntaxKind.PreDecrementExpression =>
                 Mutate(host, diagnostics, operand, syntax.Expression, syntax.OperatorToken, false),
-            SyntaxKind.AddressOfExpression => AddressBinding.BindAddress(host, operand),
+            SyntaxKind.AddressOfExpression => AddressBinding.BindAddress(host, operand, syntax, diagnostics),
             SyntaxKind.FixedExpression => AddressBinding.BindFixed(host, diagnostics, operand, syntax),
             SyntaxKind.DereferenceExpression => AddressBinding.BindDereference(host, diagnostics, operand, syntax),
             _ => BindOperator(host, diagnostics, syntax, operand)

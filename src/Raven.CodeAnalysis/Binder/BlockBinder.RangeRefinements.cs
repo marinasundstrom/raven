@@ -24,7 +24,7 @@ partial class BlockBinder
 
     void RefinementServices.CheckImportedRange(Symbol slot, TypeSymbol type, BoundExpression value, SyntaxNode? site)
     {
-        if (Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR && type.SpecialType == SpecialType.System_Int32 &&
+        if (!Compilation.IsRefinementStoragePass && Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR && type.SpecialType is (SpecialType.System_Int32 or SpecialType.System_Int64) &&
             !SymbolEqualityComparer.Default.Equals(slot.ContainingAssembly, Compilation.Assembly) &&
             Compilation.GetSignatureRange(slot.GetAttributes()) is { } contract && !EstablishesRange(value, site, contract.Range))
             _diagnostics.Report(Diagnostic.Create(Compilation.UnprovenRefinement, site?.GetLocation() ?? Location.None,

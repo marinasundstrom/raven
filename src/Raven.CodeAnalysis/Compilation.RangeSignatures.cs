@@ -5,8 +5,12 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
+    internal bool ProjectNamedRefinements { get; private set; }
+
+    internal bool IsRefinementStoragePass { get; private set; }
+
     // The logical pass uses the existing proof checker. The second pass emits
-    // ordinary Int32 signatures and attaches the contract to individual slots.
+    // ordinary integer signatures and attaches the contract to individual slots.
     public (Compilation Logical, Func<Compilation> Storage) PrepareRangeSignatures()
     {
         var anonymous = new HashSet<(string Module, string Name)>();
@@ -15,7 +19,7 @@ public partial class Compilation
         {
             foreach (var range in root.DescendantNodes().OfType<InlineRangeTypeSyntax>())
             {
-                if (range.Underlying.ToString() != "int" ||
+                if (range.Underlying.ToString() is not ("int" or "long") ||
                     range.Parent is not (ArrowTypeClauseSyntax or TypeAnnotationClauseSyntax) ||
                     (range.Parent.Parent is not (MethodDeclarationSyntax or ParameterSyntax or PropertyDeclarationSyntax) &&
                      range.Parent.Parent is not VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax }) ||
@@ -23,18 +27,27 @@ public partial class Compilation
                     throw new InvalidDataException($"Unsupported experimental range at {range.GetLocation()}");
                 var module = string.Join(".", range.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
                     .Reverse().Select(declaration => declaration.Name));
-                var name = $"__InlineInt32Range_{(uint)bounds.Minimum:X8}_{(uint)bounds.Maximum:X8}";
+                var name = $"__InlineRange_{range.Underlying}_{bounds.Minimum:X16}_{bounds.Maximum:X16}";
                 if (anonymous.Add((module, name)))
                 {
                     var prefix = module.Length == 0 ? "" : $"module {module}\n";
-                    companions.Add(SyntaxTree.ParseText($"{prefix}public type {name} = int is {bounds.Minimum}..={bounds.Maximum}\n",
+                    companions.Add(SyntaxTree.ParseText($"{prefix}public type {name} = {range.Underlying} is {bounds.Minimum}..={bounds.Maximum}\n",
                         path: $"{tree.FilePath}.{range.Span.Start}.inline.rvn"));
                 }
                 edit(range.Span.Start, range.Span.Length, name);
             }
         });
         if (companions.Count != 0) logical = logical.AddSyntaxTrees(companions.ToArray());
-        return (logical, () => Rewrite(logical, (tree, root, edit) =>
+        logical.ProjectNamedRefinements = true;
+        Compilation Storage()
+        {
+            var result = Rewrite(logical, RewriteSlots);
+            result.IsRefinementStoragePass = true;
+            return result;
+        }
+        return (logical, Storage);
+
+        void RewriteSlots(SyntaxTree tree, CompilationUnitSyntax root, Action<int, int, string> edit)
         {
             var model = logical.GetSemanticModel(tree);
             foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
@@ -63,16 +76,27 @@ public partial class Compilation
                     Slot(annotation.Type, field.Span.Start, type, "");
             }
 
+            foreach (var local in root.DescendantNodes().OfType<VariableDeclaratorSyntax>())
+            {
+                if (local.Parent.Parent is FieldDeclarationSyntax || local.TypeAnnotation is not { } annotation ||
+                    model.GetTypeInfo(annotation.Type).Type is not { } type || GetInt32RangeRefinement(type) is null)
+                    continue;
+                edit(annotation.Type.Span.Start, annotation.Type.Span.Length, StorageName(type));
+            }
+
+            static string StorageName(TypeSymbol type) =>
+                type.GetMembers("Validate").OfType<MethodSymbol>().Single().Parameters[0].Type.SpecialType == SpecialType.System_Int64
+                    ? "long" : "int";
+
             void Slot(TypeSyntax syntax, int position, TypeSymbol type, string target)
             {
                 if (GetInt32RangeRefinement(type) is not { } range) return;
                 var inline = anonymous.Any(entry => SymbolEqualityComparer.Default.Equals(type,
                     logical.GetTypeByMetadataName(entry.Module.Length == 0 ? entry.Name : $"{entry.Module}.{entry.Name}")));
-                var identity = inline ? "" : $", typeof({syntax})";
-                edit(syntax.Span.Start, syntax.Span.Length, "int");
-                edit(position, 0, $"[{target}Raven.Experimental.Int32Range({range.Minimum}, {range.Maximum}{identity})] ");
+                edit(syntax.Span.Start, syntax.Span.Length, StorageName(type));
+                edit(position, 0, $"[{target}Raven.Experimental.RefinementValidator(typeof({syntax}), {(inline ? "false" : "true")}, \"{range.Minimum}\", \"{range.Maximum}\")] ");
             }
-        }, companions));
+        }
     }
 
     public static (Int32RangeRefinement Range, TypeSymbol? Declaration)? GetSignatureRange(
@@ -81,12 +105,13 @@ public partial class Compilation
         foreach (var attribute in attributes)
         {
             if (attribute.AttributeClass.ContainingAssembly.Name != "RangeMetadata" ||
-                attribute.AttributeClass.ToFullyQualifiedMetadataName() != "Raven.Experimental.Int32RangeAttribute")
+                attribute.AttributeClass.ToFullyQualifiedMetadataName() != "Raven.Experimental.RefinementValidatorAttribute")
                 continue;
             var arguments = attribute.ConstructorArguments;
-            if (arguments.Length is 2 or 3 && arguments[0].Value is int minimum &&
-                arguments[1].Value is int maximum)
-                return (new(minimum, maximum), arguments.Length == 3 ? arguments[2].Value as TypeSymbol : null);
+            if (arguments.Length == 4 && arguments[0].Value is TypeSymbol declaration &&
+                arguments[1].Value is bool named && arguments[2].Value is string lower && arguments[3].Value is string upper &&
+                long.TryParse(lower, out var minimum) && long.TryParse(upper, out var maximum))
+                return (new(minimum, maximum), named ? declaration : null);
         }
         return null;
     }

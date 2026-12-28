@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
-- Prototyped named inclusive Int32 range declarations for neoCLR, checked conversions and imported range inspection on the experiment branch. Opt-in native signature lowering preserves named and inline refinements in parameter and return attributes on ordinary Int32 slots. Refined properties also preserve the contract on the property and its accessors. Explicit fields preserve named and inline ranges on field metadata, including across assembly boundaries.
+- Prototyped named inclusive Int32 range declarations for neoCLR, checked conversions and imported range inspection on the experiment branch. Opt-in native signature lowering preserves named and inline refinements in parameter and return attributes on ordinary Int32 slots. Refined properties also preserve the contract on the property and its accessors. Explicit fields preserve named and inline ranges on field metadata, including across assembly boundaries. Refined slots now identify a compiler-generated validator for int or long storage. Raven rejects writable references to refined fields. The native proof pass preserves imported named refinements and requires an explicit cast to extract the integer.
 
 - Fixed first-build errors after compiler generators rename or delete
   source files in an existing checkout.

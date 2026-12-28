@@ -15,8 +15,20 @@ internal interface AddressServices
 
 internal static class AddressBinding
 {
-    internal static BoundExpression BindAddress(AddressServices host, BoundExpression operand)
-        => operand switch
+    private static bool RejectRefinedFieldReference(BoundExpression operand, SyntaxNode syntax, DiagnosticBag diagnostics)
+    {
+        if (operand.Symbol is not FieldSymbol field ||
+            Compilation.GetSignatureRange(field.GetAttributes()) is null && Compilation.GetInt32RangeRefinement(field.Type) is null)
+            return false;
+        diagnostics.Report(Diagnostic.Create(Compilation.RefinedFieldReference, syntax.GetLocation(), field.Name));
+        return true;
+    }
+
+    internal static BoundExpression BindAddress(AddressServices host, BoundExpression operand, SyntaxNode syntax, DiagnosticBag diagnostics)
+    {
+        if (RejectRefinedFieldReference(operand, syntax, diagnostics))
+            return host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed);
+        return operand switch
         {
             BoundErrorExpression => operand,
             BoundLocalAccess or BoundParameterAccess or BoundFieldAccess or
@@ -24,6 +36,7 @@ internal static class AddressBinding
                 BoundArrayAccessExpression or BoundSelfExpression => new BoundAddressOfExpression(operand),
             _ => host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed),
         };
+    }
 
     internal static BoundExpression BindFixed(AddressServices host, DiagnosticBag diagnostics,
         BoundExpression operand, PrefixOperatorExpressionSyntax syntax)
@@ -78,6 +91,8 @@ internal static class AddressBinding
 
         if (refKind is RefKind.Ref or RefKind.Out)
         {
+            if (RejectRefinedFieldReference(operand, syntax, diagnostics))
+                return host.InvalidAddress(BoundExpressionReason.ArgumentBindingFailed);
             switch (operand)
             {
                 case BoundLocalAccess { Local.IsMutable: false }:
@@ -90,7 +105,7 @@ internal static class AddressBinding
         if (operand is BoundFieldAccess storage && !host.CanWriteField(storage, syntax))
             return new BoundErrorExpression(storage.Type ?? host.ErrorType, storage.Field, BoundExpressionReason.ArgumentBindingFailed);
 
-        return BindAddress(host, operand);
+        return BindAddress(host, operand, syntax, diagnostics);
     }
 
     internal static BoundExpression BindDereference(AddressServices host, DiagnosticBag diagnostics,

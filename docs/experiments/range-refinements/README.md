@@ -1,4 +1,4 @@
-# Named Int32 range refinements (neoCLR experiment)
+# Named integer range refinements (neoCLR experiment)
 
 ```raven
 public type Percentage = int is 0..=100
@@ -8,10 +8,10 @@ The declaration uses Raven’s range-pattern parser. A literal inside the bounds
 can convert implicitly. A matching or narrower inclusive range on the same
 local or by-value parameter also supplies evidence within the true branch.
 The binder recognizes simple straight-line uses and conservatively drops
-evidence across intervening effects. Widening to int needs no proof.
+evidence across intervening effects. Extracting the integer from a named refinement requires a cast such as `(int)percentage`.
 
 The prototype emits a native struct with a private integer, conversion operators
-and two reserved constant fields carrying inclusive bounds. The semantic-model
+and reserved constant fields carrying inclusive bounds. The semantic-model
 probe resolves the consumer’s annotation and the library method’s parameter
 to the same imported type, then calls `Compilation.GetInt32RangeRefinement`.
 This experimental convention does not authenticate metadata or establish a
@@ -31,34 +31,29 @@ semantic import, negative diagnostics, interpreter and JIT checks.
 On the experiment branch, a native project build can set
 `RAVEN_EXPERIMENT_RANGE_SIGNATURES=1` and reference the experiment's
 `RangeMetadata` assembly. Raven checks the source using the range proof pass,
-then emits by-value method parameters and results as Int32. For example,
-the storage signature for `Named(value: Percentage) -> Percentage` is
-equivalent to:
+then emits the underlying integer in by-value signatures, properties and explicit fields.
+For `Named(value: Percentage) -> Percentage`, the storage signature is equivalent to
 
 ```raven
-[return: Raven.Experimental.Int32Range(0, 100, typeof(Percentage))]
-static func Named([Raven.Experimental.Int32Range(0, 100, typeof(Percentage))] value: int) -> int => value
+[return: Raven.Experimental.RefinementValidator(typeof(Percentage), true, "0", "100")]
+static func Named([Raven.Experimental.RefinementValidator(typeof(Percentage), true, "0", "100")] value: int) -> int => value
 ```
 
-Writing `int is 0..=100` inline uses the two-argument attribute on that
-slot. Importers recover the range with `Compilation.GetSignatureRange` on
-the parameter or return attributes. The optional declaration is a type
-identity. A plain Int32 use has neither attribute. This experimental
-encoding supports inclusive Int32 intervals containing zero. Local storage,
-generic arguments, refinement-based overloads and the .NET target are
-outside this signature experiment.
+The logical semantic model projects the named type on imported fields, properties,
+parameters and returns. In source-facing displays the intended signature is
+`Named(value: Percentage) -> Percentage`. A declaration hover should expand
+`type Percentage = int is 0..=100`, and an inline range should retain its
+authored form. Editor rendering is a separate qualification.
 
-The same opt-in lowering applies to ordinary properties. For
-`var Level: Percentage { get; set; }`, the physical property, backing field
-and accessors use Int32. The property row, getter return and setter value
-parameter carry the named range attribute. Writing `int is 0..=100` on the
-property emits the two-argument inline attribute in all three positions.
-Raven uses imported property metadata when checking assignments and when a
-property read supplies the evidence for another range-constrained operation.
+The first attribute argument identifies the owner of the generated static method
+`Validate(value: int) -> bool`. A `long` refinement has a validator accepting
+`long`. For an inline declaration, Raven synthesizes the owner and records
+`false` for the named flag. The last two arguments describe the interval to
+Raven when it imports a signature. Reflection needs only the validator identity.
 
-Explicit fields use the same physical Int32 for instance and static storage.
-The range attribute belongs to the field token. For `field Count: Percentage`
-it contains the bounds and the declaration identity; for
-`field Count: int is 0..=100` it contains only the bounds. Imported field
-reads supply range evidence and ordinary assignments check it. See the neoCLR
-signature fixture for reflective writes and backing-storage inspection.
+A property carries the contract on its own row, its getter return and its setter
+parameter. An explicit field carries it on its field token. Obtaining a
+writable reference to a refined field would bypass its assignment proof,
+so Raven rejects taking its address or passing it by writable reference.
+Generic arguments, overloads distinguished by refinements and .NET lowering
+remain outside this native experiment.

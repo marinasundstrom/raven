@@ -60,10 +60,14 @@ internal static class NeoClrCommand
             var config = provider.GetConfiguration(projectPath);
             var compilation = workspace.GetCompilation(id);
             config.Validate(compilation);
-            if (Environment.GetEnvironmentVariable("RAVEN_EXPERIMENT_RANGE_SIGNATURES") == "1")
+            var refinementExperiment = Environment.GetEnvironmentVariable("RAVEN_EXPERIMENT_RANGE_SIGNATURES") == "1";
+            if (refinementExperiment)
             {
                 var (logical, storage) = compilation.PrepareRangeSignatures();
-                var errors = logical.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+                var logicalDiagnostics = logical.GetDiagnostics();
+                // A required nominal extraction can become an identity cast after erasure.
+                foreach (var cast in logicalDiagnostics.Where(d => d.Id == "RAV1508")) ReportDiagnostic(cast);
+                var errors = logicalDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
                 foreach (var error in errors) ReportDiagnostic(error);
                 if (errors.Length != 0) return 1;
                 compilation = storage();
@@ -89,7 +93,7 @@ internal static class NeoClrCommand
             var result = compilation.Emit(image, null, diagnostics, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
                 .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
             foreach (var diagnostic in result.Diagnostics)
-                ReportDiagnostic(diagnostic);
+                if (!refinementExperiment || diagnostic.Id != "RAV1508") ReportDiagnostic(diagnostic);
             if (!result.Success) return 1;
             var output = provider.GetOutputPath(projectPath, project.AssemblyName!);
             if (project.Documents.Any(d => string.Equals(d.FilePath, output, StringComparison.OrdinalIgnoreCase)) ||

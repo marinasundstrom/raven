@@ -25,7 +25,7 @@ internal sealed class NativeFieldSymbol : SymbolBase, FieldSymbol, InstanceField
         attributes = new(() => ((NativeModuleSymbol)owner.ContainingModule).MapAttributes(view.GetCustomAttributes()));
         type = new(() => ((NativeModuleSymbol)owner.ContainingModule).MapView(view.FieldType));
     }
-    public TypeSymbol Type => type.Value;
+    public TypeSymbol Type => ((NativeModuleSymbol)ContainingModule).ProjectSlot(type.Value, GetAttributes);
     public override ModuleSymbol ContainingModule => ContainingType!.ContainingModule!;
     public override AssemblySymbol ContainingAssembly => ContainingType!.ContainingAssembly!;
     public override bool IsStatic { get; }
