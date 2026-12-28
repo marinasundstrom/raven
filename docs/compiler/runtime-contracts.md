@@ -8667,6 +8667,18 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Semantic queries during macro editing
+
+A statement expansion occupies a statement position even when invoked
+through expression syntax. GetTypeInfo returns empty natural and converted
+types for the invocation, both before and after diagnostics. Callers can
+still retrieve the expanded statement through GetMacroExpansion.
+
+When an earlier editor query has cached a for loop under a different
+lexical scope, binding the containing body builds a fresh loop binder
+with the supplied parent. Repeating the query under the same parent or
+from the loop binder itself retains the current scope.
+
 ## Macro fragment locals and sequence inference
 
 The semantic model reports the authored declaration span of a macro local

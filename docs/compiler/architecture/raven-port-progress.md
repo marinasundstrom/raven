@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile macro query order and loop scopes (2026-12-28)
+
+Integrated the published port through 58f16dccf. A for loop queried before
+its enclosing body is bound must use the active lexical parent on rebind.
+A macro that expands to a statement has no expression type. Previously a
+type query returned an error type before diagnostics and attempted to cast
+a bound block to an expression afterwards.
+
+All three regressions failed before integration. The .NET 11 C# host and
+both hybrid runs matched 99 focused and 7,669 parity cases. The temporary
+harness projected the two changed Raven query branches into helper methods
+on the C# host, verified their IL and checked dispatch. The rest of the
+semantic model stayed in C#. The neoCLR backend, driver and language server
+built for .NET 10 with the experimental metadata project. This did not run
+native code. The editor suite exposed a separate duplicate parameter hint.
+
 ## Keep private hierarchy markers out of emitted assemblies (2026-12-28)
 
 The .NET 10 Raven.Core build picked up the compiler's internal

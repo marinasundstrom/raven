@@ -399,7 +399,7 @@ internal sealed class CodeActionHandler : ICodeActionHandler
         {
             Name = ShowMacroExpansionCommand,
             Title = $"Show macro expansion for {display.InvocationDisplay}",
-            Arguments = new JArray(uri.ToString(), display.MacroName, display.FullText)
+            Arguments = new JArray(uri.ToString(), display.MacroName, display.FullText, display.InvocationDisplay)
         });
 
         return true;

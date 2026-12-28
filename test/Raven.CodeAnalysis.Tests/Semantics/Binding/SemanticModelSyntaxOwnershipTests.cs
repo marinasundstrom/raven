@@ -6,6 +6,21 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelSyntaxOwnershipTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void ForLoopUsesTheActiveParentScopeAfterAnEarlierQuery()
+    {
+        var tree = SyntaxTree.ParseText("for value in [1, 2] { let copy = value }");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var loop = tree.GetRoot().DescendantNodes().OfType<ForStatementSyntax>().Single();
+        var original = model.GetBinder(loop);
+        var active = new LocalScopeBinder(original.ParentBinder!);
+
+        var rebound = model.GetBinder(loop, active);
+        Assert.Same(active, rebound.ParentBinder);
+        Assert.Same(rebound, model.GetBinder(loop, active));
+        Assert.Same(rebound, model.GetBinder(loop, rebound));
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData("let value = match true { _ => 1 }", "matchExpression")]

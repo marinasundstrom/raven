@@ -1652,13 +1652,13 @@ function activate(context) {
         await refreshInlayHints();
         void vscode.window.showInformationMessage(`Raven name inlay hints ${next ? 'enabled' : 'disabled'}.`);
     }));
-    context.subscriptions.push(vscode.commands.registerCommand('raven.showMacroExpansion', async (_uri, macroName, expansionText) => {
+    context.subscriptions.push(vscode.commands.registerCommand('raven.showMacroExpansion', async (_uri, macroName, expansionText, invocationDisplay) => {
         if (!expansionText || expansionText.trim().length === 0) {
             void vscode.window.showInformationMessage('No macro expansion is available at the current location.');
             return;
         }
         const header = macroName && macroName.trim().length > 0
-            ? `// Macro expansion for #[${macroName}]\n\n`
+            ? `// Macro expansion for ${invocationDisplay ?? macroName}\n\n`
             : '// Macro expansion\n\n';
         const document = await vscode.workspace.openTextDocument({
             content: `${header}${expansionText}\n`,

@@ -32,6 +32,39 @@ public sealed class FreestandingMacroSemanticTests : CompilationTestBase
             tree);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StatementMacroHasNoExpressionType(bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Main() -> int {
+                var result = 0
+                writeAnswer!{ { result = 42 } }
+                return result
+            }
+            """);
+        compilation = compilation.AddMacroReferences(new MacroReference(typeof(WriteAnswerMacro)));
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<FreestandingMacroExpressionSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var info = model.GetTypeInfo(invocation);
+        Assert.Null(info.Type);
+        Assert.Null(info.ConvertedType);
+        Assert.NotNull(model.GetMacroExpansion(invocation)?.Statement);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    public sealed class WriteAnswerMacro : IMacroDefinition
+    {
+        public string Name => "writeAnswer";
+
+        public FreestandingMacroExpansionResult Expand(TokenTreeMacroContext context)
+            => FreestandingMacroExpansionResult.FromStatement(context.ParseStatement());
+    }
+
     [Fact]
     public void MacroGeneratedBacktickIdentifier_BindsToLocal()
     {

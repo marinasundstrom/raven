@@ -2209,6 +2209,15 @@ public partial class SemanticModel : MacroLoweringServices
         var existing = GetCachedBinder(node, requireCompatible: true);
         if (existing is not null)
         {
+            if (node is ForStatementSyntax && parentBinder is not null &&
+                !ReferenceEquals(existing, parentBinder) &&
+                !ReferenceEquals(existing.ParentBinder, parentBinder))
+            {
+                var loopBinder = CreateNodeBinder(node, parentBinder);
+                CacheBinder(node, loopBinder);
+                return loopBinder;
+            }
+
             // Rebinding a function in a different scope must not reuse its old parameters.
             if (parentBinder is not null && !ReferenceEquals(existing.ParentBinder, parentBinder) &&
                 (node is FunctionStatementSyntax || IsFunctionExpressionBodyBinder(parentBinder)))
