@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Native neoCLR emission now identifies unsupported function-valued tuple
+  elements by name with NEOMETA001 instead of a generic metadata failure.
+
 - Fixed target-typed tuple elements rejecting in-range integer constants
   and accepting method references in non-callable slots.
 

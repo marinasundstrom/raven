@@ -3,7 +3,9 @@ checks each expression against its target element before constructing the
 tuple. Integer constant conversions use the value of the expression.
 Method groups use the slot's callable signature for overload resolution.
 A non-callable target reports RAV2201 at the method reference. This applies
-to .NET tuple storage and neoCLR structural tuples.
+to .NET tuple storage and neoCLR structural tuples. Native neoCLR emission
+currently reports NEOMETA001 for a function-valued element because the
+native tuple metadata contract excludes that signature.
 
 **Indexer lookup.** Both targets try instance indexers before extensions.
 If neither group matches a read, the binder formats the visible signatures

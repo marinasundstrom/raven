@@ -1,3 +1,13 @@
+> **Function elements in native tuples, 2026-12-28.** Raven binds a method
+> reference against its tuple slot on both targets. The native neoCLR
+> metadata writer currently excludes structural function signatures as
+> direct tuple elements. `Int32Emitter` checks the mapped element signature
+> and reports NEOMETA001 with its name before writing an image. No CLI
+> delegate substitute is emitted. Remove this check once the native tuple
+> writer, reader and runtime support storing and invoking those functions.
+> `NeoClrMetadataProbe --native-source-core` checks the diagnostic and empty
+> output. The .NET execution test stores and calls the function.
+
 > **Static local functions (native only), 2026-12-28.** The neoCLR
 > emitter assigns static locals distinct internal names and resolves calls
 > by method symbol. This uses existing native assembly functions and

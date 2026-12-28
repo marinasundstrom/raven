@@ -243,6 +243,24 @@ internal static class NativeSourceCoreChecks
             consumerOptions.RuntimeIterationContract?.AssemblyName != name ||
             !provider.GetInputPaths(consumerProject, nativeProperties).Contains(ownershipPath))
             throw new Exception("Native runtime contracts or editor inputs were lost.");
+        var callableTuple = Compilation.Create("CallableTuple", [SyntaxTree.ParseText("""
+            func Read() -> int => 6
+
+            func Main() -> int {
+                let pair: (amount: byte, read: () -> int) = (3 + 5, Read)
+                return pair.read()
+            }
+            """)], catalog.References.ToArray(), consumerOptions);
+        using (var tupleImage = new MemoryStream())
+        {
+            var result = callableTuple.Emit(tupleImage, null, new EmitOptions().WithBackend(new NeoClrEmissionBackend(
+                new(new("CallableTuple", new Version(1, 0, 0, 0)), identity, catalog.Dependencies))));
+            if (result.Success || tupleImage.Length != 0 ||
+                !result.Diagnostics.Any(d => d.Id == "NEOMETA001" && d.GetMessage().Contains("function-valued tuple element 'read'", StringComparison.Ordinal)) ||
+                result.Diagnostics.Any(d => d.Id == "NEOMETA003"))
+                throw new Exception("Expected a native tuple capability diagnostic: " + string.Join("\n", result.Diagnostics));
+        }
+
         var conversions = Compilation.Create("ImportedConversions", [SyntaxTree.ParseText("""
             func Main() -> int {
                 let quantity = System.Quantity()

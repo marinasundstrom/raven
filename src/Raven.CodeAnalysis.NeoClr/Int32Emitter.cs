@@ -652,7 +652,26 @@ internal static class Int32Emitter
         SignatureType ImportExternalType(TypeSymbol symbol)
         {
             if (symbol is TupleTypeSymbol tuple)
-                return assembly.CreateExperimentalTuple(tuple.TupleElements.Select(e => NeoClrTypeMapper.Map(e.Type, owner => nativeTypes[owner], ImportExternalType)).ToArray(), tuple.TupleElements.Select(e => (string?)e.Name).ToArray());
+            {
+                var fields = tuple.TupleElements;
+                var types = new SignatureType[fields.Length];
+                var names = new string?[fields.Length];
+                Func<NamedTypeSymbol, TypeBuilder> resolveClass = owner => nativeTypes[owner];
+                Func<TypeSymbol, SignatureType> resolveExternal = ImportExternalType;
+                for (var i = 0; i < fields.Length; i++)
+                {
+                    var field = fields[i];
+                    var elementType = NeoClrTypeMapper.Map(field.Type, resolveClass, resolveExternal);
+                    // The native tuple writer currently excludes structural function signatures.
+                    if (elementType.FunctionSignature is not null)
+                        throw Unsupported($"function-valued tuple element '{field.Name}'");
+                    types[i] = elementType;
+                    names[i] = field.Name;
+                }
+
+                return assembly.CreateExperimentalTuple(types, names);
+            }
+
             // A normalized nominal symbol cannot identify which original compound
             // contract belongs in synthesized storage. Preserve call-only transport,
             // but reject storage instead of silently erasing that descriptor.
