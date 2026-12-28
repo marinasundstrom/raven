@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-28: RavenDoc resolves C# types, overloads and bodyless interface members in .NET assemblies to GitHub declaration lines using matching portable PDBs, Source Link and checksum-verified source.
+
 - RavenDoc can link imported neoCLR types and individual overloads to their declaration lines using the compiler’s assembly-matched documentation sidecar.
 
 - VS Code propagation inlay hints are opt-in and can be toggled independently of name and inferred-type hints.
