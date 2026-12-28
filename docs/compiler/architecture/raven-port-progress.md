@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port function body binding (2026-12-28)
+
+`FunctionBodyBinding` binds block and expression bodies, analyzes captured
+variables and checks escaping references. Expression bodies append their
+statement to the immutable parameter prologue and resolve the async result
+type once. The concrete block binder supplies conversion and by-reference
+return checks through `FunctionReturnServices`. Methods and local functions
+share await detection, suspension safety and missing-await diagnostics.
+The method body binder retains iterator cancellation checks.
+
+The .NET baseline, updated C# reference and both Raven hybrids passed
+the same 414 focused and 124 adjacent tests. The three updated builds
+passed 7,698 parity cases each. Both hybrid generations passed IL
+verification and call checks for function binding, local capture analysis
+and shared async diagnostics. The host retained the C# method binder.
+Raven's method binder and async helper also passed standalone IL verification.
+
+All four builds produced 8 and 6 for a .NET local function capturing an
+integer parameter and widening its return to long. A neoCLR module-level
+expression function produced the same results on the interpreter and JIT.
+
+The pre-change neoCLR backend rejects a nested static local function with
+NEOMETA001 for `BoundFunctionStatement`. A minimal reproducer is a function
+`Compute(x: int) -> int` with `static func AddTwo(value: int) -> int => value + 2`
+followed by `return AddTwo(x)`. The emitter collects module functions before
+emitting bodies. Native local functions need separate callable plans and
+call resolution before lowering can skip their declaration statements.
+This is a backend gap, independent of shared binding.
+
 ## Port named block lookup (2026-12-28)
 
 `BlockCandidates.Named` now walks the enclosing binders for declaration

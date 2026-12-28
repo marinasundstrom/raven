@@ -239,22 +239,7 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
 
     private void AnalyzeAsyncBody(SyntaxNode bodySyntax, SourceMethodSymbol asyncMethod, BoundBlockStatement bound)
     {
-        var containsAwait = AsyncLowerer.ContainsAwait(bound) ||
-            Compilation.ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax);
-        asyncMethod.SetContainsAwait(containsAwait);
-
-        if (containsAwait)
-        {
-            RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(bound, _diagnostics);
-            RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncMethod, _diagnostics);
-        }
-
-        if (!containsAwait && !(asyncMethod.IsIterator &&
-                    AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, asyncMethod.ReturnType, out _, out _)))
-        {
-            AsyncDiagnosticUtilities.ReportLacksAwait(_diagnostics, asyncMethod, bodySyntax);
-        }
-
+        AsyncDiagnosticUtilities.AnalyzeBody(Compilation, _diagnostics, bodySyntax, asyncMethod, bound);
         AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics);
     }
 

@@ -184,17 +184,7 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
         }
 
     private func AnalyzeAsyncBody(bodySyntax: SyntaxNode, asyncMethod: SourceMethodSymbol, bound: BoundBlockStatement) {
-        let containsAwait = AsyncLowerer.ContainsAwait(bound) ||
-            Raven.CodeAnalysis.Compilation.ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax)
-        asyncMethod.SetContainsAwait(containsAwait)
-
-        if containsAwait {
-            RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(bound, _diagnostics)
-            RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncMethod, _diagnostics)
-        } else if !(asyncMethod.IsIterator &&
-            AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, asyncMethod.ReturnType, out _, out _)) {
-            AsyncDiagnosticUtilities.ReportLacksAwait(_diagnostics, asyncMethod, bodySyntax)
-        }
+        AsyncDiagnosticUtilities.AnalyzeBody(Compilation, _diagnostics, bodySyntax, asyncMethod, bound)
         AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics)
     }
 

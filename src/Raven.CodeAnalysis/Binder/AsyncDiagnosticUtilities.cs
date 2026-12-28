@@ -1,9 +1,29 @@
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
 internal static class AsyncDiagnosticUtilities
 {
+    internal static void AnalyzeBody(Compilation compilation, DiagnosticBag diagnostics, SyntaxNode bodySyntax,
+        SourceMethodSymbol asyncMethod, BoundBlockStatement bound)
+    {
+        var containsAwait = AsyncLowerer.ContainsAwait(bound) ||
+            Compilation.ContainsAwaitExpressionOutsideNestedFunctions(bodySyntax);
+        asyncMethod.SetContainsAwait(containsAwait);
+
+        if (containsAwait)
+        {
+            RefSafetyDiagnosticReporter.ReportLocalsAcrossAwait(bound, diagnostics);
+            RefSafetyDiagnosticReporter.ReportParametersAcrossAwait(asyncMethod, diagnostics);
+        }
+        else if (!(asyncMethod.IsIterator &&
+                    AsyncReturnTypeUtilities.TryGetRuntimeIterator(compilation, asyncMethod.ReturnType, out _, out _)))
+        {
+            ReportLacksAwait(diagnostics, asyncMethod, bodySyntax);
+        }
+    }
+
     internal static void ReportLacksAwait(DiagnosticBag diagnostics, MethodSymbol method, SyntaxNode fallback)
     {
         var references = method.DeclaringSyntaxReferences;
