@@ -112,16 +112,26 @@ internal sealed partial class RuntimeAttributeEmission
         ImmutableArray<NamedTypeSymbol> permittedTypes,
         Action<ConstructorInfo, byte[]> apply)
     {
-        const string nativeMetadataName = "System.Runtime.CompilerServices.IsClosedTypeAttribute";
-        if (typeKind == TypeKind.Class && (_frameworkClosedCtor is not null || TargetRuntimeTypeExists(nativeMetadataName)))
+        if (typeKind == TypeKind.Class && GetFrameworkClosedConstructor() is { } constructor)
         {
-            var constructor = _frameworkClosedCtor ??= ResolveReferencedRuntimeType(nativeMetadataName)?.GetConstructor(Type.EmptyTypes)
-                ?? throw new InvalidOperationException("Missing IsClosedTypeAttribute() constructor.");
             apply(constructor, AttributeBlob.ClosedHierarchy(permittedTypes, Compilation.AssemblyName, true));
             return;
         }
 
         apply(GetClosedHierarchyConstructor(), AttributeBlob.ClosedHierarchy(permittedTypes, Compilation.AssemblyName, false));
+    }
+
+    private ConstructorInfo? GetFrameworkClosedConstructor()
+    {
+        if (_frameworkClosedCtor is { } cached)
+            return cached;
+
+        // A compiler or analyzer reference may contain its own internal compatibility marker.
+        const string name = "System.Runtime.CompilerServices.IsClosedTypeAttribute";
+        if (Compilation.GetTypeByMetadataName(name) is not PENamedTypeSymbol { DeclaredAccessibility: Accessibility.Public } marker)
+            return null;
+
+        return _frameworkClosedCtor = marker.GetTypeInfo().AsType().GetConstructor(Type.EmptyTypes);
     }
 
     private EmbeddedAttribute GetNullableAttribute()

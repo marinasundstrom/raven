@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed an unwanted compiler dependency in .NET 10 assemblies containing
+  closed classes. Internal compatibility markers no longer override the
+  embedded closed hierarchy attribute.
+
 - Macro fragment hints now report each authored local declaration once.
   Sequence element inference no longer depends on interface order when
   competing sequence contracts have different element types.

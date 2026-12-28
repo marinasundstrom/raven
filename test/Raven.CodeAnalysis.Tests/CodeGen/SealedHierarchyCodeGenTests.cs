@@ -12,6 +12,40 @@ namespace Raven.CodeAnalysis.Tests;
 public class SealedHierarchyCodeGenTests
 {
     [Fact, Trait("Target", "DotNet")]
+    public void DotNet10_ClosedClassIgnoresInternalMarkerInUnrelatedReference()
+    {
+        var references = TargetFrameworkResolver.GetReferenceAssemblies(TargetFrameworkResolver.ResolveVersion("net10.0"))
+            .Where(File.Exists)
+            .Select(MetadataReference.CreateFromFile).ToArray();
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var shim = Compilation.Create("CompilerShim", [SyntaxTree.ParseText("""
+            namespace System.Runtime.CompilerServices
+
+            internal class IsClosedTypeAttribute : System.Attribute {}
+            """)], references, options);
+        using var shimImage = new MemoryStream();
+        var shimResult = shim.Emit(shimImage);
+        Assert.True(shimResult.Success, string.Join(Environment.NewLine, shimResult.Diagnostics));
+
+        var tree = SyntaxTree.ParseText("""
+            public sealed class Root {}
+            public class Leaf : Root {}
+            """);
+        var compilation = Compilation.Create("Consumer", [tree],
+            [.. references, MetadataReference.CreateFromImage(shimImage.ToArray())], options);
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(output, references);
+        Assert.DoesNotContain(loaded.Assembly.GetReferencedAssemblies(), reference => reference.Name == "CompilerShim");
+        var root = loaded.Assembly.GetType("Root", throwOnError: true)!;
+        var marker = Assert.Single(root.GetCustomAttributesData(), attribute =>
+            attribute.AttributeType.Name == "ClosedHierarchyAttribute");
+        Assert.Same(loaded.Assembly, marker.AttributeType.Assembly);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
     public void DotNet_ClosedClassesAndInterfacesKeepDistinctPermittedTypesInOneAssembly()
     {
         var tree = SyntaxTree.ParseText("""

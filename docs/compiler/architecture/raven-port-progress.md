@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep private hierarchy markers out of emitted assemblies (2026-12-28)
+
+The .NET 10 Raven.Core build picked up the compiler's internal
+IsClosedTypeAttribute. This made a sample keep Raven.CodeAnalysis in its
+dependency file after removing its last runtime macro. Both emitters now
+look up the public metadata type and its constructor together.
+
+The new regression reproduced the leaked reference using an unrelated
+assembly with an internal marker. All 211 focused cases passed on the C#
+host and two IL-verified Raven hybrids, including .NET 10 and .NET 11
+reference sets. Rebuilding Raven.Core for .NET 10 removed the reference
+and the project dependency cleanup test passed. Native neoCLR keeps its
+own ClosedHierarchyAttribute contract.
+
 ## Reconcile macro projects and fragment hints (2026-12-28)
 
 Integrated the port of the host macro project and namespace expansion

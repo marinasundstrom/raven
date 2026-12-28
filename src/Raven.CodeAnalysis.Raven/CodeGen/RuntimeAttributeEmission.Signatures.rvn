@@ -118,16 +118,30 @@ internal partial class RuntimeAttributeEmission {
         typeKind: TypeKind,
         permittedTypes: ImmutableArray<NamedTypeSymbol>,
         apply: (ConstructorInfo, byte[]) -> unit) {
-        let nativeMetadataName = "System.Runtime.CompilerServices.IsClosedTypeAttribute"
-        if typeKind == TypeKind.Class && (_frameworkClosedCtor is not null || TargetRuntimeTypeExists(nativeMetadataName)) {
-            let constructor = _frameworkClosedCtor ?? ResolveReferencedRuntimeType(nativeMetadataName)?.GetConstructor(Type.EmptyTypes)
-                ?? throw InvalidOperationException("Missing IsClosedTypeAttribute() constructor.")
-            _frameworkClosedCtor = constructor
+        if typeKind == TypeKind.Class && GetFrameworkClosedConstructor() is ConstructorInfo constructor {
             apply(constructor, AttributeBlob.ClosedHierarchy(permittedTypes, Compilation.AssemblyName, true))
             return
         }
 
         apply(GetClosedHierarchyConstructor(), AttributeBlob.ClosedHierarchy(permittedTypes, Compilation.AssemblyName, false))
+    }
+
+    private func GetFrameworkClosedConstructor() -> ConstructorInfo? {
+        if let cached: ConstructorInfo = _frameworkClosedCtor {
+            return cached
+        }
+
+        // A compiler or analyzer reference may contain its own internal compatibility marker.
+        let name = "System.Runtime.CompilerServices.IsClosedTypeAttribute"
+        let marker: PENamedTypeSymbol = Compilation.GetTypeByMetadataName(name) else {
+            return null
+        }
+        if marker.DeclaredAccessibility != Accessibility.Public {
+            return null
+        }
+
+        _frameworkClosedCtor = marker.GetTypeInfo().AsType().GetConstructor(Type.EmptyTypes)
+        return _frameworkClosedCtor
     }
 
     private func GetNullableAttribute() -> EmbeddedAttribute {

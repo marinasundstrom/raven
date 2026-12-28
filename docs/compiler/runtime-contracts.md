@@ -9099,9 +9099,12 @@ Tuple names, union cases, companion names and parameter patterns carry
 use-specific payloads. Constructor lookup can be shared, but each signature
 gets its own arguments.
 
-For a closed class, the .NET emitter uses IsClosedTypeAttribute when the
-target references supply it. Interfaces and older reference sets use the
-embedded ClosedHierarchyAttribute. The constructors are cached separately
+For a closed class, the .NET emitter uses IsClosedTypeAttribute when
+a referenced assembly exposes a public marker with a public parameterless
+constructor. An internal compatibility marker in a compiler dependency
+must not create a reference to that assembly in the emitted program.
+Interfaces and targets without a usable marker use the embedded
+ClosedHierarchyAttribute. The constructors are cached separately
 because the framework marker takes permitted types as a named argument and
 the fallback takes them as a constructor argument. Each root supplies its
 own list, even when both encodings occur in one module.
