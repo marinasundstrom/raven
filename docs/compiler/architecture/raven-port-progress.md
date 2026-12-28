@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind interpolated strings and read multiline templates (2026-12-28)
+
+`StringInterpolationBinding` binds holes in source order, checks alignment
+and format clauses, and shares constant folding with binary string addition.
+The runtime contract selects the writer and capture behavior. The binder
+can use .NET formatting and concatenation or call a writer, passing bound
+arguments directly. The host still binds tagged templates and
+`FormattableString` through `StringInterpolationServices`.
+
+Both implementations use `InterpolationParts.Read` for ordinary strings,
+captures and handlers. Multiline reading now checks for marker collisions
+while building the template, avoiding a temporary array of literal text.
+Two .NET runtime cases cover LF and CRLF, two successive marker collisions,
+indentation, adjacent holes and numeric formatting.
+
+The C# reference and both generations of the .NET hybrid passed the same
+220 focused tests (218 existing and two new) and 7,698 parity tests.
+Both generations of the Raven components passed
+IL verification. Call checks confirmed dispatch from the C# block binder
+to Raven interpolation binding, template reading and constant folding.
+The driver produced `answer= 042` and `next=43` on separate lines.
+The hybrid uses C# Compilation. The Raven target queries compiled and
+passed IL verification separately. Existing RAV0403 warnings remain in
+`AddressBinding` and `InvocationDispatch`. Native neoCLR was not run.
+
 ## Bind binary expressions (2026-12-28)
 
 `BinaryExpressionBinding` binds operands and resolves operators for infix

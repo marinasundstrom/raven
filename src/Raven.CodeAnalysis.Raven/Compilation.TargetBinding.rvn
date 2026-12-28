@@ -22,18 +22,28 @@ public open partial class Compilation : BinderRuntime {
 
     internal func IsInterpolationTarget(type: TypeSymbol?, refKind: RefKind = RefKind.None) -> bool =>
         (refKind == RefKind.None && (type?.GetNonNullableType().SpecialType == SpecialType.System_String ||
-            IsInterpolationCapture(type) || _target.RuntimeContract.IsFormattableInterpolationTarget(type))) ||
-        ((refKind == RefKind.None || refKind == RefKind.Ref || refKind == RefKind.In) && _target.RuntimeContract.IsInterpolationHandler(type))
+            IsInterpolationCapture(type) || IsFormattableInterpolationTarget(type))) ||
+        ((refKind == RefKind.None || refKind == RefKind.Ref || refKind == RefKind.In) && IsInterpolationHandler(type))
 
     internal func PrefersInterpolationTarget(leftType: TypeSymbol, rightType: TypeSymbol) -> bool {
         let left = leftType.GetNonNullableType()
         let right = rightType.GetNonNullableType()
-        let prefersHandler = IsInterpolationCapture(left) || _target.RuntimeContract.IsInterpolationHandler(left)
-        if right.SpecialType == SpecialType.System_String { return prefersHandler }
-        if !_target.RuntimeContract.IsFormattableInterpolationTarget(right) { return false }
+        let prefersHandler = IsInterpolationCapture(left) || IsInterpolationHandler(left)
+        if right.SpecialType == SpecialType.System_String {
+            return prefersHandler
+        }
+        if !IsFormattableInterpolationTarget(right) {
+            return false
+        }
         return prefersHandler || left.SpecialType == SpecialType.System_String ||
-            (_target.RuntimeContract.IsFormattableInterpolationTarget(left) && left.TypeKind == TypeKind.Class && right.TypeKind == TypeKind.Interface)
+            (IsFormattableInterpolationTarget(left) && left.TypeKind == TypeKind.Class && right.TypeKind == TypeKind.Interface)
     }
+
+    internal func IsFormattableInterpolationTarget(type: TypeSymbol?) -> bool =>
+        _target.RuntimeContract.IsFormattableInterpolationTarget(type)
+
+    internal func IsInterpolationHandler(type: TypeSymbol?) -> bool =>
+        _target.RuntimeContract.IsInterpolationHandler(type)
 
     internal func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
         _target.RuntimeContract.IsInterpolationCapture(target)
