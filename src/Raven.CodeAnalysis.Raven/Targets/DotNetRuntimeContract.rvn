@@ -7,6 +7,10 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class DotNetRuntimeContract(options: CompilationOptions): CliRuntimeContract(options) {
+    internal override func PreservesSequenceSlice(definition: NamedTypeSymbol) -> bool =>
+        definition.ToFullyQualifiedMetadataName() is "System.Collections.Generic.List`1" or
+            "System.Collections.Immutable.ImmutableList`1" or "System.Collections.Immutable.ImmutableArray`1"
+
     internal override func UsesDictionaryFactory(target: NamedTypeSymbol) -> bool =>
         target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2"
 

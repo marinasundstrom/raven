@@ -4,6 +4,10 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class DotNetRuntimeContract(CompilationOptions options) : CliRuntimeContract(options)
 {
+    internal override bool PreservesSequenceSlice(NamedTypeSymbol definition) =>
+        definition.ToFullyQualifiedMetadataName() is "System.Collections.Generic.List`1" or
+            "System.Collections.Immutable.ImmutableList`1" or "System.Collections.Immutable.ImmutableArray`1";
+
     internal override bool UsesDictionaryFactory(NamedTypeSymbol target) =>
         target.OriginalDefinition?.ToFullyQualifiedMetadataName() == "System.Collections.Immutable.ImmutableDictionary`2";
 

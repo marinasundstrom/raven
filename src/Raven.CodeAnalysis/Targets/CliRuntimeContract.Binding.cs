@@ -49,6 +49,8 @@ internal abstract partial class CliRuntimeContract
     internal virtual bool SupportsFunctionReturnTypeProjection => false;
     internal virtual bool SupportsIntersectionTypes => false;
     internal virtual NamedTypeSymbol? PatternCollection(NamedTypeSymbol input, bool keyed) => null;
+    internal virtual bool PreservesSequenceSlice(NamedTypeSymbol definition) => false;
+
     internal virtual bool UsesDictionaryFactory(NamedTypeSymbol target) => false;
 
     internal virtual MapLiteralBinding? ResolveMapLiteral(NamedTypeSymbol target) => null;

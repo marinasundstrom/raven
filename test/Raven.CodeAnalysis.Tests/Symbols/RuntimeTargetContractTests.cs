@@ -8,6 +8,28 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 
 public sealed class RuntimeTargetContractTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("System.Collections.Generic.List`1", true)]
+    [InlineData("System.Collections.Immutable.ImmutableList`1", true)]
+    [InlineData("System.Collections.Immutable.ImmutableArray`1", true)]
+    [InlineData("System.Collections.Generic.IReadOnlyList`1", false)]
+    [InlineData("Example.List`1", false)]
+    public void DotNet_PreservesOnlyMaterializableSequenceSlices(string name, bool preserved)
+    {
+        var contract = new DotNetRuntimeContract(CompilationOptions.DotNet);
+        Assert.Equal(preserved, contract.PreservesSequenceSlice(Named("Collections", name)));
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("System.Collections.List`1")]
+    [InlineData("System.Collections.Sequence`1")]
+    [InlineData("System.Collections.Generic.List`1")]
+    public void NeoCLR_SequenceSlicesUseElementArrays(string name)
+    {
+        var contract = new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR);
+        Assert.False(contract.PreservesSequenceSlice(Named("Collections", name)));
+    }
+
     [Theory, Trait("Target", "NeoCLR")]
     [InlineData("Runtime", "Runtime", "System.Text.FormattableText", true)]
     [InlineData("Runtime", "Runtime", "System.Text.InterpolatedText", false)]

@@ -7,10 +7,10 @@ partial class BlockBinder : SequencePatternServices
     TypeSymbol SequencePatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
     TypeSymbol? SequencePatternServices.GetElementType(TypeSymbol input)
-        => GetSequenceElementType(input);
+        => SequencePatternTypes.Element(Compilation, input);
 
     TypeSymbol SequencePatternServices.GetSliceType(TypeSymbol input, TypeSymbol element, int? length)
-        => GetSequenceSliceType(input, element, length);
+        => SequencePatternTypes.Slice(Compilation, input, element, length);
 
     BoundPattern SequencePatternServices.BindElement(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword)
         => keyword is { } binding

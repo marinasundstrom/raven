@@ -187,6 +187,14 @@ because the bottom type converts to every type.
 > object reference. An `Add` result that replaces the collection must
 > update that local before the next item.
 
+> **Sequence pattern binding.** Single elements use the input element type.
+> String slices stay strings. For other collections, `PreservesSequenceSlice`
+> selects which generic definitions retain their collection type. The default
+> is an element array, including for neoCLR sequence captures. Fixed array
+> inputs supply the segment length or the remaining width after fixed parts.
+> The .NET contract preserves `List<T>`, `ImmutableList<T>` and
+> `ImmutableArray<T>` to match their materialization support.
+
 > **Sequence slices (.NET only).** The emitter materializes a list slice
 > using `List<T>(IEnumerable<T>)`. Immutable list and immutable array
 > slices use the corresponding `CreateRange<T>(IEnumerable<T>)` factory.

@@ -27,6 +27,8 @@ internal abstract partial class CliRuntimeContract {
 
     internal virtual func InterpolationWriter(compilation: RuntimeContractServices) -> NamedTypeSymbol? => null
 
+    internal virtual func PreservesSequenceSlice(definition: NamedTypeSymbol) -> bool => false
+
     internal virtual func UsesDictionaryFactory(target: NamedTypeSymbol) -> bool => false
 
     internal virtual func ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? => null

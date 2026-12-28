@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+alias ElementKind = Raven.CodeAnalysis.BoundPositionalPattern.SequenceElementKind
+
+internal static class SequencePatternTypes {
+    internal static func Element(compilation: Compilation, input: TypeSymbol) -> TypeSymbol? => match input {
+        TypeSymbol { TypeKind: TypeKind.Error } => null
+        ArrayTypeSymbol array => array.ElementType
+        TypeSymbol { SpecialType: SpecialType.System_String } => compilation.GetSpecialType(SpecialType.System_Char)
+        _ => SequenceCollectionMembers.Resolve(input)?.ElementType
+    }
+
+    internal static func Slice(compilation: Compilation, input: TypeSymbol, item: TypeSymbol, length: int?) -> TypeSymbol {
+        if input.SpecialType == SpecialType.System_String {
+            return compilation.GetSpecialType(SpecialType.System_String)
+        }
+        if input is NamedTypeSymbol named && named.OriginalDefinition is NamedTypeSymbol definition &&
+            compilation.PreservesSequenceSlice(definition) {
+            return definition.Construct(item)
+        }
+        return compilation.CreateArrayTypeSymbol(item, fixedLength: length)
+    }
+
+    internal static func PatternElement(services: SequencePatternServices, input: TypeSymbol, item: TypeSymbol,
+        widths: ImmutableArray<int>, kinds: ImmutableArray<ElementKind>, rest: int, index: int) -> TypeSymbol {
+        let kind = kinds[index]
+        if kind == ElementKind.Single {
+            return item
+        }
+
+        let length = (input as ArrayTypeSymbol)?.FixedLength
+        var required = 0
+        if length is int size && kind == ElementKind.RestSegment {
+            if rest < 0 {
+                return services.GetSliceType(input, item, null)
+            }
+
+            for width in widths {
+                if width <= 0 {
+                    continue
+                }
+                if width > size - required {
+                    return services.GetSliceType(input, item, null)
+                }
+                required += width
+            }
+        }
+        return SequencePatternBinding.ElementType(services, input, item, length, kind, widths[index], required)
+    }
+}

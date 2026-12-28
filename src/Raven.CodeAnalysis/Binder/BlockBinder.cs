@@ -2147,7 +2147,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     }
 
     protected override TypeSymbol? GetSequenceInputElementType(TypeSymbol input) =>
-        GetSequenceElementType(input.GetNonNullableType());
+        SequencePatternTypes.Element(Compilation, input.GetNonNullableType());
 
     protected override void EnsureMatchExhaustive(SyntaxNode matchSyntax, SyntaxList<MatchArmSyntax> armSyntaxes,
         BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType, int catchAllIndex)
@@ -3270,54 +3270,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             location,
             GetPatternTypeDisplay(type)));
 
-    private TypeSymbol? GetSequenceElementType(TypeSymbol input) => input switch
-    {
-        { TypeKind: TypeKind.Error } => null,
-        ArrayTypeSymbol array => array.ElementType,
-        { SpecialType: SpecialType.System_String } => Compilation.GetSpecialType(SpecialType.System_Char),
-        _ => SequenceCollectionMembers.Resolve(input)?.ElementType
-    };
-
-    private TypeSymbol GetSequenceSliceType(TypeSymbol valueType, TypeSymbol elementType, int? fixedLength = null)
-    {
-        if (valueType.SpecialType == SpecialType.System_String)
-            return Compilation.GetSpecialType(SpecialType.System_String);
-
-        if (valueType is ArrayTypeSymbol)
-            return Compilation.CreateArrayTypeSymbol(elementType, fixedLength: fixedLength);
-
-        if (valueType is NamedTypeSymbol namedType &&
-            TryCreatePreservedSequenceSliceType(namedType, elementType, out var preservedType))
-        {
-            return preservedType;
-        }
-
-        return Compilation.CreateArrayTypeSymbol(elementType, fixedLength: fixedLength);
-    }
-
-    private bool TryCreatePreservedSequenceSliceType(
-        NamedTypeSymbol valueType,
-        TypeSymbol elementType,
-        out TypeSymbol sliceType)
-    {
-        sliceType = default!;
-
-        if (valueType.OriginalDefinition is not NamedTypeSymbol originalDefinition)
-            return false;
-
-        var metadataName = originalDefinition.ToFullyQualifiedMetadataName();
-
-        if (string.Equals(metadataName, "System.Collections.Generic.List`1", StringComparison.Ordinal) ||
-            string.Equals(metadataName, "System.Collections.Immutable.ImmutableList`1", StringComparison.Ordinal) ||
-            string.Equals(metadataName, "System.Collections.Immutable.ImmutableArray`1", StringComparison.Ordinal))
-        {
-            sliceType = originalDefinition.Construct(elementType);
-            return true;
-        }
-
-        return false;
-    }
-
     protected override TypeSymbol GetSequencePatternElementType(
         TypeSymbol valueType,
         TypeSymbol elementType,
@@ -3325,26 +3277,8 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         ImmutableArray<BoundPositionalPattern.SequenceElementKind> elementKinds,
         int restIndex,
         int elementIndex)
-    {
-        if (elementKinds[elementIndex] == BoundPositionalPattern.SequenceElementKind.Single)
-            return elementType;
-
-        if (valueType is ArrayTypeSymbol arrayType && arrayType.FixedLength is int sourceFixedLength)
-        {
-            if (elementKinds[elementIndex] == BoundPositionalPattern.SequenceElementKind.FixedSegment)
-                return GetSequenceSliceType(valueType, elementType, elementWidths[elementIndex]);
-
-            if (elementKinds[elementIndex] == BoundPositionalPattern.SequenceElementKind.RestSegment && restIndex >= 0)
-            {
-                var fixedWidth = elementWidths.Where(width => width > 0).Sum();
-                var restWidth = sourceFixedLength - fixedWidth;
-                if (restWidth >= 0)
-                    return GetSequenceSliceType(valueType, elementType, restWidth);
-            }
-        }
-
-        return GetSequenceSliceType(valueType, elementType);
-    }
+        => SequencePatternTypes.PatternElement(this, valueType.GetNonNullableType(), elementType,
+            elementWidths, elementKinds, restIndex, elementIndex);
 
     private static bool RequiresByRefType(TypeSyntax typeSyntax, RefKind refKindHint)
         => refKindHint is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter ||

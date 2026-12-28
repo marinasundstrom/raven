@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port sequence pattern typing (2026-12-28)
+
+`SequencePatternTypes` now selects item and slice types in both sources.
+Match validation unwraps nullable input and reuses the binder's segment
+typing. Rest captures on fixed arrays accumulate positive widths without
+a LINQ iterator and stop if a segment exceeds the remaining length.
+
+The target contract owns collection preservation. .NET retains lists,
+immutable lists and immutable arrays. The default contract used by neoCLR
+selects arrays for non-string slices. Eight C# contract cases cover both
+targets, including similarly named types and unsupported collections.
+
+The .NET hybrid replaced sequence typing, binding and collection lookup
+with Raven implementations. The host retained C# compilation and target
+classes, so a separate IL-verified probe exercised the Raven policy methods
+with eight metadata lookups. Call checks confirmed the binder reached the
+Raven helpers in both generations.
+
+The C# reference and both IL-verified hybrids passed the same 531 focused
+cases, 62 target contract cases and 7,698 parity cases by name. Each built
+a .NET list program with populated and empty middle slices and a neoCLR
+array program that printed 8 and 6 on both the interpreter and JIT.
+
 ## Keep qualified union case tests separate from construction (2026-12-28)
 
 The pattern baseline found four failures for a payload-bearing case inside
