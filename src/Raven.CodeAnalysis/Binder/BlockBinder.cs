@@ -13,7 +13,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -341,7 +341,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             SizeOfExpressionSyntax sizeOfExpression => BindSizeOfExpression(sizeOfExpression),
             StackAllocExpressionSyntax stackAllocExpression => AllocationBinding.BindStack(this, _diagnostics, stackAllocExpression),
             NameOfExpressionSyntax nameOfExpression => BindNameOfExpression(nameOfExpression),
-            TupleExpressionSyntax tupleExpression => BindTupleExpression(tupleExpression),
+            TupleExpressionSyntax tupleExpression => TupleExpressionBinding.Bind(this, Compilation, tupleExpression, GetTargetType(tupleExpression)),
             IfExpressionSyntax ifExpression => IfExpressionBinding.Bind(this, _diagnostics, ifExpression),
             IfPatternExpressionSyntax ifPatternExpression => IfExpressionBinding.Bind(this, _diagnostics, ifPatternExpression),
             BlockSyntax block => BindBlock(block, allowReturn: _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
@@ -642,90 +642,23 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
     }
 
-    private static string? GetInferredTupleElementName(ExpressionSyntax expression)
+    BoundExpression TupleExpressionServices.BindElement(ArgumentSyntax argument, TypeSymbol? expected)
     {
-        var name = expression switch
-        {
-            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText,
-            _ => null
-        };
-        if (name is null or "CompareTo" or "Deconstruct" or "Equals" or "GetHashCode" or "Rest" or "ToString")
-            return null;
-        if (name.StartsWith("Item", StringComparison.Ordinal) &&
-            int.TryParse(name.AsSpan(4), out var position) && position > 0 && name == $"Item{position}")
-            return null;
-        return name;
-    }
+        if (expected is null)
+            return BindExpression(argument.Expression);
 
-    private BoundExpression BindTupleExpression(TupleExpressionSyntax tupleExpression)
-    {
-        var elements = new List<BoundExpression>(tupleExpression.Arguments.Count);
+        var value = BindExpressionWithTargetType(argument.Expression, expected);
+        if (expected.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value))
+            return value;
 
-        if (GetTargetType(tupleExpression) is NamedTypeSymbol target &&
-            target.TypeKind == TypeKind.Tuple &&
-            target.TupleElements.Length == tupleExpression.Arguments.Count)
-        {
-            for (int i = 0; i < tupleExpression.Arguments.Count; i++)
-            {
-                var arg = tupleExpression.Arguments[i];
-                var expected = target.TupleElements[i].Type;
-                var boundExpr = BindExpressionWithTargetType(arg.Expression, expected);
-                if (expected.TypeKind != TypeKind.Error &&
-                    ShouldAttemptConversion(boundExpr))
-                {
-                    if (!IsAssignable(expected, boundExpr.Type!, out var conversion))
-                    {
-                        ReportCannotConvertFromTypeToType(
-                            boundExpr.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            expected.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            arg.GetLocation());
-                    }
-                    else
-                    {
-                        boundExpr = ApplyConversion(boundExpr, expected, conversion, arg.Expression);
-                    }
-                }
+        if (IsAssignable(expected, value.Type!, out var conversion))
+            return ApplyConversion(value, expected, conversion, argument.Expression);
 
-                elements.Add(boundExpr);
-            }
-
-            return new BoundTupleExpression(elements.ToImmutableArray(), target);
-        }
-
-        var tupleElements = new List<(string? name, TypeSymbol type)>();
-
-        var names = tupleExpression.Arguments.Select(argument =>
-            argument.NameColon?.Name.ToValueString() ?? GetInferredTupleElementName(argument.Expression)).ToArray();
-        var nameCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var name in names)
-        {
-            if (name is not null)
-                nameCounts[name] = nameCounts.GetValueOrDefault(name) + 1;
-        }
-
-        var elementIndex = 0;
-        foreach (var node in tupleExpression.Arguments)
-        {
-            if (node is ArgumentSyntax arg)
-            {
-                var boundExpr = BindExpression(arg.Expression);
-                elements.Add(boundExpr);
-
-                var type = boundExpr.Type ?? Compilation.ErrorTypeSymbol;
-                var name = names[elementIndex++];
-                if (arg.NameColon is null && name is not null && nameCounts[name] > 1)
-                    name = null;
-                tupleElements.Add((name, type));
-            }
-        }
-
-        var tupleType = Compilation.CreateTupleTypeSymbol(tupleElements);
-
-        return new BoundTupleExpression(
-            elements.ToImmutableArray(),
-            tupleType
-        );
+        ReportCannotConvertFromTypeToType(
+            value.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            expected.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            argument.GetLocation());
+        return value;
     }
 
     private BoundExpression BindUnaryExpression(PrefixOperatorExpressionSyntax unaryExpression)

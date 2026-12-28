@@ -50,6 +50,8 @@ public class TupleTypeSemanticTests
     [InlineData("(holder.Value, right)", "Value", "right")]
     [InlineData("(left, left)", "Item1", "Item2")]
     [InlineData("(left: 0, left)", "left", "Item2")]
+    [InlineData("(left, left: 0)", "Item1", "left")]
+    [InlineData("(Item0, Item01)", "Item0", "Item01")]
     [InlineData("(Rest, Item3)", "Item1", "Item2")]
     [InlineData("(left + 1, right)", "Item1", "right")]
     [Trait("Target", "Shared")]
@@ -61,6 +63,8 @@ public class TupleTypeSemanticTests
             let right = 2
             let Rest = 3
             let Item3 = 4
+            let Item0 = 5
+            let Item01 = 6
             let holder = Holder()
             let pair = {{expression}}
             """);
@@ -69,6 +73,27 @@ public class TupleTypeSemanticTests
         var tuple = tree.GetRoot().DescendantNodes().OfType<TupleExpressionSyntax>().Single();
         var type = Assert.IsAssignableFrom<TupleTypeSymbol>(compilation.GetSemanticModel(tree).GetTypeInfo(tuple).Type);
         Assert.Equal(new[] { first, second }, type.TupleElements.Select(element => element.Name));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("(x, x, x)", "Item1", "Item2", "Item3")]
+    [InlineData("(x, x: 0, x)", "Item1", "x", "Item3")]
+    [InlineData("(x: 0, x, X)", "x", "Item2", "X")]
+    [InlineData("(x, X, x: 0)", "Item1", "X", "x")]
+    [Trait("Target", "Shared")]
+    public void TupleExpression_OnlyDropsCollidingInferredNames(string expression, string first, string second, string third)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            let x = 1
+            let X = 2
+            let triple = {{expression}}
+            """);
+        var compilation = Compilation.Create("TupleCollisions", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var tuple = tree.GetRoot().DescendantNodes().OfType<TupleExpressionSyntax>().Single();
+        var type = Assert.IsAssignableFrom<TupleTypeSymbol>(compilation.GetSemanticModel(tree).GetTypeInfo(tuple).Type);
+        Assert.Equal(new[] { first, second, third }, type.TupleElements.Select(element => element.Name));
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
     }
 

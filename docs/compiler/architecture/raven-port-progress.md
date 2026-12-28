@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port tuple expression binding (2026-12-28)
+
+`TupleExpressionBinding` binds elements in source order. A matching target
+provides the element types and labels. For inferred tuples the binder keeps
+explicit labels and suppresses conflicting inferred names, including later
+repetitions. It fills an exact-size immutable builder and compares a pair
+directly. Only wider tuples need a dictionary of first occurrences.
+
+The .NET 11 reference, Raven hybrid and rebuilt hybrid passed the same
+569 focused tests and 7,709 parity cases. Six added name tests also passed
+before extraction. Verified the Raven assemblies and host calls. Each
+compiler produced 8 and 6 on both the neoCLR interpreter and JIT for a
+triple with a conflicting explicit label and a target-typed pair.
+Separate probes reproduced a rejected in-range byte constant and an
+accepted method group in a string slot on all three hosts.
+
 ## Port null-coalescing expression binding (2026-12-28)
 
 `NullCoalesceBinding` binds the fallback against the non-nullable left type

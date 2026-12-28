@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TupleExpressionServices {
+    func BindElement(argument: ArgumentSyntax, expected: TypeSymbol?) -> BoundExpression
+}
+
+internal static class TupleExpressionBinding {
+    internal static func Bind(host: TupleExpressionServices, compilation: Compilation,
+        syntax: TupleExpressionSyntax, target: TypeSymbol?) -> BoundTupleExpression {
+        let arguments = syntax.Arguments
+        let count = arguments.Count
+        let elements = ImmutableArray.CreateBuilder<BoundExpression>(count)
+        if target is NamedTypeSymbol { TypeKind: TypeKind.Tuple } tuple && tuple.TupleElements.Length == count {
+            let fields = tuple.TupleElements
+            for i in 0..count {
+                elements.Add(host.BindElement(arguments[i], fields[i].Type))
+            }
+
+            return BoundTupleExpression(elements.MoveToImmutable(), tuple)
+        }
+
+        let inferred = (name: string?, type: TypeSymbol)[](count)
+        let positions: Dictionary<string, int>? = if count > 2 then Dictionary<string, int>(count, StringComparer.Ordinal) else null
+        for i in 0..count {
+            let argument = arguments[i]
+            let value = host.BindElement(argument, null)
+            elements.Add(value)
+
+            var name = argument.NameColon?.Name.ToValueString() ?? InferName(argument.Expression)
+            if let key: string = name {
+                // A pair needs only one comparison. For wider tuples remember the first
+                // occurrence even after a collision so later inferred names also drop.
+                let first = if let map: Dictionary<string, int> = positions {
+                    if map.TryGetValue(key, out let previous) then previous else i
+                } else {
+                    if i == 1 && inferred[0].name == key then 0 else i
+                }
+                if first == i {
+                    positions?.Add(key, i)
+                } else {
+                    if arguments[first].NameColon is null {
+                        inferred[first].name = null
+                    }
+                    if argument.NameColon is null {
+                        name = null
+                    }
+                }
+            }
+
+            inferred[i] = (name, value.Type ?? compilation.ErrorTypeSymbol)
+        }
+
+        return BoundTupleExpression(elements.MoveToImmutable(), compilation.CreateTupleTypeSymbol(inferred))
+    }
+
+    private static func InferName(expression: ExpressionSyntax) -> string? {
+        let candidate: string? = match expression {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText
+            MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText
+            _ => null
+        }
+        let name: string = candidate else {
+            return null
+        }
+        if name is "CompareTo" or "Deconstruct" or "Equals" or "GetHashCode" or "Rest" or "ToString" {
+            return null
+        }
+        if name.StartsWith("Item", StringComparison.Ordinal) &&
+            int.TryParse(name.AsSpan(4), out let position) && position > 0 && name == "Item${position}" {
+            return null
+        }
+        return name
+    }
+}
