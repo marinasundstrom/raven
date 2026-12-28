@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block completion enumeration (2026-12-28)
+
+`BlockCompletion.Available` walks the binder chain lazily. Values shadow by
+name. Methods and types retain separate entries for each generic arity.
+Block declarations remain in local, local type and label order. Only
+declarations from the same containing symbol contribute labels. Empty
+blocks return an empty array without creating a declaration iterator.
+
+The walk records whether it passed a top-level binder and resolves the
+current namespace once. Source and metadata namespace members keep their
+distinct eligibility checks. Imported type scopes still use the import
+binder's member filter. No changes were needed in the language server.
+
+The .NET baseline, updated C# reference and both Raven hybrids passed
+259 focused and 121 adjacent cases (371 distinct cases). The three updated
+builds passed the same 7,698 parity cases and ran the list pattern program.
+Both hybrid generations passed IL verification and called Raven's
+`BlockCompletion.Available` from the C# block binder. The hybrids used
+the C# declaration iterator. An isolated copy of its Raven counterpart
+passed IL verification and runtime checks for empty scopes, ordering,
+repeat enumeration and nested label isolation. No native neoCLR execution
+was tested here.
+
 ## Port block lookup and static capture rules (2026-12-28)
 
 `BlockLookup` selects the first visible symbol, preferring the nongeneric
