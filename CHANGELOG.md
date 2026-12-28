@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Leading-dot method calls now infer omitted leading type arguments just
+  like qualified calls. An explicit generic call no longer reports a
+  constraint error from a rejected overload when another overload matches.
+
 - Constructor calls with reordered named callbacks now keep an applicable
   non-generic overload when a generic type shares its name. Expanded
   `params` callbacks use the delegate element type during constructor inference.

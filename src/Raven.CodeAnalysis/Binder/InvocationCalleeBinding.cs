@@ -21,11 +21,9 @@ internal interface InvocationCalleeServices : InvocationDispatchServices, Invoca
     bool AcceptsAnnotation(TypeSymbol target, TypeSyntax annotation);
     BoundExpression Dispatch(BoundExpression? receiver, string name, InvocationExpressionSyntax syntax);
     BoundExpression Group(BoundMethodGroupExpression methodGroup, InvocationExpressionSyntax syntax);
-    ImmutableArray<TypeSymbol> TypeArguments(GenericNameSyntax generic);
     bool AmbiguousGenericCase(InvocationExpressionSyntax syntax, string name, int arity);
-    BoundExpression GenericType(GenericNameSyntax generic);
+    BoundExpression TypeExpression(TypeSyntax syntax);
     BoundExpression Methods(ImmutableArray<MethodSymbol> methods, InvocationExpressionSyntax syntax);
-    ImmutableArray<MethodSymbol> Instantiate(ImmutableArray<MethodSymbol> methods, ImmutableArray<TypeSymbol> types, GenericNameSyntax generic, Location location, out bool failed);
 }
 
 internal static class InvocationCalleeBinding
@@ -166,7 +164,7 @@ internal static class InvocationCalleeBinding
 
     private static BoundExpression Generic(InvocationCalleeServices host, GenericNameSyntax generic, InvocationExpressionSyntax syntax)
     {
-        var types = host.TypeArguments(generic);
+        var types = MethodCandidates.TypeArguments(host, generic);
         if (types.IsDefault)
             return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.TypeMismatch);
 
@@ -177,20 +175,13 @@ internal static class InvocationCalleeBinding
         var methods = host.Scope.LookupSymbols(name).OfType<MethodSymbol>().ToImmutableArray();
         if (methods.IsDefaultOrEmpty)
         {
-            if (host.GenericType(generic) is BoundTypeExpression { Type: NamedTypeSymbol type })
+            if (host.TypeExpression(generic) is BoundTypeExpression { Type: NamedTypeSymbol type })
                 return host.Construct(type, syntax);
             return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound);
         }
 
-        // Partial lists supply trailing types. Keep all candidates open for inference.
-        foreach (var method in methods)
-        {
-            if (method.TypeParameters.Length > types.Length)
-                return host.Methods(methods, syntax);
-        }
-
         var location = syntax.GetLocation();
-        var instantiated = host.Instantiate(methods, types, generic, location, out var constraintFailure);
+        var instantiated = MethodCandidates.Instantiate(host.Scope, methods, types, generic, inferLeading: true, out var constraintFailure);
         if (!instantiated.IsDefaultOrEmpty)
             return host.Methods(instantiated, syntax);
 

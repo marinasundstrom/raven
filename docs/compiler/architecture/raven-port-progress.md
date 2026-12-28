@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Prepare generic method candidates (2026-12-28)
+
+`MethodCandidates` binds explicit types, constructs matching methods,
+removes duplicate lookup identities and filters superseded signature
+skeletons. Groups containing only complete declarations or only skeletons
+skip signature formatting. Explicit calls reuse the type argument array
+across overloads. Distinct groups retain their original immutable array.
+
+A leading-dot call now keeps open definitions when it supplies only the
+trailing method arguments. The ordinary invocation resolver supplies the
+remaining types. A fully explicit overload group checks constraints without
+publishing errors for rejected candidates. If none survive, validation
+reports the failed bounds at their type arguments. The single-method path
+still reports directly. The previous compiler failed four of seven new
+cases, rejecting a valid call in both declaration orders and failing to
+infer the leading type in both semantic query orders. The other cases
+check qualified calls and the location of constraint failures.
+
+The .NET 11 reference, Raven replacement and re-emitted replacement
+matched by name on 812 focused cases (805 baseline and seven new) and
+7,698 parity cases. Both Raven assemblies passed IL verification and
+call checks for candidate selection, signature filtering and constraint
+validation. All three builds compiled a combined example that printed
+`42`. The two existing RAV0403 warnings remain in address binding and
+invocation dispatch. The suite exercised neoCLR binding with host
+references without running a native neoCLR program.
+
 ## Select constructors for explicit callbacks (2026-12-28)
 
 `ConstructorAlternative` checks whether a non-generic constructor accepts

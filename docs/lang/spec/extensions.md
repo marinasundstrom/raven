@@ -124,7 +124,10 @@ When calling a generic method (including extension methods), Raven permits suppl
 * Any remaining type parameters are inferred from the provided arguments.
 * Explicit type arguments provided at the call site are **right-aligned** with the method's type parameter list.
 
-This mirrors the common C# ergonomics for extension calls where the receiver type is already known.
+The same rule applies to a [target-typed call](invocations.md) such as
+`.Make<string>(21, "a")`. When the expected type provides a static
+`Make<T, U>(value: T, tag: U)`, the explicit argument fixes `U` to
+`string` and the value supplies `int` for `T`.
 
 ```raven
 import System.Console.*

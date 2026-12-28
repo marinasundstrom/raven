@@ -601,12 +601,6 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         return fallback;
     }
 
-    protected bool ValidateMethodTypeArgumentConstraints(
-        MethodSymbol method,
-        ImmutableArray<TypeSymbol> typeArguments,
-        Func<int, Location> getArgumentLocation)
-        => GenericArgumentValidation.Validate(this, Diagnostics, method, method.TypeParameters, typeArguments, getArgumentLocation);
-
     protected bool IsValidAsyncReturnType(TypeSymbol? type)
         => AsyncReturnTypeUtilities.IsValidAsyncReturnType(type) ||
             AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, type, out _, out _);

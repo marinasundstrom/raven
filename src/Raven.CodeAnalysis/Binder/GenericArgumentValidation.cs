@@ -9,12 +9,13 @@ namespace Raven.CodeAnalysis;
 internal static class GenericArgumentValidation
 {
     // Explicit arguments report every failed bound. Overload filtering stops at the first failure.
-    internal static bool Validate(MethodConstraintServices services, DiagnosticBag diagnostics, Symbol definition,
+    internal static bool Validate(MethodConstraintServices services, DiagnosticBag? diagnostics, Symbol definition,
         ImmutableArray<TypeParameterSymbol> parameters, ImmutableArray<TypeSymbol> arguments, Func<int, Location> getArgumentLocation)
     {
         if (parameters.Length != arguments.Length)
             return true;
 
+        var valid = true;
         string? displayName = null;
         Dictionary<TypeParameterSymbol, TypeSymbol>? substitutions = null;
         for (var i = 0; i < parameters.Length; i++)
@@ -61,10 +62,13 @@ internal static class GenericArgumentValidation
             }
         }
 
-        return displayName is null;
+        return valid;
 
         void Report(int index, string constraint)
         {
+            valid = false;
+            if (diagnostics is null)
+                return;
             displayName ??= definition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
             var argument = arguments[index].ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat);
             diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(argument, constraint, parameters[index].Name, displayName,

@@ -776,7 +776,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
             {
                 if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                 {
-                    var instantiated = InstantiateMethodCandidates(topLevelMethods, typeArgs, genericTypeSyntax, nameLocation);
+                    var instantiated = MethodCandidates.Instantiate(this, topLevelMethods, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                     if (!instantiated.IsDefaultOrEmpty)
                         return BindMethodGroup(topLevelMethods[0].ContainingType is { } container ? new BoundTypeExpression(container) : null, instantiated, nameLocation);
                 }
@@ -811,7 +811,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                 {
                     if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                     {
-                        var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                         if (!instantiated.IsDefaultOrEmpty)
                             return BindMethodGroup(typeExpr, instantiated, nameLocation);
                     }
@@ -828,7 +828,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                     {
                         if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                         {
-                            var instantiated = InstantiateMethodCandidates(extensionCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                            var instantiated = MethodCandidates.Instantiate(this, extensionCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                             if (!instantiated.IsDefaultOrEmpty)
                                 return BindMethodGroup(typeExpr, instantiated, nameLocation);
                         }
@@ -891,7 +891,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                 {
                     if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                     {
-                        var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                         if (!instantiated.IsDefaultOrEmpty)
                             return BindMethodGroup(typeExpr, instantiated, nameLocation);
                     }
@@ -908,7 +908,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                     {
                         if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                         {
-                            var instantiated = InstantiateMethodCandidates(extensionCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                            var instantiated = MethodCandidates.Instantiate(this, extensionCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                             if (!instantiated.IsDefaultOrEmpty)
                                 return BindMethodGroup(typeExpr, instantiated, nameLocation);
                         }
@@ -1023,7 +1023,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                 {
                     if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                     {
-                        var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                         if (!instantiated.IsDefaultOrEmpty)
                             return BindMethodGroup(receiver, instantiated, nameLocation);
                     }
@@ -1090,7 +1090,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
                 {
                     if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                     {
-                        var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                        var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, inferLeading: false, out _);
                         if (!instantiated.IsDefaultOrEmpty)
                             return BindMethodGroup(receiver, instantiated, nameLocation);
                     }
@@ -1347,6 +1347,8 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
         expectedType = UnwrapTaskLikeTargetType(expectedType);
 
         var memberName = identifier.ValueText;
+        var isInvocationCallee = simpleName?.Parent is MemberBindingExpressionSyntax binding &&
+            binding.Parent is InvocationExpressionSyntax invocation && ReferenceEquals(invocation.Expression, binding);
         ImmutableArray<TypeSymbol>? explicitTypeArguments = null;
         GenericNameSyntax? genericTypeSyntax = null;
 
@@ -1373,7 +1375,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
             var methodCandidates = members.OfType<MethodSymbol>().ToImmutableArray();
             if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
             {
-                var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                var instantiated = MethodCandidates.Instantiate(this, methodCandidates, typeArgs, genericTypeSyntax, isInvocationCallee, out _);
                 if (!instantiated.IsDefaultOrEmpty)
                     return BindMethodGroup(new BoundTypeExpression(expectedType), instantiated, nameLocation);
             }
@@ -1391,7 +1393,7 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
             {
                 if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                 {
-                    var instantiated = InstantiateMethodCandidates(extensionCandidates, typeArgs, genericTypeSyntax, nameLocation);
+                    var instantiated = MethodCandidates.Instantiate(this, extensionCandidates, typeArgs, genericTypeSyntax, isInvocationCallee, out _);
                     if (!instantiated.IsDefaultOrEmpty)
                         return BindMethodGroup(new BoundTypeExpression(expectedType), instantiated, nameLocation);
                 }
@@ -1457,10 +1459,6 @@ partial class BlockBinder : ConstructorServices, MethodGroupServices, Assignment
             {
                 // Unit-case sugar: `.Case` => `.Case(())` for single-Unit payload cases,
                 // but ONLY when `.Case` is used as a standalone expression.
-                var isInvocationCallee =
-                    simpleName?.Parent is MemberBindingExpressionSyntax mb &&
-                    mb.Parent is InvocationExpressionSyntax inv &&
-                    ReferenceEquals(inv.Expression, mb);
 
                 // Unit-payload sugar: when the case has no resolved constructor yet (null
                 // CaseConstructor on BoundUnionCaseExpression) it may have a unit-arg ctor.

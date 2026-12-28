@@ -84,18 +84,12 @@ partial class BlockBinder : InvocationCalleeServices
         return invocation;
     }
 
-    ImmutableArray<TypeSymbol> InvocationCalleeServices.TypeArguments(GenericNameSyntax generic)
-        => TryBindTypeArguments(generic) ?? default;
-
     bool InvocationCalleeServices.AmbiguousGenericCase(InvocationExpressionSyntax syntax, string name, int arity)
         => ReportAmbiguousUnionCase(syntax, name, arity);
 
-    BoundExpression InvocationCalleeServices.GenericType(GenericNameSyntax generic)
-        => BindTypeSyntaxAsExpression(generic);
+    BoundExpression InvocationCalleeServices.TypeExpression(TypeSyntax syntax)
+        => BindTypeSyntaxAsExpression(syntax);
 
     BoundExpression InvocationCalleeServices.Methods(ImmutableArray<MethodSymbol> methods, InvocationExpressionSyntax syntax)
         => BindInvocationOnMethodGroup(CreateMethodGroup(null, methods), syntax);
-
-    ImmutableArray<MethodSymbol> InvocationCalleeServices.Instantiate(ImmutableArray<MethodSymbol> methods, ImmutableArray<TypeSymbol> types, GenericNameSyntax generic, Location location, out bool failed)
-        => InstantiateMethodCandidates(methods, types, generic, location, out failed);
 }

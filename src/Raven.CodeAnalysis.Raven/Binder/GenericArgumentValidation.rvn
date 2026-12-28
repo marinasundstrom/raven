@@ -6,12 +6,13 @@ import Raven.CodeAnalysis.Symbols.*
 
 internal static class GenericArgumentValidation {
     // Explicit arguments report every failed bound. Overload filtering stops at the first failure.
-    internal static func Validate(services: MethodConstraintServices, diagnostics: DiagnosticBag, definition: Symbol,
+    internal static func Validate(services: MethodConstraintServices, diagnostics: DiagnosticBag?, definition: Symbol,
         parameters: ImmutableArray<TypeParameterSymbol>, arguments: ImmutableArray<TypeSymbol>, getArgumentLocation: (int) -> Location) -> bool {
         if parameters.Length != arguments.Length {
             return true
         }
 
+        var valid = true
         var displayName: string? = null
         var substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>? = null
         for i in 0..parameters.Length {
@@ -73,12 +74,16 @@ internal static class GenericArgumentValidation {
             }
         }
 
-        return displayName is null
+        return valid
 
         func Report(index: int, constraint: string) -> () {
+            valid = false
+            let bag: DiagnosticBag = diagnostics else {
+                return
+            }
             displayName ??= definition.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
             let argument = arguments[index].ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)
-            DiagnosticBagExtensions.ReportTypeArgumentDoesNotSatisfyConstraint(diagnostics, argument, constraint, parameters[index].Name,
+            DiagnosticBagExtensions.ReportTypeArgumentDoesNotSatisfyConstraint(bag, argument, constraint, parameters[index].Name,
                 displayName, getArgumentLocation(index))
         }
     }

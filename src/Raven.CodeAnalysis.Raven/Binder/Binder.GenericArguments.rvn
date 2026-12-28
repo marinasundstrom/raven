@@ -16,11 +16,6 @@ internal abstract partial class Binder {
         return GenericArgumentValidation.Validate(self, Diagnostics, definition, parameters, typeArguments, getArgumentLocation)
     }
 
-    protected func ValidateMethodTypeArgumentConstraints(method: MethodSymbol, typeArguments: ImmutableArray<TypeSymbol>,
-        getArgumentLocation: (int) -> Location) -> bool {
-        return GenericArgumentValidation.Validate(self, Diagnostics, method, method.TypeParameters, typeArguments, getArgumentLocation)
-    }
-
     protected func ReportTypeArgumentConstraintFailureIfPresent(resolution: OverloadResolutionResult, location: Location) -> bool {
         let failure: TypeArgumentConstraintFailure = resolution.ConstraintFailure else {
             return false

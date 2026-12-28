@@ -6,7 +6,12 @@ of a declared receiver. Conversion alone cannot identify that receiver
 because the bottom type converts to every type.
 
 > **Explicit generic calls.** The binder tracks constraint rejection for
-> each attempt to construct method candidates. A repeated query can report
+> each attempt to construct method candidates. Fully specified overload
+> groups check constraints silently and report violations at the explicit
+> type arguments only if none survive. For partial calls, including a
+> leading-dot member with an expected type, the resolver receives the
+> original definitions and infers the leading parameters from the call.
+> A repeated query can report
 > the same constraint diagnostic without adding a new entry to the diagnostic
 > bag. In that case the binder suppresses the fallback missing-overload
 > diagnostic. An arity mismatch alone still triggers the fallback. This

@@ -13,6 +13,14 @@ The expression before `()` is the call target. It may be a named function, a
 method, a function-valued expression, a type being constructed, or a value whose
 type defines an invocation operator.
 
+## Explicit method type arguments
+
+A [partial type argument list](extensions.md#partial-explicit-type-arguments)
+fixes the trailing method type parameters. The remaining parameters are
+inferred from the call. A constraint failure rules out that overload.
+If another overload applies, the rejected overload's constraints produce
+no diagnostic.
+
 ## Receiver names shared with their types
 
 For an invocation such as `Color.Pick(...)`, a simple receiver name may refer to

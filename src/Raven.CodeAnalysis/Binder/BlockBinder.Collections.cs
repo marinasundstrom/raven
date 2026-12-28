@@ -68,7 +68,7 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
     }
 
     ImmutableArray<MethodSymbol> CollectionBuilderServices.DistinctFactories(ImmutableArray<MethodSymbol> methods)
-        => DistinctMethodCandidates(methods);
+        => MethodCandidates.Distinct(methods);
 
     MethodSymbol? CollectionBuilderServices.ResolveFactory(ImmutableArray<MethodSymbol> methods, BoundArgument[] arguments, SyntaxNode syntax)
     {

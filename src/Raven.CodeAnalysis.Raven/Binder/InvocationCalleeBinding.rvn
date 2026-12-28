@@ -31,15 +31,11 @@ internal interface InvocationCalleeServices : InvocationDispatchServices, Invoca
 
     func Group(methodGroup: BoundMethodGroupExpression, syntax: InvocationExpressionSyntax) -> BoundExpression
 
-    func TypeArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol>
-
     func AmbiguousGenericCase(syntax: InvocationExpressionSyntax, name: string, arity: int) -> bool
 
-    func GenericType(generic: GenericNameSyntax) -> BoundExpression
+    func TypeExpression(syntax: TypeSyntax) -> BoundExpression
 
     func Methods(methods: ImmutableArray<MethodSymbol>, syntax: InvocationExpressionSyntax) -> BoundExpression
-
-    func Instantiate(methods: ImmutableArray<MethodSymbol>, types: ImmutableArray<TypeSymbol>, generic: GenericNameSyntax, location: Location, out failed: bool) -> ImmutableArray<MethodSymbol>
 }
 
 internal static class InvocationCalleeBinding {
@@ -193,7 +189,7 @@ internal static class InvocationCalleeBinding {
 
     private static func Generic(host: InvocationCalleeServices, generic: GenericNameSyntax,
         syntax: InvocationExpressionSyntax) -> BoundExpression {
-        let types = host.TypeArguments(generic)
+        let types = MethodCandidates.TypeArguments(host, generic)
         if types.IsDefault {
             return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.TypeMismatch)
         }
@@ -205,21 +201,14 @@ internal static class InvocationCalleeBinding {
 
         let methods = host.Scope.LookupSymbols(name).OfType<MethodSymbol>().ToImmutableArray()
         if methods.IsDefaultOrEmpty {
-            if host.GenericType(generic) is BoundTypeExpression { Type: NamedTypeSymbol type } {
+            if host.TypeExpression(generic) is BoundTypeExpression { Type: NamedTypeSymbol type } {
                 return host.Construct(type, syntax)
             }
             return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
         }
 
-        // Partial lists supply trailing types. Keep all candidates open for inference.
-        for method in methods {
-            if method.TypeParameters.Length > types.Length {
-                return host.Methods(methods, syntax)
-            }
-        }
-
         let location = syntax.GetLocation()
-        let instantiated = host.Instantiate(methods, types, generic, location, out let constraintFailure)
+        let instantiated = MethodCandidates.Instantiate(host.Scope, methods, types, generic, true, out let constraintFailure)
         if !instantiated.IsDefaultOrEmpty {
             return host.Methods(instantiated, syntax)
         }

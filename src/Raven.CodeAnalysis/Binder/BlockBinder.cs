@@ -464,7 +464,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     private BoundExpression BindMethodGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location)
     {
-        var accessibleMethods = GetAccessibleMethods(DistinctMethodCandidates(methods), location);
+        var accessibleMethods = GetAccessibleMethods(MethodCandidates.Distinct(methods), location);
 
         if (accessibleMethods.IsDefaultOrEmpty)
             return ErrorExpression(reason: BoundExpressionReason.Inaccessible);
@@ -474,130 +474,9 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     private ImmutableArray<TypeSymbol>? TryBindTypeArguments(GenericNameSyntax generic)
     {
-        if (generic.TypeArgumentList.Arguments.Count == 0)
-            return ImmutableArray<TypeSymbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<TypeSymbol>(generic.TypeArgumentList.Arguments.Count);
-
-        foreach (var argument in generic.TypeArgumentList.Arguments)
-        {
-            var bound = BindTypeSyntaxAsExpression(argument.Type);
-            if (bound is not BoundTypeExpression bt)
-                return null;
-
-            builder.Add(bt.Type);
-        }
-
-        return builder.ToImmutable();
+        var types = MethodCandidates.TypeArguments(this, generic);
+        return types.IsDefault ? null : types;
     }
-
-    private ImmutableArray<MethodSymbol> InstantiateMethodCandidates(
-        ImmutableArray<MethodSymbol> methods,
-        ImmutableArray<TypeSymbol> typeArguments,
-        GenericNameSyntax? typeArgumentSyntax = null,
-        Location? fallbackLocation = null)
-        => InstantiateMethodCandidates(methods, typeArguments, typeArgumentSyntax, fallbackLocation, out _);
-
-    private ImmutableArray<MethodSymbol> InstantiateMethodCandidates(
-        ImmutableArray<MethodSymbol> methods,
-        ImmutableArray<TypeSymbol> typeArguments,
-        GenericNameSyntax? typeArgumentSyntax,
-        Location? fallbackLocation,
-        out bool constraintFailure)
-    {
-        constraintFailure = false;
-        if (methods.IsDefaultOrEmpty)
-            return methods;
-
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-
-        Location GetArgumentLocation(int index)
-        {
-            if (typeArgumentSyntax is not null)
-            {
-                var arguments = typeArgumentSyntax.TypeArgumentList.Arguments;
-                if (index >= 0 && index < arguments.Count)
-                    return arguments[index].GetLocation();
-                return typeArgumentSyntax.GetLocation();
-            }
-
-            return fallbackLocation ?? Location.None;
-        }
-
-        foreach (var method in methods)
-        {
-            if (method.TypeParameters.Length != typeArguments.Length)
-                continue;
-
-            if (!ValidateMethodTypeArgumentConstraints(method, typeArguments, GetArgumentLocation))
-            {
-                constraintFailure = true;
-                continue;
-            }
-
-            try
-            {
-                var constructed = method.Construct(typeArguments.ToArray());
-                builder.Add(constructed);
-            }
-            catch
-            {
-                // Ignore methods that cannot be constructed with the provided type arguments.
-            }
-        }
-
-        return DistinctMethodCandidates(builder.ToImmutable());
-    }
-
-    private static ImmutableArray<MethodSymbol> DistinctMethodCandidates(ImmutableArray<MethodSymbol> methods)
-    {
-        if (methods.IsDefaultOrEmpty || methods.Length == 1)
-            return methods;
-
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length);
-
-        foreach (var method in methods)
-        {
-            if (!seen.Add(method.GetLookupIdentityKey()))
-                continue;
-
-            builder.Add(method);
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private static ImmutableArray<MethodSymbol> FilterStaleSignatureSkeletonMethods(ImmutableArray<MethodSymbol> methods)
-    {
-        if (methods.IsDefaultOrEmpty || methods.Length == 1)
-            return methods;
-
-        var completedSignatures = methods
-            .Where(static method => method is not SourceMethodSymbol { IsSignatureSkeleton: true })
-            .Select(GetParameterOnlyMethodSignatureKey)
-            .ToHashSet(StringComparer.Ordinal);
-
-        if (completedSignatures.Count == 0)
-            return methods;
-
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length);
-        foreach (var method in methods)
-        {
-            if (method is SourceMethodSymbol { IsSignatureSkeleton: true } &&
-                completedSignatures.Contains(GetParameterOnlyMethodSignatureKey(method)))
-            {
-                continue;
-            }
-
-            builder.Add(method);
-        }
-
-        return builder.Count == methods.Length ? methods : builder.ToImmutable();
-    }
-
-    private static string GetParameterOnlyMethodSignatureKey(MethodSymbol method)
-        => $"{method.Name}`{method.Arity}({string.Join(",", method.Parameters.Select(static parameter => $"{parameter.RefKind}:{(parameter.IsVarParams ? "params " : string.Empty)}{parameter.Type.ToDisplayString()}"))})";
 
     private static string GetSymbolKindForDiagnostic(Symbol symbol)
     {
@@ -3726,7 +3605,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         if (symbol is MethodSymbol)
         {
             // A known method group cannot use the final lexical type candidate.
-            var methods = FilterStaleSignatureSkeletonMethods(LookupSymbolsCore(name, includeLexicalType: false)
+            var methods = MethodCandidates.Current(LookupSymbolsCore(name, includeLexicalType: false)
                 .OfType<MethodSymbol>()
                 .ToImmutableArray());
 
