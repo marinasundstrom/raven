@@ -567,33 +567,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 continue;
             }
 
-            // Bind invocation arguments while supplying a best-effort target type.
-            // Positional args use the (common) parameter type at the given index.
-            // Named args use the (common) parameter type for that name.
-            TypeSymbol? targetType = null;
-            var argumentRefKind = RefKind.None;
-
-            if (arg.NameColon is null)
-            {
-                targetType = TryGetCommonPositionalParameterType(methods, i, receiver);
-                argumentRefKind = TryGetCommonPositionalParameterRefKind(methods, i, receiver);
-            }
-            else
-            {
-                var argName = arg.NameColon.Name?.Identifier.ValueText;
-                if (!string.IsNullOrEmpty(argName))
-                {
-                    targetType = TryGetCommonNamedParameterType(methods, argName, receiver);
-                    argumentRefKind = TryGetCommonNamedParameterRefKind(methods, argName, receiver);
-                }
-            }
-
-            // For callable arguments where candidates disagree on the delegate type
-            // (TryGetCommonPositionalParameterType returns null), fall back to the first
-            // candidate that provides a delegate type for this argument position.  This
-            // handles cases like [1,2,3].ToDictionary(x => x, y => y) where overloads agree
-            // on input parameter types but differ on return-type type parameters,
-            // and method-group calls like shipmentWeights.Select(Compute).
+            var targetType = InvocationTargetHints.Common(methods, arg, i, arguments.Count, receiver, pipeReceiverType, out var argumentRefKind);
             var syntaxRefKind = arg.RefKindKeyword.Kind switch
             {
                 SyntaxKind.RefKeyword => RefKind.Ref,
@@ -629,7 +603,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 preboundExpression is null &&
                 arg.Expression is FunctionExpressionSyntax or IdentifierNameSyntax or MemberAccessExpressionSyntax or GenericNameSyntax)
             {
-                targetType = TryGetFirstDelegateParameterType(methods, i, receiver, pipeReceiverType, arg.Expression);
+                targetType = InvocationTargetHints.Callback(methods, arg, i, arguments.Count, receiver, pipeReceiverType);
             }
 
             if (targetType is null &&
@@ -638,35 +612,12 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 // Keep the natural element types when a generic enumerable overload can
                 // infer from them. Choosing the first array target here can widen elements
                 // before overload resolution (for example, Task<T> to Task in Task.WhenAll).
-                if (!HasGenericEnumerableCollectionCandidate(methods, i, receiver, pipeReceiverType))
-                    targetType = TryGetFirstCollectionParameterType(methods, i, receiver, pipeReceiverType);
+                if (!HasGenericEnumerableCollectionCandidate(methods, arg, i, receiver, pipeReceiverType))
+                    targetType = TryGetFirstCollectionParameterType(methods, arg, i, receiver, pipeReceiverType);
             }
 
-            // Apply pre-inferred type-parameter substitutions to the target type, then
-            // discard the target type if it still contains unresolved type parameters —
-            // passing an open generic as a hint causes wrong inference.
-            if (targetType is not null && preInferredSubstitutions.Count > 0)
-                targetType = InvocationTypeInference.Substitute(targetType, preInferredSubstitutions);
-
-            // For lambda arguments, only null out the target type when the DELEGATE INPUT
-            // PARAMETER TYPES still contain unresolved type parameters.  The return-type
-            // position can be left open — the lambda binder already handles that correctly by
-            // inferring the return type from the body (see BlockBinder.Lambda.cs line ~541).
-            if (targetType is not null &&
-                arg.Expression is FunctionExpressionSyntax &&
-                ContainsAnyTypeParameterInDelegateInputParams(targetType, allMethodTypeParams))
-            {
-                targetType = null;
-            }
-
-            if (targetType is not null && methods.Length == 1)
-            {
-                var hasUnresolved = CanUseOpenDelegateReturnTypeHint(arg.Expression)
-                    ? ContainsAnyTypeParameterInDelegateInputParams(targetType, allMethodTypeParams)
-                    : InvocationArgumentInference.ContainsAnyTypeParameter(targetType, allMethodTypeParams);
-                if (hasUnresolved)
-                    targetType = null;
-            }
+            targetType = InvocationTargetHints.Resolve(targetType, arg.Expression, methods.Length == 1,
+                allMethodTypeParams, preInferredSubstitutions);
 
             if (targetType is null)
                 RecordLambdaTargetsForArgument(i, arg.Expression);
@@ -761,165 +712,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             return builder.ToImmutable();
         }
 
-        TypeSymbol? TryGetCommonPositionalParameterType(ImmutableArray<MethodSymbol> methods, int argumentIndex, BoundExpression? invocationReceiver)
-        {
-            if (methods.IsDefaultOrEmpty)
-                return null;
-
-            TypeSymbol? common = null;
-            bool hasCommon = false;
-
-            foreach (var method in methods)
-            {
-                if (method is null)
-                    continue;
-
-                // For extension methods, the receiver occupies parameter 0.
-                // For non-extension pipe methods (pipeReceiverType != null), the pipe source
-                // also occupies parameter 0, so explicit argument i maps to parameter i+1.
-                var parameterIndex = ((method.IsExtensionMethod && invocationReceiver is not null) || pipeReceiverType is not null)
-                    ? argumentIndex + 1
-                    : argumentIndex;
-
-                if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
-                    return null;
-
-                var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver, pipeReceiverType);
-                if (ShouldUseExpandedParamsElementTarget(method, parameterIndex, arguments.Count, pipeReceiverType) &&
-                    TryGetVarParamsElementTypeForArgumentBinding(type, out var elementType))
-                {
-                    type = elementType;
-                }
-
-                if (!hasCommon)
-                {
-                    common = type;
-                    hasCommon = true;
-                    continue;
-                }
-
-                if (!SymbolEqualityComparer.Default.Equals(common, type))
-                    return null;
-            }
-
-            return hasCommon ? common : null;
-        }
-
-        bool ShouldUseExpandedParamsElementTarget(
-            MethodSymbol method,
-            int parameterIndex,
-            int argumentCount,
-            TypeSymbol? pipeSourceType)
-        {
-            if (method.Parameters.IsDefaultOrEmpty ||
-                parameterIndex != method.Parameters.Length - 1 ||
-                !method.Parameters[parameterIndex].IsVarParams)
-            {
-                return false;
-            }
-
-            var firstVisibleParameter = (method.IsExtensionMethod && receiver is not null) || pipeSourceType is not null ? 1 : 0;
-            var fixedVisibleParameterCount = Math.Max(0, method.Parameters.Length - firstVisibleParameter - 1);
-            return argumentCount > fixedVisibleParameterCount + 1;
-        }
-
-        bool TryGetVarParamsElementTypeForArgumentBinding(TypeSymbol parameterType, out TypeSymbol elementType)
-        {
-            parameterType = parameterType.GetNonNullableType();
-
-            if (parameterType is ArrayTypeSymbol { IsSZArray: true } arrayType)
-            {
-                elementType = arrayType.ElementType;
-                return true;
-            }
-
-            if (parameterType is NamedTypeSymbol namedType &&
-                TryGetIEnumerableElementType(namedType, out var enumerableElementType))
-            {
-                elementType = enumerableElementType;
-                return true;
-            }
-
-            elementType = Compilation.ErrorTypeSymbol;
-            return false;
-        }
-
-        RefKind TryGetCommonPositionalParameterRefKind(
-            ImmutableArray<MethodSymbol> methods,
-            int argumentIndex,
-            BoundExpression? invocationReceiver)
-        {
-            if (methods.IsDefaultOrEmpty)
-                return RefKind.None;
-
-            RefKind? common = null;
-
-            foreach (var method in methods)
-            {
-                if (method is null)
-                    continue;
-
-                var parameterIndex = ((method.IsExtensionMethod && invocationReceiver is not null) || pipeReceiverType is not null)
-                    ? argumentIndex + 1
-                    : argumentIndex;
-
-                if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
-                    return RefKind.None;
-
-                var refKind = method.Parameters[parameterIndex].RefKind;
-                if (common is null)
-                {
-                    common = refKind;
-                    continue;
-                }
-
-                if (common.Value != refKind)
-                    return RefKind.None;
-            }
-
-            return common ?? RefKind.None;
-        }
-
-        TypeSymbol? TryGetCommonNamedParameterType(ImmutableArray<MethodSymbol> methods, string argumentName, BoundExpression? invocationReceiver)
-        {
-            if (methods.IsDefaultOrEmpty)
-                return null;
-
-            TypeSymbol? common = null;
-            bool hasCommon = false;
-
-            foreach (var method in methods)
-            {
-                if (method is null)
-                    continue;
-
-                // Named arguments bind by parameter name.
-                // Use OrdinalIgnoreCase: Raven convention declares record parameters as PascalCase
-                // (e.g. Code: ErrorCode) but call sites use camelCase labels (e.g. code:).
-                var parameter = method.Parameters.FirstOrDefault(p => string.Equals(p.Name, argumentName, StringComparison.OrdinalIgnoreCase));
-                if (parameter is null)
-                    return null;
-
-                var parameterIndex = method.Parameters.IndexOf(parameter);
-                if (parameterIndex < 0)
-                    return null;
-
-                var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver);
-
-                if (!hasCommon)
-                {
-                    common = type;
-                    hasCommon = true;
-                    continue;
-                }
-
-                if (!SymbolEqualityComparer.Default.Equals(common, type))
-                    return null;
-            }
-
-            return hasCommon ? common : null;
-        }
-
         TypeSymbol? TryGetFirstUnionCaseParameterType(
             ImmutableArray<MethodSymbol> methods,
             int argumentIndex,
@@ -936,25 +728,8 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                 if (method is null)
                     continue;
 
-                int parameterIndex;
-                if (argument.NameColon is not null)
-                {
-                    var argumentName = argument.NameColon.Name.Identifier.ValueText;
-                    var parameter = method.Parameters.FirstOrDefault(p =>
-                        string.Equals(p.Name, argumentName, StringComparison.OrdinalIgnoreCase));
-                    if (parameter is null)
-                        continue;
-
-                    parameterIndex = method.Parameters.IndexOf(parameter);
-                }
-                else
-                {
-                    parameterIndex = ((method.IsExtensionMethod && invocationReceiver is not null) || pipeSourceType is not null)
-                        ? argumentIndex + 1
-                        : argumentIndex;
-                }
-
-                if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
+                var parameterIndex = InvocationTargetHints.Index(method, argument, argumentIndex, invocationReceiver, pipeSourceType);
+                if (parameterIndex < 0)
                     continue;
 
                 var type = InvocationTypeInference.ParameterType(method, parameterIndex, invocationReceiver, pipeSourceType);
@@ -977,35 +752,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             }
 
             return null;
-        }
-
-        RefKind TryGetCommonNamedParameterRefKind(ImmutableArray<MethodSymbol> methods, string argumentName, BoundExpression? invocationReceiver)
-        {
-            if (methods.IsDefaultOrEmpty)
-                return RefKind.None;
-
-            RefKind? common = null;
-
-            foreach (var method in methods)
-            {
-                if (method is null)
-                    continue;
-
-                var parameter = method.Parameters.FirstOrDefault(p => string.Equals(p.Name, argumentName, StringComparison.OrdinalIgnoreCase));
-                if (parameter is null)
-                    return RefKind.None;
-
-                if (common is null)
-                {
-                    common = parameter.RefKind;
-                    continue;
-                }
-
-                if (common.Value != parameter.RefKind)
-                    return RefKind.None;
-            }
-
-            return common ?? RefKind.None;
         }
     }
 
@@ -1031,75 +777,9 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
     }
 
-    /// <summary>
-    /// For lambda argument positions where no common delegate target type could be computed
-    /// (i.e. <see cref="TryGetCommonPositionalParameterType"/> returned <c>null</c> because the
-    /// candidates' parameter types disagree), returns the first candidate that provides a
-    /// delegate type for this argument index.  This lets lambdas infer their parameter types
-    /// even when multiple overloads differ only in the return-type type parameter
-    /// (e.g. <c>Func&lt;int,TKey1&gt;</c> vs <c>Func&lt;int,TKey2&gt;</c>).
-    /// </summary>
-    private TypeSymbol? TryGetFirstDelegateParameterType(
-        ImmutableArray<MethodSymbol> methods,
-        int argumentIndex,
-        BoundExpression? receiver,
-        TypeSymbol? pipeReceiverType,
-        ExpressionSyntax argumentExpression)
-    {
-        TypeSymbol? firstConcreteDelegate = null;
-        TypeSymbol? diagnosticDelegate = null;
-        var sawSystemDelegateLike = false;
-        int? lambdaParameterCount = argumentExpression switch
-        {
-            ParenthesizedFunctionExpressionSyntax lambda => lambda.ParameterList.Parameters.Count,
-            SimpleFunctionExpressionSyntax { Parameter.Identifier.IsMissing: false } => 1,
-            _ => null
-        };
-
-        foreach (var method in methods)
-        {
-            if (method is null)
-                continue;
-
-            var parameterIndex = ((method.IsExtensionMethod && receiver is not null) || pipeReceiverType is not null)
-                ? argumentIndex + 1
-                : argumentIndex;
-
-            if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
-                continue;
-
-            var type = InvocationTypeInference.ParameterType(method, parameterIndex, receiver, pipeReceiverType);
-
-            if (type is NamedTypeSymbol namedType)
-            {
-                if (namedType.TypeKind == TypeKind.Delegate)
-                {
-                    diagnosticDelegate ??= type;
-                    if (lambdaParameterCount is { } count &&
-                        namedType.GetDelegateInvokeMethod()?.Parameters.Length != count)
-                    {
-                        continue;
-                    }
-
-                    firstConcreteDelegate ??= type;
-                    continue;
-                }
-
-                // Do not force the lambda into an arbitrary concrete delegate when overloads also
-                // include System.Delegate/MulticastDelegate handlers (e.g. ASP.NET MapGet with
-                // RequestDelegate + Delegate overloads). Let overload resolution choose first.
-                if (OverloadSpecificity.IsSystemDelegateLike(namedType))
-                    sawSystemDelegateLike = true;
-            }
-        }
-
-        // If every delegate has the wrong arity, retain the original hint only
-        // to produce the existing conversion diagnostic for this invalid call.
-        return sawSystemDelegateLike ? null : firstConcreteDelegate ?? diagnosticDelegate;
-    }
-
     private TypeSymbol? TryGetFirstCollectionParameterType(
         ImmutableArray<MethodSymbol> methods,
+        ArgumentSyntax argument,
         int argumentIndex,
         BoundExpression? receiver,
         TypeSymbol? pipeReceiverType)
@@ -1109,11 +789,8 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (method is null)
                 continue;
 
-            var parameterIndex = ((method.IsExtensionMethod && receiver is not null) || pipeReceiverType is not null)
-                ? argumentIndex + 1
-                : argumentIndex;
-
-            if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
+            var parameterIndex = InvocationTargetHints.Index(method, argument, argumentIndex, receiver, pipeReceiverType);
+            if (parameterIndex < 0)
                 continue;
 
             var type = InvocationTypeInference.ParameterType(method, parameterIndex, receiver, pipeReceiverType);
@@ -1135,6 +812,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
 
     private bool HasGenericEnumerableCollectionCandidate(
         ImmutableArray<MethodSymbol> methods,
+        ArgumentSyntax argument,
         int argumentIndex,
         BoundExpression? receiver,
         TypeSymbol? pipeReceiverType)
@@ -1144,11 +822,8 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             if (method is null || method.TypeParameters.IsDefaultOrEmpty)
                 continue;
 
-            var parameterIndex = ((method.IsExtensionMethod && receiver is not null) || pipeReceiverType is not null)
-                ? argumentIndex + 1
-                : argumentIndex;
-
-            if (parameterIndex < 0 || parameterIndex >= method.Parameters.Length)
+            var parameterIndex = InvocationTargetHints.Index(method, argument, argumentIndex, receiver, pipeReceiverType);
+            if (parameterIndex < 0)
                 continue;
 
             var parameterType = InvocationTypeInference.ParameterType(
@@ -1166,49 +841,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
 
         return false;
-    }
-
-    private static bool CanUseOpenDelegateReturnTypeHint(ExpressionSyntax expression)
-        => expression is FunctionExpressionSyntax
-            or IdentifierNameSyntax
-            or MemberAccessExpressionSyntax
-            or GenericNameSyntax;
-
-    /// <summary>
-    /// Returns <c>true</c> when the <em>input parameter types</em> (not the return type) of a
-    /// delegate target type reference any of the given method type parameters.
-    /// For non-delegate types this falls back to the full <see cref="ContainsAnyTypeParameter"/>
-    /// check.
-    /// </summary>
-    /// <remarks>
-    /// The lambda binder already handles an unresolved return-type type parameter by inferring
-    /// the return type from the lambda body, so it is safe to use a delegate target type whose
-    /// return type is still open as long as the input parameter types are fully resolved.
-    /// </remarks>
-    private static bool ContainsAnyTypeParameterInDelegateInputParams(
-        TypeSymbol type,
-        ImmutableArray<TypeParameterSymbol> typeParameters)
-    {
-        if (typeParameters.IsDefaultOrEmpty)
-            return false;
-
-        if (type is NamedTypeSymbol namedType && namedType.TypeKind == TypeKind.Delegate)
-        {
-            var invoke = namedType.GetDelegateInvokeMethod();
-            if (invoke is not null)
-            {
-                // Only check input parameter types; the return type is intentionally excluded.
-                foreach (var param in invoke.Parameters)
-                {
-                    if (InvocationArgumentInference.ContainsAnyTypeParameter(param.Type, typeParameters))
-                        return true;
-                }
-                return false;
-            }
-        }
-
-        // Not a recognised delegate type — fall back to the full check.
-        return InvocationArgumentInference.ContainsAnyTypeParameter(type, typeParameters);
     }
 
     private BoundExpression BindConstructorInvocation(

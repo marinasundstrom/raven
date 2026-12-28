@@ -135,6 +135,14 @@
 > Binding and semantic queries use the same recursive substitution for
 > nested types, retaining unchanged symbols and array shapes.
 
+> **Invocation targets.** Resolve a named argument by its label and a
+> positional argument by its index after accounting for a pipe source or
+> extension receiver. Overloads can agree on the passing mode even if
+> their types differ, or vice versa. For an expanded variadic parameter,
+> use the element type at every expanded position. A single lambda also
+> needs the element context. Preserve the collection context for spread
+> arguments and normal collection arguments.
+
 > **Callback inputs.** Seed explicit type arguments first. Bind ordinary
 > input expressions without a target type and reuse their natural types
 > across overloads. Skip lambdas, missing arguments, output declarations

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RAV2200` for untyped lambdas passed to a `params` delegate
+  collection. A single callback and later callbacks in an expanded
+  argument list now receive the element delegate's input types.
 - Fixed callback inference in pipes and extension calls when repeated
   type parameters in the receiver disagree. The callback no longer
   inherits the first conflicting type.

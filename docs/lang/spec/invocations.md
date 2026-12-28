@@ -137,6 +137,13 @@ expanded arguments and an omitted argument (packed as an empty collection).
 Passing `null` explicitly uses the normal collection form and preserves null.
 Nullable array collectors also export parameter-array metadata.
 
+When a variadic parameter collects delegates, each expanded lambda
+receives the element delegate as its target type. For example, given
+`func Measure(params callbacks: Func<string, int>[]) -> int`, both
+`Measure(x => x.Length)` and `Measure(x => x.Length, y => y.Length)`
+infer `string` for every lambda parameter. An argument supplying the
+entire array retains the array target type.
+
 ## Named arguments
 
 Arguments may be named with `name: expression`. Named arguments may appear in

@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation target hints (2026-12-28)
+
+`InvocationTargetHints` resolves named and positional arguments, including
+the implicit source of a pipe or extension call. It computes a common
+type and passing mode in one traversal. These can agree independently.
+It also selects the fallback delegate by arity and checks generic inputs
+after substitution. Open callback results can still be inferred from
+the body. Union and collection fallbacks reuse the same parameter lookup.
+
+The C# seed reported `RAV2200` for a lone lambda supplied to a variadic
+delegate collection and for every lambda after the first in a repeated
+call. Both implementations now use the element context for each of
+these callbacks. Shared tests check diagnostics and the declared type
+of every lambda parameter. Spread and whole collection arguments retain
+their collection context.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by test name
+on 1,538 focused cases and 7,679 parity cases. Both Raven images passed
+IL verification. Both hosts called the Raven target lookup and its
+variadic element lookup. Native neoCLR execution remains untested.
+
 ## Port first-phase invocation argument inference (2026-12-28)
 
 `InvocationArgumentInference` infers generic inputs before the binder

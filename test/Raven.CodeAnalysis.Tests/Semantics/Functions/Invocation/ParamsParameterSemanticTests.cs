@@ -11,6 +11,27 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ParamsParameterSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Measure(x => x.Length)")]
+    [InlineData("Measure(x => x.Length, y => y.Length, z => z.Length)")]
+    public void ExpandedCallbacksInferEveryParameter(string call)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+            func Measure(params callbacks: Func<string, int>[]) -> int => 0
+            let count = {{call}}
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var callbacks = tree.GetRoot().DescendantNodes().OfType<SimpleFunctionExpressionSyntax>().ToArray();
+        Assert.NotEmpty(callbacks);
+        foreach (var callback in callbacks)
+        {
+            var parameter = Assert.IsAssignableFrom<ParameterSymbol>(model.GetDeclaredSymbol(callback.Parameter));
+            Assert.Equal(SpecialType.System_String, parameter.Type.SpecialType);
+        }
+    }
+
     [Fact, Trait("Target", "DotNet")]
     public void DotNet_UnrelatedEnumerableIsNotACollector()
         => VerifyUnrelatedEnumerable(TargetPlatform.DotNet);

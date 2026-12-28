@@ -1,0 +1,138 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class InvocationTargetHints {
+    internal static func Index(method: MethodSymbol, argument: ArgumentSyntax, index: int, receiver: BoundExpression?, pipe: TypeSymbol?) -> int {
+        let parameters = method.Parameters
+        if let name: string = argument.NameColon?.Name.Identifier.ValueText {
+            for i in 0..parameters.Length {
+                if string.Equals(parameters[i].Name, name, StringComparison.OrdinalIgnoreCase) {
+                    return i
+                }
+            }
+            return -1
+        }
+
+        let position = if pipe != null || (method.IsExtensionMethod && receiver != null) then index + 1 else index
+        if position < parameters.Length {
+            return position
+        }
+        let last = parameters.Length - 1
+        return if last >= 0 && parameters[last].IsVarParams then last else -1
+    }
+
+    private static func Target(method: MethodSymbol, index: int, argument: ArgumentSyntax, count: int,
+        receiver: BoundExpression?, pipe: TypeSymbol?) -> TypeSymbol {
+        let type = InvocationTypeInference.ParameterType(method, index, receiver, pipe)
+        if !method.Parameters[index].IsVarParams || argument.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken {
+            return type
+        }
+
+        // A single lambda needs an element context even when a whole collection would fit here.
+        let offset = if pipe != null || (method.IsExtensionMethod && receiver != null) then 1 else 0
+        if argument.Expression is FunctionExpressionSyntax ||
+            (argument.NameColon == null && count + offset > method.Parameters.Length) {
+            return ParamsArgumentBinding.ElementType(type) ?? type
+        }
+        return type
+    }
+
+    internal static func Common(methods: ImmutableArray<MethodSymbol>, argument: ArgumentSyntax, index: int,
+        count: int, receiver: BoundExpression?, pipe: TypeSymbol?, out kind: RefKind) -> TypeSymbol? {
+        kind = RefKind.None
+        var common: TypeSymbol? = null
+        var first = true
+        for method in methods {
+            if method == null {
+                continue
+            }
+            let position = Index(method, argument, index, receiver, pipe)
+            if position < 0 {
+                kind = RefKind.None
+                return null
+            }
+
+            let current = method.Parameters[position].RefKind
+            if first {
+                kind = current
+                common = Target(method, position, argument, count, receiver, pipe)
+                first = false
+                continue
+            }
+
+            // Type and passing mode can agree independently.
+            if kind != current {
+                kind = RefKind.None
+            }
+            if common != null && !SymbolEqualityComparer.Default.Equals(common, Target(method, position, argument, count, receiver, pipe)) {
+                common = null
+            }
+            if common == null && kind == RefKind.None {
+                break
+            }
+        }
+        return common
+    }
+
+    internal static func Callback(methods: ImmutableArray<MethodSymbol>, argument: ArgumentSyntax, index: int,
+        count: int, receiver: BoundExpression?, pipe: TypeSymbol?) -> TypeSymbol? {
+        var first: TypeSymbol? = null
+        var diagnostic: TypeSymbol? = null
+        let arity = argument.Expression match {
+            ParenthesizedFunctionExpressionSyntax lambda => lambda.ParameterList.Parameters.Count
+            SimpleFunctionExpressionSyntax simple when !simple.Parameter.Identifier.IsMissing => 1
+            _ => -1
+        }
+        for method in methods {
+            if method == null {
+                continue
+            }
+            let position = Index(method, argument, index, receiver, pipe)
+            if position < 0 {
+                continue
+            }
+            let named: NamedTypeSymbol = Target(method, position, argument, count, receiver, pipe) else {
+                continue
+            }
+            if named.TypeKind == TypeKind.Delegate {
+                diagnostic ??= named
+                if arity < 0 || named.GetDelegateInvokeMethod()?.Parameters.Length == arity {
+                    first ??= named
+                }
+            } else if OverloadSpecificity.IsSystemDelegateLike(named) {
+                // Leave the choice between a concrete delegate and System.Delegate to overload resolution.
+                return null
+            }
+        }
+        // Keep a mismatched delegate only for the conversion diagnostic.
+        return first ?? diagnostic
+    }
+
+    internal static func Resolve(hint: TypeSymbol?, expression: ExpressionSyntax, single: bool,
+        parameters: ImmutableArray<TypeParameterSymbol>, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol? {
+        let initial: TypeSymbol = hint else {
+            return null
+        }
+        let type = if substitutions.Count == 0 then initial else InvocationTypeInference.Substitute(initial, substitutions)
+        if parameters.IsDefaultOrEmpty || (!single && expression is not FunctionExpressionSyntax) {
+            return type
+        }
+
+        // The body can infer an open result when every input is known.
+        if expression is FunctionExpressionSyntax or IdentifierNameSyntax or MemberAccessExpressionSyntax or GenericNameSyntax &&
+            type is NamedTypeSymbol { TypeKind: TypeKind.Delegate } named && named.GetDelegateInvokeMethod() is MethodSymbol invoke {
+            for input in invoke.Parameters {
+                if InvocationArgumentInference.ContainsAnyTypeParameter(input.Type, parameters) {
+                    return null
+                }
+            }
+            return type
+        }
+        return if InvocationArgumentInference.ContainsAnyTypeParameter(type, parameters) then null else type
+    }
+}
