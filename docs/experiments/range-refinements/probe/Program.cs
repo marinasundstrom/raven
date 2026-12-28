@@ -24,6 +24,22 @@ if (args.Skip(1).Contains("--signature-ranges"))
                 throw new Exception($"Incorrect imported refinement on {name}: {contract}, arguments={attributes.Single().ConstructorArguments.Length}");
         }
     }
+    foreach (var name in new[] { "NamedLevel", "InlineLevel", "Unrestricted" })
+    {
+        var property = owner.GetMembers(name).OfType<PropertySymbol>().Single();
+        if (property.Type.SpecialType != SpecialType.System_Int32)
+            throw new Exception($"Expected Int32 property {name}");
+        foreach (var slot in new[] { property.GetAttributes(), property.GetMethod!.GetReturnTypeAttributes(),
+                     property.SetMethod!.Parameters.Single().GetAttributes() })
+        {
+            var contract = Compilation.GetSignatureRange(slot);
+            if (name == "Unrestricted" ? contract != null :
+                contract?.Range != new Int32RangeRefinement(0, 100) ||
+                (name == "NamedLevel" ? !SymbolEqualityComparer.Default.Equals(contract.Value.Declaration, declaration)
+                                      : contract.Value.Declaration != null))
+                throw new Exception($"Incorrect imported property contract on {name}: {contract}");
+        }
+    }
     Console.WriteLine("Named and inline parameter and return slots verified from the imported library.");
     return;
 }

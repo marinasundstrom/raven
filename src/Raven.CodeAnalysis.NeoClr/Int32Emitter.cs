@@ -1602,7 +1602,18 @@ internal static class Int32Emitter
         foreach (var (symbol, definition) in fields)
             EmitAttributes(symbol, definition.Definition.CustomAttributes);
         foreach (var (symbol, definition) in attributeProperties)
+        {
             EmitAttributes(symbol, definition.CustomAttributes);
+            // Accessors can also be invoked as methods. Give those entry points the same contract.
+            foreach (var attribute in symbol.GetAttributes())
+            {
+                if (Compilation.GetSignatureRange([attribute]) is null) continue;
+                if (definition.GetMethod is { } getter)
+                    EmitAttributes(symbol, getter.ReturnCustomAttributes, [attribute]);
+                if (definition.SetMethod is { } setter)
+                    EmitAttributes(symbol, setter.GetParameterCustomAttributes(symbol.Parameters.Length), [attribute]);
+            }
+        }
         MetadataMethod? receiverMarker = null;
         foreach (var (symbol, definition) in definedMethods.Concat(interfaceMethods))
         {

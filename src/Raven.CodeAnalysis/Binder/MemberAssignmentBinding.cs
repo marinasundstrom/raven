@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface MemberAssignmentServices : AssignmentValueServices
+internal interface MemberAssignmentServices : AssignmentValueServices, RefinementServices
 {
     BoundExpression ConvertInput(BoundExpression value, TypeSymbol input, TypeSymbol storage, ExpressionSyntax syntax);
     bool CanRead(PropertySymbol property, SyntaxNode syntax);
@@ -103,6 +103,7 @@ internal static class MemberAssignmentBinding
             if (value is BoundErrorExpression)
                 return value;
         }
+        host.CheckImportedRange(property, type, value, right);
         return backing is not null
             ? host.Factory.CreateFieldAssignmentExpression(receiver, backing, value)
             : host.Factory.CreatePropertyAssignmentExpression(receiver, property, value);

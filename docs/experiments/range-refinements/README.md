@@ -47,3 +47,11 @@ identity. A plain Int32 use has neither attribute. This experimental
 encoding supports inclusive Int32 intervals containing zero. Local storage,
 generic arguments, refinement-based overloads and the .NET target are
 outside this signature experiment.
+
+The same opt-in lowering applies to ordinary properties. For
+`var Level: Percentage { get; set; }`, the physical property, backing field
+and accessors use Int32. The property row, getter return and setter value
+parameter carry the named range attribute. Writing `int is 0..=100` on the
+property emits the two-argument inline attribute in all three positions.
+Raven uses imported property metadata when checking assignments and when a
+property read supplies the evidence for another range-constrained operation.

@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface ObjectInitializerServices : CompoundOperatorServices
+internal interface ObjectInitializerServices : CompoundOperatorServices, RefinementServices
 {
     BoundNodeFactory Factory { get; }
     ImmutableArray<Symbol> Members(NamedTypeSymbol type, string name);
@@ -186,6 +186,8 @@ internal static class ObjectInitializerBinding
         if (token.Kind == SyntaxKind.EqualsToken)
         {
             var value = host.Prepare(right, type, syntax);
+            if (member is PropertySymbol && value is not BoundErrorExpression)
+                host.CheckImportedRange(member, type, value, syntax);
             return value is BoundErrorExpression ? null : new BoundObjectInitializerAssignmentEntry(member, value);
         }
         if (binary is null)
@@ -202,6 +204,8 @@ internal static class ObjectInitializerBinding
         var result = CompoundOperatorBinding.Bind(host, diagnostics, left, right, type, binary.Value, syntax);
         if (result is BoundErrorExpression)
             return null;
+        if (member is PropertySymbol)
+            host.CheckImportedRange(member, type, result, syntax.Parent);
         BoundExpression store = member is FieldSymbol field
             ? host.Factory.CreateFieldAssignmentExpression(receiver, field, result)
             : host.Factory.CreatePropertyAssignmentExpression(receiver, (PropertySymbol)member, result);

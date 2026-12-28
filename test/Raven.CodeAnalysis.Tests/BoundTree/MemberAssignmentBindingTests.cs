@@ -144,6 +144,8 @@ public sealed class MemberAssignmentBindingTests
             Set(Property, "GetAttributes", ImmutableArray<AttributeData>.Empty);
         }
 
+        public void CheckImportedRange(Symbol slot, TypeSymbol type, BoundExpression value, SyntaxNode? site) { }
+
         public BoundNodeFactory Factory { get; }
         public NamedTypeSymbol UnitTypeSymbol { get; } = Named("A", "Unit");
         public TypeSymbol NullTypeSymbol => throw new InvalidOperationException();
