@@ -55,6 +55,8 @@ internal static class MemberAssignmentBinding
             ? Convert(host, value, input, type, right)
             : host.Value(left is BoundPointerMemberAccessExpression or BoundFieldAccess ? left : new BoundFieldAccess(receiver, storage),
                 value, type, binary, right);
+        if (converted is not BoundErrorExpression)
+            host.CheckImportedRange(storage, type, converted, right);
         return converted is BoundErrorExpression ? converted : host.Factory.CreateFieldAssignmentExpression(receiver, storage, converted);
     }
 

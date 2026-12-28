@@ -35,8 +35,8 @@ partial class BlockBinder
     {
         var declared = expression is BoundInvocationExpression call
             ? Compilation.GetSignatureRange(call.Method.GetReturnTypeAttributes())?.Range
-            : expression.Symbol is PropertySymbol property
-                ? Compilation.GetSignatureRange(property.GetAttributes())?.Range ?? Compilation.GetInt32RangeRefinement(expression.Type)
+            : expression.Symbol is PropertySymbol or FieldSymbol
+                ? Compilation.GetSignatureRange(expression.Symbol.GetAttributes())?.Range ?? Compilation.GetInt32RangeRefinement(expression.Type)
                 : Compilation.GetInt32RangeRefinement(expression.Type);
         if (declared is not null && declared.Minimum >= target.Minimum && declared.Maximum <= target.Maximum)
             return true;

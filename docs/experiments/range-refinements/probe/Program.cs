@@ -24,6 +24,18 @@ if (args.Skip(1).Contains("--signature-ranges"))
                 throw new Exception($"Incorrect imported refinement on {name}: {contract}, arguments={attributes.Single().ConstructorArguments.Length}");
         }
     }
+    foreach (var name in new[] { "NamedField", "InlineField", "SharedField", "PlainField" })
+    {
+        var field = owner.GetMembers(name).OfType<FieldSymbol>().Single();
+        var attributes = field.GetAttributes();
+        var contract = Compilation.GetSignatureRange(attributes);
+        if (field.Type.SpecialType != SpecialType.System_Int32 || (name == "PlainField" ? contract != null :
+            contract?.Range != new Int32RangeRefinement(0, 100) ||
+            (name == "NamedField" ? !SymbolEqualityComparer.Default.Equals(contract.Value.Declaration, declaration)
+                                  : contract.Value.Declaration != null) ||
+            attributes.Single().ConstructorArguments.Length != (name == "NamedField" ? 3 : 2)))
+            throw new Exception($"Incorrect imported field {name}: {contract}");
+    }
     foreach (var name in new[] { "NamedLevel", "InlineLevel", "Unrestricted" })
     {
         var property = owner.GetMembers(name).OfType<PropertySymbol>().Single();

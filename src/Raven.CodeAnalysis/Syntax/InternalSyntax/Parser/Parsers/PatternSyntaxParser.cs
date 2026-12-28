@@ -38,6 +38,20 @@ internal class PatternSyntaxParser : SyntaxParser
         return ParseOptionalGuardedPattern(pattern);
     }
 
+    // A refinement ends at its literal upper bound; a following '=' starts the initializer.
+    public PatternSyntax ParseRefinementPattern()
+    {
+        var checkpoint = CreateCheckpoint("refinement-bounds");
+        if (ParseLiteralConstantExpression() is { } lower &&
+            ConsumeToken(SyntaxKind.DotDotToken, out var dots) &&
+            ConsumeToken(SyntaxKind.EqualsToken, out var inclusive) &&
+            ParseLiteralConstantExpression() is { } upper)
+            return RangePattern(lower, dots, inclusive, upper);
+
+        checkpoint.Rewind();
+        return ParsePattern();
+    }
+
     public PatternSyntax ParsePatternWithoutTopLevelGuard()
     {
         return ParseOrPattern();

@@ -11,7 +11,7 @@ internal class TypeAnnotationClauseSyntaxParser : SyntaxParser
         var type = new NameSyntaxParser(this).ParseTypeName();
         if (type is PredefinedTypeSyntax && ConsumeToken(SyntaxKind.IsKeyword, out var keyword))
             return SyntaxFactory.InlineRangeType(type, keyword,
-                new PatternSyntaxParser(this, allowWholePatternDesignation: false).ParsePattern());
+                new PatternSyntaxParser(this, allowWholePatternDesignation: false).ParseRefinementPattern());
         return type;
     }
 

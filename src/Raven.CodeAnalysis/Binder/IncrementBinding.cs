@@ -170,8 +170,8 @@ internal readonly struct IncrementBinding(IncrementServices host, DiagnosticBag 
             return converted;
 
         var after = Capture(statements, "incrementResult", type, converted);
-        if (storage.Symbol is PropertySymbol member)
-            host.CheckImportedRange(member, type, after, syntax);
+        if (storage.Symbol is PropertySymbol or FieldSymbol)
+            host.CheckImportedRange(storage.Symbol, type, after, syntax);
         var store = referenceElement is null ? Store(storage, after)
             : host.Factory.CreateByRefAssignmentExpression(storage, type, after);
         statements.Add(new BoundExpressionStatement(store));

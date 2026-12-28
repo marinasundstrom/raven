@@ -72,7 +72,7 @@ internal static class WithAssignmentBinding
                     continue;
             }
             var value = host.Prepare(host.Right(assignment.Expression, target), target, assignment.Expression);
-            if (member is PropertySymbol && value is not BoundErrorExpression)
+            if (member is PropertySymbol or FieldSymbol && value is not BoundErrorExpression)
                 host.CheckImportedRange(member, target, value, assignment.Expression);
             if (value is not BoundErrorExpression)
                 updates.Add(new WithUpdate(new BoundWithAssignment(member, value), assignment));

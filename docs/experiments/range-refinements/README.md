@@ -55,3 +55,10 @@ parameter carry the named range attribute. Writing `int is 0..=100` on the
 property emits the two-argument inline attribute in all three positions.
 Raven uses imported property metadata when checking assignments and when a
 property read supplies the evidence for another range-constrained operation.
+
+Explicit fields use the same physical Int32 for instance and static storage.
+The range attribute belongs to the field token. For `field Count: Percentage`
+it contains the bounds and the declaration identity; for
+`field Count: int is 0..=100` it contains only the bounds. Imported field
+reads supply range evidence and ordinary assignments check it. See the neoCLR
+signature fixture for reflective writes and backing-storage inspection.

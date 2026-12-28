@@ -17,7 +17,8 @@ public partial class Compilation
             {
                 if (range.Underlying.ToString() != "int" ||
                     range.Parent is not (ArrowTypeClauseSyntax or TypeAnnotationClauseSyntax) ||
-                    range.Parent.Parent is not (MethodDeclarationSyntax or ParameterSyntax or PropertyDeclarationSyntax) ||
+                    (range.Parent.Parent is not (MethodDeclarationSyntax or ParameterSyntax or PropertyDeclarationSyntax) &&
+                     range.Parent.Parent is not VariableDeclaratorSyntax { Parent.Parent: FieldDeclarationSyntax }) ||
                     ReadRange(range.Pattern) is not { Minimum: <= 0, Maximum: >= 0 } bounds)
                     throw new InvalidDataException($"Unsupported experimental range at {range.GetLocation()}");
                 var module = string.Join(".", range.Ancestors().OfType<BaseNamespaceDeclarationSyntax>()
@@ -53,6 +54,13 @@ public partial class Compilation
             {
                 if (model.GetDeclaredSymbol(property) is PropertySymbol symbol)
                     Slot(property.Type.Type, property.Span.Start, symbol.Type, "");
+            }
+
+            foreach (var field in root.DescendantNodes().OfType<FieldDeclarationSyntax>())
+            {
+                var declarator = field.Declaration.Declarators.Single();
+                if (declarator.TypeAnnotation is { } annotation && model.GetTypeInfo(annotation.Type).Type is { } type)
+                    Slot(annotation.Type, field.Span.Start, type, "");
             }
 
             void Slot(TypeSyntax syntax, int position, TypeSymbol type, string target)
