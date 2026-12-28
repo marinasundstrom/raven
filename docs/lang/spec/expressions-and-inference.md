@@ -260,3 +260,6 @@ expression, even if `value` also names a type.
 Parentheses preserve an expression's contextual target type. In particular, a
 lambda returning a nullable value type may parenthesize a conditional whose
 branches return null or the underlying value without changing its conversions.
+In `grade == (.B)` and `((.B)) != grade`, the type of `grade` supplies the
+context for `.B`. Two shorthand members alone cannot determine each other's
+type.

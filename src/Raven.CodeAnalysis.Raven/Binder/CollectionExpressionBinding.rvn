@@ -162,9 +162,15 @@ internal static class CollectionExpressionBinding {
         } else {
             null
         }
+        let enumerableTarget: EnumerableConversion? = if span is null && insertion is null &&
+            target is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract {
+            if object.ReferenceEquals(selected?.Type, contract) then selected?.Enumerable else ResolveEnumerable(services, contract)
+        } else {
+            null
+        }
         let item: TypeSymbol? = target match {
             ArrayTypeSymbol vector => vector.ElementType
-            _ => span ?? insertion?.Parameters[0].Type
+            _ => span ?? insertion?.Parameters[0].Type ?? enumerableTarget?.Item
         }
         let expressions = List<BoundExpression>(elements.Count)
         let nodes = List<SyntaxNode>(elements.Count)
@@ -226,8 +232,14 @@ internal static class CollectionExpressionBinding {
                 if let add: MethodSymbol = insertion {
                     return BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add)
                 }
-                let cached: EnumerableConversion? = if object.ReferenceEquals(selected?.Type, collection) then selected?.Enumerable else null
-                if let enumerable: EnumerableConversion = cached ?? ResolveEnumerable(services, collection) {
+                let conversion: EnumerableConversion? = if collection.TypeKind == TypeKind.Interface {
+                    enumerableTarget
+                } else if object.ReferenceEquals(selected?.Type, collection) {
+                    selected?.Enumerable
+                } else {
+                    ResolveEnumerable(services, collection)
+                }
+                if let enumerable: EnumerableConversion = conversion {
                     let items = ConvertItems(services, expressions, nodes, enumerable.Item, syntax)
                     let values = BoundCollectionExpression(enumerable.Array, items)
                     return services.ApplyArray(values, collection, enumerable.Conversion, syntax)

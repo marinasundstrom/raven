@@ -1,3 +1,10 @@
+> **Grouped comparisons, 2026-12-29.** Grouping a leading-dot enum
+> member preserves its expected type from the opposite operand of
+> `==` or `!=`. The shared parser and binder resolve the member before
+> lowering. No new CLI encoding, metadata or runtime operation is needed.
+> Native interpreter and JIT runs of `((.A)) == v` and `v != (.B)` printed
+> 8 and 6 with the C# compiler and both Raven hybrids.
+
 > **Native name constants, 2026-12-29.** The binder resolves `nameof`
 > to the source name. Portable lowering now emits an ordinary string
 > constant, as the .NET emitter already does. No runtime reflection,

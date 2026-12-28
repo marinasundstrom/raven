@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed leading-dot members losing their expected type in variadic
+  method and constructor calls, collection literals targeting enumerable
+  interfaces, and grouped equality operands.
+
 - Fixed grouped operands such as `(value) == other` being parsed as casts
   with missing operands.
 

@@ -1,3 +1,12 @@
+**Contextual type lookup.** A nested block inherits the active target
+frame. A frame restricted to one syntax node masks outer frames for other
+nodes. Interpreting a constructor argument uses the ordinary argument
+mapper for labels and spreads. Positional calls check arity directly.
+A parameter type becomes a hint only if viable constructors agree.
+For an enumerable interface backed by an implicit array conversion, the
+binder resolves the conversion before binding the elements and reuses it
+when constructing the collection.
+
 **Exception capture (.NET only).** The binder and semantic type queries use
 the same lookup for `System.Exception` and `System.Result<T, E>`. The union
 must provide a single payload constructor for each of `Ok` and `Failure`

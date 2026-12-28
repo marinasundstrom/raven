@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices
 {
     private static readonly DiagnosticDescriptor s_macroExpressionResultTypeMismatch = DiagnosticDescriptor.Create(
         "RAVM023",
@@ -34,11 +34,9 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     public BlockBinder(Symbol containingSymbol, Binder parent) : base(containingSymbol, parent)
     {
-        if (parent is BlockBinder parentBlockBinder)
-        {
-            foreach (var targetType in parentBlockBinder._targetTypeStack.Reverse())
-                _targetTypeStack.Push(targetType);
-        }
+        // A child only observes the innermost inherited frame, even when it masks an outer target.
+        if (parent is BlockBinder block && block._targetTypeStack.TryPeek(out var frame))
+            _targetTypeStack.Push(frame);
     }
 
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
@@ -886,196 +884,20 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ApplyConversion(expression, target, conversion, syntax);
     }
 
-    protected override TypeSymbol? GetTargetType(SyntaxNode node)
-    {
-        // If the node is the callee of an invocation (e.g. `.Some` in `.Some(value)`),
-        // recover contextual target typing from the invocation's parent context.
-        if (node.Parent is InvocationExpressionSyntax invocation &&
-            ReferenceEquals(invocation.Expression, node))
-        {
-            var invocationTargetType = GetTargetType(invocation);
-            if (invocationTargetType is not null)
-                return invocationTargetType;
-        }
+    protected override TypeSymbol? GetTargetType(SyntaxNode node) => ContextualTypeBinding.Expected(this, node);
 
-        // Target type from constructor arguments: `Theme(None)` / `Theme(.None)`.
-        // Invocation binding also pushes candidate parameter types, but simple
-        // target-typed expressions may ask for context while binding themselves.
-        if (node.Parent is ArgumentSyntax argument &&
-            ReferenceEquals(argument.Expression, node) &&
-            node is ExpressionSyntax argumentExpression &&
-            InvocationArgumentBinding.CaseName(argumentExpression) is not null &&
-            argument.Parent is ArgumentListSyntax argumentList &&
-            argumentList.Parent is InvocationExpressionSyntax argumentInvocation &&
-            argumentInvocation.Expression is TypeSyntax constructorTypeSyntax)
-        {
-            var constructorArgumentTargetType = GetConstructorArgumentTargetTypeFromSyntax(
-                constructorTypeSyntax,
-                argumentList.Arguments,
-                argument);
+    protected override TypeSymbol? GetScopedTargetType(SyntaxNode node) =>
+        _targetTypeStack.TryPeek(out var frame) ? frame.ForNode(node) : null;
 
-            if (constructorArgumentTargetType is not null)
-                return constructorArgumentTargetType;
-        }
+    Binder ContextualTypeServices.Scope => this;
 
-        // Target type from `return <expr>`.
-        if (node.Parent is ReturnStatementSyntax)
-        {
-            var returnTargetType = GetContainingReturnTargetType();
-            if (returnTargetType is not null)
-                return returnTargetType;
-        }
+    TargetTypeFrame? ContextualTypeServices.CurrentTarget =>
+        _targetTypeStack.TryPeek(out var frame) ? frame : null;
 
-        // Target type from expression-bodied members and functions: `=> <expr>`.
-        if (node.Parent is ArrowExpressionClauseSyntax)
-        {
-            var returnTargetType = GetContainingReturnTargetType();
-            if (returnTargetType is not null)
-                return returnTargetType;
-        }
+    TypeSymbol? ContextualTypeServices.ReturnTarget => GetContainingReturnTargetType();
 
-        // Target type from expression-bodied lambdas: `x => <expr>`.
-        if (node.Parent is FunctionExpressionSyntax)
-        {
-            var returnTargetType = GetContainingReturnTargetType();
-            if (returnTargetType is not null)
-                return returnTargetType;
-        }
-
-        // Target type from binary equality/inequality: `x == .Member` / `.Member == x`.
-        if (node.Parent is InfixOperatorExpressionSyntax binary &&
-            node is ExpressionSyntax equalityOperand &&
-            BinaryExpressionBinding.NeedsTarget(equalityOperand) &&
-            (binary.OperatorToken.Kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken))
-        {
-            var other = ReferenceEquals(binary.Left, node) ? binary.Right : binary.Left;
-
-            // Avoid recursion if the other side is also target-typed.
-            if (other is not ExpressionSyntax otherExpression || !BinaryExpressionBinding.NeedsTarget(otherExpression))
-            {
-                var otherBound = BindExpression(other);
-                if (otherBound.Type is { } otherType &&
-                    otherType.TypeKind != TypeKind.Error)
-                {
-                    return otherType;
-                }
-            }
-
-            return null;
-        }
-
-        return GetTargetTypeFromBinderChain(node);
-    }
-
-    private TypeSymbol? GetTargetTypeFromBinderChain(SyntaxNode node)
-    {
-        for (Binder? binder = this; binder is not null; binder = binder.ParentBinder)
-        {
-            if (binder is BlockBinder blockBinder &&
-                blockBinder._targetTypeStack.Count > 0)
-            {
-                var frame = blockBinder._targetTypeStack.Peek();
-                return frame.AppliesToDescendants || ReferenceEquals(frame.Root, node)
-                    ? frame.Type
-                    : null;
-            }
-        }
-
-        return null;
-    }
-
-    protected override TypeSymbol? GetScopedTargetType(SyntaxNode node)
-    {
-        if (_targetTypeStack.Count == 0)
-            return null;
-
-        var frame = _targetTypeStack.Peek();
-        return frame.AppliesToDescendants || ReferenceEquals(frame.Root, node)
-            ? frame.Type
-            : null;
-    }
-
-    private TypeSymbol? GetConstructorArgumentTargetTypeFromSyntax(
-        TypeSyntax typeSyntax,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        ArgumentSyntax argument)
-    {
-        using var nonReportingScope = _diagnostics.CreateNonReportingScope();
-        var boundType = BindTypeSyntaxAsExpression(typeSyntax);
-
-        if (boundType is not BoundTypeExpression typeExpression ||
-            typeExpression.Type is not NamedTypeSymbol typeSymbol)
-        {
-            return null;
-        }
-
-        return GetConstructorArgumentTargetType(typeSymbol, arguments, argument);
-    }
-
-    private TypeSymbol? GetConstructorArgumentTargetType(
-        NamedTypeSymbol typeSymbol,
-        SeparatedSyntaxList<ArgumentSyntax> arguments,
-        ArgumentSyntax argument)
-    {
-        var argumentIndex = -1;
-        for (var i = 0; i < arguments.Count; i++)
-        {
-            if (arguments[i] == argument)
-            {
-                argumentIndex = i;
-                break;
-            }
-        }
-
-        if (argumentIndex < 0)
-            return null;
-
-        var argumentCount = arguments.Count;
-        var argumentExpression = argument.Expression;
-        var argumentName = argument.NameColon?.Name.Identifier.ValueText;
-
-        var placeholderArguments = new BoundArgument[argumentCount];
-        for (var i = 0; i < argumentCount; i++)
-        {
-            var syntax = arguments[i];
-            var name = syntax.NameColon?.Name.Identifier.ValueText;
-            placeholderArguments[i] = new BoundArgument(BoundFactory.NullLiteral(), RefKind.None, name, syntax);
-        }
-
-        var constructors = ConstructorCandidateLookup.ForBinding(this, typeSymbol.Constructors)
-            .Where(m => OverloadArgumentMapper.Accepts(m, receiver: null, placeholderArguments))
-            .ToImmutableArray();
-
-        RecordLambdaTargets(argumentExpression, constructors, argumentIndex, extensionReceiverImplicit: false);
-
-        TypeSymbol? parameterType = null;
-
-        foreach (var constructor in constructors)
-        {
-            ParameterSymbol? parameter = null;
-            if (!string.IsNullOrEmpty(argumentName))
-                parameter = constructor.Parameters.FirstOrDefault(p => string.Equals(p.Name, argumentName, StringComparison.OrdinalIgnoreCase));
-            else if (argumentIndex < constructor.Parameters.Length)
-                parameter = constructor.Parameters[argumentIndex];
-
-            if (parameter is null)
-                continue;
-
-            if (parameterType is null)
-            {
-                parameterType = parameter.Type;
-                continue;
-            }
-
-            if (!SymbolEqualityComparer.Default.Equals(parameterType, parameter.Type))
-            {
-                parameterType = null;
-                break;
-            }
-        }
-
-        return parameterType;
-    }
+    NamedTypeSymbol? ContextualTypeServices.ConstructorType(TypeSyntax syntax) =>
+        BindTypeSyntaxAsExpression(syntax) is BoundTypeExpression type ? type.Type as NamedTypeSymbol : null;
 
     protected BoundExpression BindTypeSyntaxAsExpression(TypeSyntax syntax)
     {
@@ -1975,11 +1797,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             }
         }
     }
-
-    private readonly record struct TargetTypeFrame(
-        TypeSymbol? Type,
-        SyntaxNode? Root,
-        bool AppliesToDescendants);
 
     private readonly struct ExecutionScope : IDisposable
     {

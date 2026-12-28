@@ -1,0 +1,140 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct TargetTypeFrame(Type: TypeSymbol?, Root: SyntaxNode?, AppliesToDescendants: bool) {
+    internal func ForNode(node: SyntaxNode) -> TypeSymbol? =>
+        if AppliesToDescendants || object.ReferenceEquals(Root, node) then Type else null
+}
+
+internal interface ContextualTypeServices {
+    val Scope: Binder { get; }
+
+    val CurrentTarget: TargetTypeFrame? { get; }
+
+    val ReturnTarget: TypeSymbol? { get; }
+
+    func ConstructorType(syntax: TypeSyntax) -> NamedTypeSymbol?
+}
+
+internal static class ContextualTypeBinding {
+    internal static func Ungroup(syntax: ExpressionSyntax) -> ExpressionSyntax {
+        var current = syntax
+        while let group: ParenthesizedExpressionSyntax = current {
+            current = group.Expression
+        }
+        return current
+    }
+
+    internal static func Expected(host: ContextualTypeServices, node: SyntaxNode) -> TypeSymbol? {
+        let parent = node.Parent
+        if parent is InvocationExpressionSyntax invocation && object.ReferenceEquals(invocation.Expression, node) {
+            if let target: TypeSymbol = Expected(host, invocation) {
+                return target
+            }
+        }
+
+        if parent is ArgumentSyntax argument && object.ReferenceEquals(argument.Expression, node) &&
+            node is ExpressionSyntax expression && InvocationArgumentBinding.CaseName(Ungroup(expression)) is not null &&
+            argument.Parent is ArgumentListSyntax list && list.Parent is InvocationExpressionSyntax { Expression: TypeSyntax type } {
+            if let parameter: TypeSymbol = ConstructorArgument(host, type, list.Arguments, argument) {
+                return parameter
+            }
+        }
+
+        if parent is ReturnStatementSyntax or ArrowExpressionClauseSyntax or FunctionExpressionSyntax {
+            if let result: TypeSymbol = host.ReturnTarget {
+                return result
+            }
+        }
+
+        if parent is InfixOperatorExpressionSyntax binary &&
+            binary.OperatorToken.Kind is (SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken) &&
+            node is ExpressionSyntax operand && BinaryExpressionBinding.NeedsTarget(Ungroup(operand)) {
+            let other = if object.ReferenceEquals(binary.Left, node) then binary.Right else binary.Left
+            // Two leading dots cannot give each other a target.
+            if BinaryExpressionBinding.NeedsTarget(Ungroup(other)) {
+                return null
+            }
+            let typeOfOther = host.Scope.BindExpression(other).Type
+            return if typeOfOther?.TypeKind == TypeKind.Error then null else typeOfOther
+        }
+
+        var current: Binder? = host.Scope
+        while let scope: Binder = current {
+            if let services: ContextualTypeServices = scope {
+                if let frame: TargetTypeFrame = services.CurrentTarget {
+                    return frame.ForNode(node)
+                }
+            }
+            current = scope.ParentBinder
+        }
+
+        return null
+    }
+
+    private static func ConstructorArgument(host: ContextualTypeServices, syntax: TypeSyntax,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, argument: ArgumentSyntax) -> TypeSymbol? {
+        let scope = host.Scope
+        use probe = scope.Diagnostics.CreateNonReportingScope()
+        let type: NamedTypeSymbol = host.ConstructorType(syntax) else {
+            return null
+        }
+
+        var index = -1
+        let count = arguments.Count
+        var needsMapping = false
+        for i in 0..count {
+            let current = arguments[i]
+            if object.ReferenceEquals(current, argument) {
+                index = i
+            }
+            if current.NameColon is not null || current.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken {
+                needsMapping = true
+            }
+        }
+
+        if index < 0 {
+            return null
+        }
+
+        let constructors = ConstructorCandidateLookup.ForBinding(scope, type.Constructors)
+        let placeholders: BoundArgument[]? = if needsMapping then Placeholders(scope, arguments) else null
+        var common: TypeSymbol? = null
+        for constructor in constructors {
+            let accepts = if let inputs: BoundArgument[] = placeholders {
+                OverloadArgumentMapper.Accepts(constructor, null, inputs)
+            } else {
+                OverloadArgumentMapper.SupportsArgumentCount(constructor.Parameters, count)
+            }
+            if !accepts {
+                continue
+            }
+
+            let position = InvocationTargetHints.Index(constructor, argument, index, null, null)
+            if position < 0 {
+                continue
+            }
+            let target = InvocationTargetHints.Target(constructor, position, argument, count, null, null)
+            if common is not null && !SymbolEqualityComparer.Default.Equals(common, target) {
+                return null
+            }
+            common = target
+        }
+
+        return common
+    }
+
+    private static func Placeholders(scope: Binder, arguments: SeparatedSyntaxList<ArgumentSyntax>) -> BoundArgument[] {
+        let placeholder = scope.Compilation.BoundNodeFactory.NullLiteral()
+        let result = BoundArgument[](arguments.Count)
+        for i in 0..result.Length {
+            let syntax = arguments[i]
+            result[i] = BoundArgument(placeholder, RefKind.None, syntax.NameColon?.Name.Identifier.ValueText,
+                syntax, syntax.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken)
+        }
+
+        return result
+    }
+}

@@ -6,6 +6,40 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class TargetTypedExpressionTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("Item(.A)")]
+    [InlineData("Item(.A, .B)")]
+    [InlineData("Item(values: .A)")]
+    [InlineData("Item((.A))")]
+    [InlineData("Take(.A)")]
+    [InlineData("Take(values: .A)")]
+    [InlineData("Take((.A))")]
+    [InlineData("Take([.A, .B])")]
+    [InlineData("Pack(.A)")]
+    [InlineData("Pack([.A, .B])")]
+    [InlineData("Value.A == (.A)")]
+    [InlineData("((.B)) != Value.A")]
+    public void DotNet_ContextFlowsToLeadingDotMembers(string expression)
+    {
+        var source = $$"""
+            enum Value { A, B }
+
+            class Item {
+                init(values: Value ...) {}
+            }
+
+            class Probe {
+                static func Take(values: Value ...) -> int => 0
+                static func Pack(params values: Value[]) -> int => 0
+
+                static func Run() -> unit {
+                    let result = {{expression}}
+                }
+            }
+            """;
+        CreateVerifier(source).Verify();
+    }
+
     [Fact]
     public void TargetTypedMemberAccess_UsesParameterType()
     {

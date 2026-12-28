@@ -12,15 +12,7 @@ internal static class InvocationTargetHints
     {
         var parameters = method.Parameters;
         if (argument.NameColon is { } named)
-        {
-            var name = named.Name.Identifier.ValueText;
-            for (var i = 0; i < parameters.Length; i++)
-            {
-                if (string.Equals(parameters[i].Name, name, StringComparison.OrdinalIgnoreCase))
-                    return i;
-            }
-            return -1;
-        }
+            return OverloadArgumentMapper.FindParameterIndex(parameters, named.Name.Identifier.ValueText);
 
         if (pipe is not null || (method.IsExtensionMethod && receiver is not null))
             index++;
@@ -36,9 +28,10 @@ internal static class InvocationTargetHints
         if (!method.Parameters[index].IsVarParams || argument.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken)
             return type;
 
-        // A single lambda needs an element context even when a whole collection would fit here.
+        // A lone lambda or leading-dot member can also be an expanded argument.
         var offset = pipe is not null || (method.IsExtensionMethod && receiver is not null) ? 1 : 0;
-        if (argument.Expression is FunctionExpressionSyntax ||
+        var expression = ContextualTypeBinding.Ungroup(argument.Expression);
+        if (expression is FunctionExpressionSyntax || BinaryExpressionBinding.NeedsTarget(expression) ||
             (argument.NameColon is null && count + offset > method.Parameters.Length))
             return ParamsArgumentBinding.ElementType(type) ?? type;
         return type;

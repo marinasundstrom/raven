@@ -16,6 +16,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port contextual type lookup (2026-12-29)
+
+`ContextualTypeBinding` handles callee, constructor argument, return,
+equality and scoped hints. Child blocks inherit only the visible target
+frame. Constructor lookup checks positional arity without creating bound
+arguments. Calls with labels or spreads use the shared mapper and one
+placeholder literal. Candidate agreement no longer requires a filtered
+array or a lambda registration attempt for non-lambda syntax.
+
+The C# seed failed eleven of twelve leading-dot tests. Expanded collector
+arguments use the element context even for a single or named member.
+Collection literals can use the element type of an interface that accepts
+an array. Grouped equality operands use the opposite side for context.
+Two untyped sides cannot recursively supply a target to each other.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid passed the
+same 901 focused tests (886 existing and 15 new) and 7,709 parity tests.
+
+The hybrid harness replaces the expression parser, contextual lookup,
+constructor candidate lookup, argument mapper, invocation hints and
+collection binding with Raven. The rest of the block binder remains C#.
+Both emitted slices passed IL verification. The Raven parser still reports
+existing null assertion warnings and a discarded match value warning in
+comparison parsing. No warnings came from the new binder.
+
+A .NET 11 runtime probe checked the values delivered to array and list
+collectors and constructors, plus nested equality. All three builds
+returned 42. A native neoCLR probe printed 8 and 6 on both the interpreter
+and JIT for grouped enum comparisons.
+
 ## Preserve grouped equality operands during cast parsing (2026-12-29)
 
 Both expression parsers now rewind the speculative cast when the factor

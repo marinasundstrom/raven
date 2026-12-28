@@ -10,12 +10,7 @@ internal static class InvocationTargetHints {
     internal static func Index(method: MethodSymbol, argument: ArgumentSyntax, index: int, receiver: BoundExpression?, pipe: TypeSymbol?) -> int {
         let parameters = method.Parameters
         if let name: string = argument.NameColon?.Name.Identifier.ValueText {
-            for i in 0..parameters.Length {
-                if string.Equals(parameters[i].Name, name, StringComparison.OrdinalIgnoreCase) {
-                    return i
-                }
-            }
-            return -1
+            return OverloadArgumentMapper.FindParameterIndex(parameters, name)
         }
 
         let position = if pipe != null || (method.IsExtensionMethod && receiver != null) then index + 1 else index
@@ -33,9 +28,10 @@ internal static class InvocationTargetHints {
             return type
         }
 
-        // A single lambda needs an element context even when a whole collection would fit here.
+        // A lone lambda or leading-dot member can also be an expanded argument.
         let offset = if pipe != null || (method.IsExtensionMethod && receiver != null) then 1 else 0
-        if argument.Expression is FunctionExpressionSyntax ||
+        let expression = ContextualTypeBinding.Ungroup(argument.Expression)
+        if expression is FunctionExpressionSyntax || BinaryExpressionBinding.NeedsTarget(expression) ||
             (argument.NameColon == null && count + offset > method.Parameters.Length) {
             return ParamsArgumentBinding.ElementType(type) ?? type
         }

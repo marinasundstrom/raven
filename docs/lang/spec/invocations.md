@@ -165,6 +165,13 @@ receives the element delegate as its target type. For example, given
 infer `string` for every lambda parameter. An argument supplying the
 entire array retains the array target type.
 
+A leading-dot member can also use the element type of a collector.
+For example, given `func Paint(colors: Color ...) -> unit`, the calls
+`Paint(.Red)`, `Paint(colors: .Red)`, and `Paint(.Red, .Blue)` resolve the
+members on `Color`. In `Paint([.Red, .Blue])` the collection literal takes
+the collection target and each element gets the corresponding element
+type. The same rules apply to constructor calls.
+
 ## Named arguments
 
 Arguments may be named with `name: expression`. Named arguments may appear in

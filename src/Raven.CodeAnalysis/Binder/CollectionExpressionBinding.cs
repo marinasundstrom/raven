@@ -134,7 +134,10 @@ internal static class CollectionExpressionBinding
             ? selected is { Factory: null } choice && ReferenceEquals(choice.Type, named)
                 ? choice.Insertion : CollectionDefaultBinding.FindInsertion(services, named, 1)
             : null;
-        var item = target is ArrayTypeSymbol vector ? vector.ElementType : span ?? insertion?.Parameters[0].Type;
+        var enumerableTarget = span is null && insertion is null && target is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract
+            ? ReferenceEquals(selected?.Type, contract) ? selected?.Enumerable : ResolveEnumerable(services, contract)
+            : null;
+        var item = target is ArrayTypeSymbol vector ? vector.ElementType : span ?? insertion?.Parameters[0].Type ?? enumerableTarget?.Item;
         var expressions = new List<BoundExpression>(elements.Count);
         var nodes = new List<SyntaxNode>(elements.Count);
         var hasSpread = false;
@@ -189,8 +192,9 @@ internal static class CollectionExpressionBinding
             {
                 if (insertion is { } add)
                     return new BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add);
-                var cached = ReferenceEquals(selected?.Type, collection) ? selected?.Enumerable : null;
-                if ((cached ?? ResolveEnumerable(services, collection)) is { } enumerable)
+                var conversion = collection.TypeKind == TypeKind.Interface ? enumerableTarget :
+                    ReferenceEquals(selected?.Type, collection) ? selected?.Enumerable : ResolveEnumerable(services, collection);
+                if (conversion is { } enumerable)
                 {
                     var items = ConvertItems(services, expressions, nodes, enumerable.Item, syntax);
                     var values = new BoundCollectionExpression(enumerable.Array, items);
