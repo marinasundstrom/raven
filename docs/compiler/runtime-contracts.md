@@ -8683,8 +8683,10 @@ from the loop binder itself retains the current scope.
 
 The semantic model reports the authored declaration span of a macro local
 once per invocation, even when several fragment regions share the local.
-A synthetic local without a declaration span can participate in binding
-and completion without creating an inlay hint.
+Parameters declared in the macro header remain available for binding and
+completion. Their identifier spans support navigation and do not request
+inferred type hints. A synthetic local without a declaration span also
+produces no hint.
 
 SequenceTypeServices selects the synchronous and asynchronous sequence
 definitions for the target. For a query without an explicit protocol,

@@ -12,6 +12,10 @@ internal static class MacroFragmentAnnotations {
     ) -> HashSet<TextSpan>? {
         var seen = declarations
         for local in locals {
+            if local.IsParameter {
+                continue
+            }
+
             let span: TextSpan = local.DeclarationSpan else {
                 continue
             }

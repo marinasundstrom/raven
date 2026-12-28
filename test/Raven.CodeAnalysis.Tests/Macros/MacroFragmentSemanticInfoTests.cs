@@ -335,6 +335,7 @@ public sealed class MacroFragmentSemanticInfoTests
 
         Assert.Equal("Name", Assert.IsAssignableFrom<PropertySymbol>(firstInfo?.SymbolInfo.Symbol).Name);
         Assert.Equal("Name", Assert.IsAssignableFrom<PropertySymbol>(secondInfo?.SymbolInfo.Symbol).Name);
+        Assert.Empty(compilation.GetSemanticModel(syntaxTree).GetMacroFragmentInferredTypeAnnotations(declaration));
     }
 
     [Fact]

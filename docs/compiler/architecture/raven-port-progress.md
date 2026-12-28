@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep macro parameter spans available without extra hints (2026-12-28)
+
+A declaration header already supplies its parameter types. Both versions
+of MacroFragmentAnnotations skip header parameters when collecting local
+hints. A shared C# regression verifies that a parameter remains visible
+inside two regions without producing an inferred type annotation.
+
+The regression failed before the fix. All 133 focused cases matched across
+the .NET 11 C# host and both IL-verified Raven hybrids. The .NET 10 language
+server suite passed all 29 macro display, hint and member cases, including
+the original declaration-block failure.
+
 ## Reconcile macro query order and loop scopes (2026-12-28)
 
 Integrated the published port through 58f16dccf. A for loop queried before

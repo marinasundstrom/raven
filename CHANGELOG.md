@@ -8,7 +8,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   closed classes. Internal compatibility markers no longer override the
   embedded closed hierarchy attribute.
 
-- Macro fragment hints now report each authored local declaration once.
+- Macro fragment hints now report each authored local declaration once
+  and skip parameter declarations in the macro header.
   Sequence element inference no longer depends on interface order when
   competing sequence contracts have different element types.
 

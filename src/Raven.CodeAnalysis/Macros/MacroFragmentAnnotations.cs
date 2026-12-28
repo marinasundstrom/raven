@@ -14,7 +14,7 @@ internal static class MacroFragmentAnnotations
     {
         foreach (var local in locals)
         {
-            if (local.DeclarationSpan is not { } span)
+            if (local.IsParameter || local.DeclarationSpan is not { } span)
                 continue;
 
             declarations ??= new HashSet<TextSpan>();
