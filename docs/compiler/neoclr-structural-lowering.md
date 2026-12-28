@@ -429,3 +429,5 @@ recursively admits unions in authored method signatures. Interpreter client/serv
 execution passes. The corrected backend also preserves generic-union type metadata;
 the unchanged client/server workflow passes JIT and AOT. Full editor
 and release-package qualification remain separate from these semantic API checks.
+
+Positional record structs on neoCLR can declare expression-bodied getters and binary operators alongside synthesized equality. Computed readings do not add record components.
