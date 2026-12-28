@@ -42,3 +42,8 @@ internal readonly struct OverloadResolutionResult {
 }
 
 internal readonly record struct TypeArgumentConstraintFailure(TypeArgument: string, Constraint: string, TypeParameter: string, GenericName: string)
+{
+    val AssociatedMismatch: AssociatedArgumentMismatch? { get; init; }
+}
+
+internal readonly record struct AssociatedArgumentMismatch(Expected: string, Receiver: string, Member: string, Supplied: string)

@@ -582,6 +582,13 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         if (resolution.ConstraintFailure is not { } failure)
             return false;
 
+        if (failure.AssociatedMismatch is { } mismatch)
+        {
+            _diagnostics.ReportAssociatedTypeMismatch(failure.GenericName, mismatch.Expected, mismatch.Receiver,
+                mismatch.Member, mismatch.Supplied, location);
+            return true;
+        }
+
         _diagnostics.ReportTypeArgumentDoesNotSatisfyConstraint(
             failure.TypeArgument,
             failure.Constraint,

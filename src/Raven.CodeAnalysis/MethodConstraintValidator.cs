@@ -89,6 +89,8 @@ internal static class MethodConstraintValidator
                             typeArgument,
                             namedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
                             typeParameter);
+                        if (AssociatedMismatch(typeArgument, namedConstraint) is { } mismatch)
+                            constraintFailure = constraintFailure.Value with { GenericName = method.Name, AssociatedMismatch = mismatch };
                         return false;
                     }
 
@@ -108,6 +110,32 @@ internal static class MethodConstraintValidator
         }
 
         return true;
+    }
+
+    private static AssociatedArgumentMismatch? AssociatedMismatch(TypeSymbol receiver, NamedTypeSymbol inferred)
+    {
+        if (inferred.TypeKind != TypeKind.Interface || inferred.TypeArguments.IsEmpty)
+            return null;
+        var names = AssociatedTypeBinding.DeclarationNames((NamedTypeSymbol)inferred.OriginalDefinition);
+        if (names.IsEmpty || names.Length != inferred.TypeArguments.Length)
+            return null;
+        IEnumerable<NamedTypeSymbol> interfaces = receiver.AllInterfaces;
+        if (receiver is NamedTypeSymbol { TypeKind: TypeKind.Interface } named)
+            interfaces = interfaces.Prepend(named);
+        var views = interfaces.Where(view => SymbolEqualityComparer.Default.Equals(view.OriginalDefinition, inferred.OriginalDefinition))
+            .Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default).Take(2).ToArray();
+        if (views is not [var bound])
+            return null;
+        var format = SymbolDisplayFormat.MinimallyQualifiedFormat;
+        for (int i = 0; i < names.Length; i++)
+        {
+            var expected = bound.TypeArguments[i];
+            var supplied = inferred.TypeArguments[i];
+            if (!SymbolEqualityComparer.Default.Equals(expected, supplied))
+                return new(expected.ToDisplayStringForDiagnostics(format), receiver.ToDisplayStringForDiagnostics(format),
+                    names[i], supplied.ToDisplayStringForDiagnostics(format));
+        }
+        return null;
     }
 
     private static TypeArgumentConstraintFailure CreateConstraintFailure(
