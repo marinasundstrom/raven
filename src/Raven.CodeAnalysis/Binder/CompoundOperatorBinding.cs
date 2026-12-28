@@ -3,11 +3,15 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface CompoundOperatorServices
+internal interface RightOperandServices
 {
     TypeSymbol ErrorType { get; }
-    bool Checked(SyntaxNode? syntax);
     BoundExpression Prepare(BoundExpression right, TypeSymbol target, ExpressionSyntax syntax);
+}
+
+internal interface CompoundOperatorServices : RightOperandServices
+{
+    bool Checked(SyntaxNode? syntax);
     BoundExpression Binary(SyntaxKind kind, BoundExpression left, BoundExpression right, ExpressionSyntax syntax);
     Conversion Classify(TypeSymbol source, TypeSymbol target);
     BoundExpression ConvertResult(BoundExpression value, TypeSymbol target, ExpressionSyntax syntax);

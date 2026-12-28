@@ -13,7 +13,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -592,55 +592,15 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         FreestandingMacroExpressionSyntax syntax)
         => SemanticModel.GetMacroExpansion(syntax);
 
-    private BoundExpression BindNullCoalesceExpression(NullCoalesceExpressionSyntax coalesce)
-    {
-        var left = BindExpression(coalesce.Left);
+    private BoundExpression BindNullCoalesceExpression(NullCoalesceExpressionSyntax coalesce) =>
+        NullCoalesceBinding.Bind(this, BindExpression(coalesce.Left), coalesce.Right);
 
-        if (left is BoundErrorExpression)
-            return left;
+    BoundExpression NullCoalesceServices.BindFallback(ExpressionSyntax syntax, TypeSymbol target) =>
+        BindExpressionWithTargetType(syntax, target);
 
-        var leftType = left.Type ?? Compilation.ErrorTypeSymbol;
-
-        // If the left is nullable, the result is typically the non-nullable left type
-        // combined with the right type.
-        var leftNonNullable = leftType.GetNonNullableType();
-        var right = BindExpressionWithTargetType(coalesce.Right, leftNonNullable);
-
-        if (right is BoundErrorExpression)
-            return right;
-
-        var rightType = right.Type ?? Compilation.ErrorTypeSymbol;
-        var rightNeverCompletes = IsEarlyExitExpression(right, coalesce.Right);
-
-        var resultType = rightNeverCompletes
-            ? leftNonNullable
-            : TypeSymbolNormalization.GetBestCommonType(new[] { leftNonNullable, rightType });
-
-        // Ensure the RHS can be used as the result type.
-        if (!rightNeverCompletes)
-        {
-            right = PrepareRightForAssignment(right, resultType, coalesce.Right);
-            if (right is BoundErrorExpression)
-                return right;
-        }
-
-        // NOTE: We keep `left` as-is (possibly nullable). Codegen will implement the
-        // short-circuit null test and produce `resultType`.
-        return new BoundNullCoalesceExpression(left, right, resultType);
-    }
-
-    private bool IsEarlyExitExpression(BoundExpression expression, ExpressionSyntax syntax)
-    {
-        if (expression is BoundReturnExpression or BoundThrowExpression or
-            BoundBreakExpression or BoundContinueExpression)
-            return true;
-
-        if (syntax is not BlockSyntax block)
-            return false;
-
-        var controlFlow = SemanticModel.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false);
-        return controlFlow is { Succeeded: true, EndPointIsReachable: false };
-    }
+    bool NullCoalesceServices.HasUnreachableEndPoint(BlockSyntax block) =>
+        SemanticModel.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false) is
+        { Succeeded: true, EndPointIsReachable: false };
 
     private BoundExpression BindSelfExpression(SelfExpressionSyntax syntax)
     {

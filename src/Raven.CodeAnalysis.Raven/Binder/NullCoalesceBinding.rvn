@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface NullCoalesceServices : RightOperandServices {
+    func BindFallback(syntax: ExpressionSyntax, target: TypeSymbol) -> BoundExpression
+
+    func HasUnreachableEndPoint(block: BlockSyntax) -> bool
+}
+
+internal static class NullCoalesceBinding {
+    internal static func Bind(host: NullCoalesceServices, left: BoundExpression, fallback: ExpressionSyntax) -> BoundExpression {
+        if left is BoundErrorExpression {
+            return left
+        }
+
+        let valueType = (left.Type ?? host.ErrorType).GetNonNullableType()
+        let right = host.BindFallback(fallback, valueType)
+        if right is BoundErrorExpression {
+            return right
+        }
+
+        // An abrupt fallback contributes no value to common-type inference.
+        if right is BoundReturnExpression or BoundThrowExpression or BoundBreakExpression or BoundContinueExpression ||
+            fallback is BlockSyntax block && host.HasUnreachableEndPoint(block) {
+            return BoundNullCoalesceExpression(left, right, valueType)
+        }
+
+        let resultType = TypeSymbolNormalization.GetBestCommonType([valueType, right.Type ?? host.ErrorType])
+        let converted = host.Prepare(right, resultType, fallback)
+        if converted is BoundErrorExpression {
+            return converted
+        }
+
+        // Preserve the nullable operand for the short-circuit test.
+        return BoundNullCoalesceExpression(left, converted, resultType)
+    }
+}

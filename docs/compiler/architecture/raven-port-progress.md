@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port null-coalescing expression binding (2026-12-28)
+
+`NullCoalesceBinding` binds the fallback against the non-nullable left type
+and keeps the original left operand for the runtime null test. A return,
+throw, break, continue or block with an unreachable endpoint contributes
+no value to inference. Otherwise the binder infers a common type and
+converts the fallback through the same `RightOperandServices` contract
+as compound assignments. The host supplies block flow analysis.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid each passed
+449 focused cases and 7,709 C# parity cases. The two new execution tests
+also passed against the original compiler. They distinguish break from
+continue on a missing value and check that zero skips the fallback.
+Both Raven assemblies passed IL verification. Checked that the host calls
+both Raven binders. The existing RAV0403 warning on `result.Type!` in
+`CompoundOperatorBinding` remains. Each host also compiled a nullable
+string with a `?? return` fallback for neoCLR. The interpreter and JIT
+printed 8 for a present value and 6 for a missing one.
+
 ## Port indexer access and diagnostics (2026-12-28)
 
 Ported indexer read resolution, access construction for reads and writes,

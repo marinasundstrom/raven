@@ -3,12 +3,14 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface CompoundOperatorServices {
+internal interface RightOperandServices {
     val ErrorType: TypeSymbol { get; }
 
-    func Checked(syntax: SyntaxNode?) -> bool
-
     func Prepare(right: BoundExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal interface CompoundOperatorServices : RightOperandServices {
+    func Checked(syntax: SyntaxNode?) -> bool
 
     func Binary(kind: SyntaxKind, left: BoundExpression, right: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
 

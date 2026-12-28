@@ -11,11 +11,11 @@ partial class BlockBinder : ObjectInitializerServices
         SyntaxKind binary, ExpressionSyntax syntax) =>
         CompoundOperatorBinding.Bind(this, _diagnostics, left, right, target, binary, syntax);
 
-    TypeSymbol CompoundOperatorServices.ErrorType => Compilation.ErrorTypeSymbol;
+    TypeSymbol RightOperandServices.ErrorType => Compilation.ErrorTypeSymbol;
 
     bool CompoundOperatorServices.Checked(SyntaxNode? syntax) => IsCheckedContext(syntax);
 
-    BoundExpression CompoundOperatorServices.Prepare(BoundExpression right, TypeSymbol target, ExpressionSyntax syntax) =>
+    BoundExpression RightOperandServices.Prepare(BoundExpression right, TypeSymbol target, ExpressionSyntax syntax) =>
         PrepareRightForAssignment(right, target, syntax);
 
     BoundExpression CompoundOperatorServices.Binary(SyntaxKind kind, BoundExpression left, BoundExpression right,
