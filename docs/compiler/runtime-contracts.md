@@ -8096,6 +8096,12 @@ import recognizes the exact
 `System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute` identity.
 Unrelated attributes do not satisfy required-member initialization.
 
+Constructor binding checks the field and property symbol contracts across
+the base chain. This includes substituted generic members and imported
+CLI members. Only assignments in the current bound initializer count.
+A child object's initializer is checked independently. Skip this scan
+when the selected constructor promises to set all required members.
+
 This is CLI metadata interoperability, not a new language feature. The shared
 source-symbol implementation does not invent an attribute when a runtime omits
 it. Native neoCLR imports currently report no SetsRequiredMembers contract;

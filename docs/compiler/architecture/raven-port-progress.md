@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port constructor invocation binding (2026-12-28)
+
+`ConstructorBinding` binds arguments, checks type eligibility, closes
+generic types, resolves overloads and builds the object creation. A
+hidden match after a failed visible lookup supplies only the accessibility
+diagnostic. When inference changes the type, binding clears the lambda
+cache before retrying with the closed signatures. The block binder still
+provides candidate filtering, constraint validation, conversions, member
+access checks and initializer binding through `ConstructorServices`.
+
+Four shared-test failures on the reference exposed missing `RAV0905`
+diagnostics. The old validation searched all syntax descendants and only
+recognized source field and property implementations. Both ports now read
+the direct bound assignments and the required flags on member symbols
+through the base chain. Checks skip constructors promising to initialize
+all requirements. Only a type with required members and an initializer
+needs an assigned-name set. The tests cover nested objects, constructed
+and inherited properties, and a .NET library with a required field and
+two different constructor contracts.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by test name
+on 2,069 focused cases and 7,679 parity cases. Both Raven images passed
+IL verification. Both hosts called Raven constructor binding, which
+called Raven argument binding and constructor inference. Native neoCLR
+execution and native required-member metadata were outside this check.
+
 ## Port constructor inference (2026-12-28)
 
 `ConstructorInference` closes a generic declaring type from constructor

@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : ConstructorServices, ConditionalChainServices, ElementAccessServices, IndexerOverloadServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -551,19 +551,7 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
         InvocationExpressionSyntax invocation,
         SyntaxNode receiverSyntax,
         BoundExpression? receiver = null)
-    {
-        SemanticModel.AddAvailableImplicitDefaultConstructor(typeSymbol);
-
-        // Bind constructor arguments while supplying best-effort target types based on ctor parameter types.
-        var ctorsForArgumentBinding = FilterInvocationCandidatesForArgumentBinding(
-            ConstructorCandidateLookup.ForBinding(this, typeSymbol.Constructors), invocation.ArgumentList.Arguments);
-        var boundArguments = BindInvocationArgumentsWithCandidateTargetTypes(ctorsForArgumentBinding, invocation.ArgumentList.Arguments, out var hasErrors);
-
-        if (hasErrors)
-            return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.ArgumentBindingFailed);
-
-        return BindConstructorInvocation(typeSymbol, boundArguments, invocation, receiverSyntax, receiver);
-    }
+        => ConstructorBinding.Bind(this, typeSymbol, invocation, receiverSyntax, receiver);
 
     private BoundExpression BindConstructorInvocation(
         NamedTypeSymbol typeSymbol,
@@ -571,198 +559,34 @@ partial class BlockBinder : InvocationArgumentServices, ConditionalChainServices
         SyntaxNode callSyntax,
         SyntaxNode receiverSyntax,
         BoundExpression? receiver = null)
-    {
-        Location GetCallLocation() => callSyntax.GetLocation() ?? receiverSyntax.GetLocation() ?? Location.None;
-        Location GetReceiverLocation() => receiverSyntax.GetLocation() ?? callSyntax.GetLocation() ?? Location.None;
+        => ConstructorBinding.Bind(this, typeSymbol, boundArguments, callSyntax, receiverSyntax, receiver);
 
-        // Box<T> inside Box<T> is an explicitly constructed type, even though its
-        // arguments equal the declaration's own parameters. Missing arguments still
-        // take the constructor/target inference path below.
-        var hasExplicitTypeArguments = callSyntax is InvocationExpressionSyntax invocation
-            && (invocation.Expression is GenericNameSyntax
-                || invocation.Expression is MemberAccessExpressionSyntax { Name: GenericNameSyntax });
-        var needsTypeArguments = !hasExplicitTypeArguments && ConstructorInference.IsOpen(typeSymbol);
+    ImmutableArray<MethodSymbol> ConstructorServices.Filter(ImmutableArray<MethodSymbol> methods, SeparatedSyntaxList<ArgumentSyntax> arguments) =>
+        FilterInvocationCandidatesForArgumentBinding(methods, arguments);
 
-        if (typeSymbol.TypeKind == TypeKind.Error)
-            return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
+    bool ConstructorServices.ValidateConstraints(NamedTypeSymbol type, Location location) =>
+        ValidateTypeArgumentConstraints(type, type.TypeArguments, _ => location);
 
-        if (typeSymbol.IsGenericType &&
-            !needsTypeArguments &&
-            !ValidateTypeArgumentConstraints(
-                typeSymbol,
-                typeSymbol.TypeArguments,
-                _ => GetReceiverLocation()))
-        {
-            return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.TypeMismatch);
-        }
+    TypeSymbol? ConstructorServices.Target(SyntaxNode call) =>
+        GetTargetType(call) is { TypeKind: not TypeKind.Error } target ? UnwrapTaskLikeTargetType(UnwrapAlias(target)) : null;
 
-        if (typeSymbol.IsStatic)
-        {
-            _diagnostics.ReportStaticTypeCannotBeInstantiated(typeSymbol.Name, GetCallLocation());
-            return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
-        }
-        if (typeSymbol.IsAbstract)
-        {
-            _diagnostics.ReportCannotInstantiateAbstractType(typeSymbol.Name, GetCallLocation());
-            return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
-        }
+    bool ConstructorServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
+        EnsureLambdaCompatible(parameter, lambda);
 
-        // Close the type before overload resolution. An open constructor can
-        // otherwise capture the type's own placeholder instead of the caller's T.
-        if (needsTypeArguments)
-        {
-            var inferred = ConstructorInference.FromArguments(this, typeSymbol, boundArguments);
-            if (inferred is null && GetTargetType(callSyntax) is { TypeKind: not TypeKind.Error } target)
-                inferred = ConstructorInference.FromTarget(typeSymbol, UnwrapTaskLikeTargetType(UnwrapAlias(target)));
-            if (inferred is not null && !SymbolEqualityComparer.Default.Equals(inferred, typeSymbol))
-                return RebindConstructorInvocationWithInferredType(inferred, boundArguments, callSyntax, receiverSyntax, receiver);
+    bool ConstructorServices.Accessible(MethodSymbol constructor, Location location) =>
+        EnsureMemberAccessible(constructor, location, "constructor");
 
-            _diagnostics.ReportTypeRequiresTypeArguments(typeSymbol.Name, typeSymbol.Arity, GetReceiverLocation());
-            return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
-        }
+    void ConstructorServices.ReportUse(MethodSymbol constructor, Location location) => ReportMemberUseDiagnostics(constructor, location);
 
-        var constructors = typeSymbol.Constructors;
-        var candidates = ConstructorCandidateLookup.ForBinding(this, constructors);
-        var resolution = OverloadResolver.ResolveOverload(candidates, boundArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
-        if (!resolution.Success && !resolution.IsAmbiguous && candidates.Length != constructors.Length)
-        {
-            // Recover an applicable hidden constructor only to report its accessibility.
-            var fallback = OverloadResolver.ResolveOverload(constructors, boundArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
-            if (fallback.Success && !EnsureMemberAccessible(fallback.Method!, GetReceiverLocation(), "constructor"))
-                return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.Inaccessible);
-        }
-        if (resolution.Success)
-        {
-            var constructor = resolution.Method!;
-            if (!EnsureMemberAccessible(constructor, GetReceiverLocation(), "constructor"))
-                return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.Inaccessible);
-            ReportMemberUseDiagnostics(constructor, GetCallLocation());
-            var convertedArgs = ConvertArguments(constructor.Parameters, boundArguments, callSyntax);
+    BoundExpression[] ConstructorServices.Convert(MethodSymbol constructor, BoundArgument[] arguments, SyntaxNode call) =>
+        ConvertArguments(constructor.Parameters, arguments, call);
 
-            BoundObjectInitializer? initializer = null;
-            HashSet<string>? assignedInitializerMembers = null;
+    BoundObjectInitializer ConstructorServices.Initialize(NamedTypeSymbol type, ObjectInitializerExpressionSyntax syntax) =>
+        BindObjectInitializer(type, syntax);
 
-            if (callSyntax is InvocationExpressionSyntax { Initializer: { } objectInitializer })
-            {
-                initializer = BindObjectInitializer(typeSymbol, objectInitializer);
-                assignedInitializerMembers = GetAssignedMemberNames(objectInitializer);
-            }
-            ValidateRequiredMembers(typeSymbol, constructor, callSyntax, assignedInitializerMembers);
+    void ConstructorServices.ReportSuppressed(BoundArgument[] arguments) => ReportSuppressedLambdaDiagnostics(arguments);
 
-            return new BoundObjectCreationExpression(constructor, convertedArgs, receiver, initializer);
-        }
-
-        if (resolution.IsAmbiguous)
-        {
-            _diagnostics.ReportCallIsAmbiguous(typeSymbol.Name, resolution.AmbiguousCandidates, GetCallLocation());
-            return new BoundErrorExpression(
-                typeSymbol,
-                null,
-                BoundExpressionReason.Ambiguous,
-                AsSymbolCandidates(resolution.AmbiguousCandidates));
-        }
-
-        if (!hasExplicitTypeArguments &&
-            ConstructorInference.FromArguments(this, typeSymbol, boundArguments) is { } inferredType &&
-            !SymbolEqualityComparer.Default.Equals(inferredType, typeSymbol))
-        {
-            return RebindConstructorInvocationWithInferredType(inferredType, boundArguments, callSyntax, receiverSyntax, receiver);
-        }
-
-        ReportSuppressedLambdaDiagnostics(boundArguments);
-        _diagnostics.ReportNoOverloadForMethod("constructor for type", typeSymbol.Name, boundArguments.Length, GetCallLocation());
-        return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OverloadResolutionFailed);
-    }
-
-    private BoundExpression RebindConstructorInvocationWithInferredType(
-        NamedTypeSymbol inferredType,
-        BoundArgument[] boundArguments,
-        SyntaxNode callSyntax,
-        SyntaxNode receiverSyntax,
-        BoundExpression? receiver)
-    {
-        if (callSyntax is InvocationExpressionSyntax invocation)
-        {
-            ClearCachedLambdaBodyNodes(invocation);
-
-            return BindConstructorInvocation(inferredType, invocation, receiverSyntax, receiver);
-        }
-
-        return BindConstructorInvocation(inferredType, boundArguments, callSyntax, receiverSyntax, receiver);
-    }
-
-    private void ValidateRequiredMembers(
-    NamedTypeSymbol typeSymbol,
-    MethodSymbol constructor,
-    SyntaxNode creationSyntax,
-    ObjectInitializerExpressionSyntax? initializerSyntax)
-        => ValidateRequiredMembers(
-            typeSymbol,
-            constructor,
-            creationSyntax,
-            initializerSyntax is null ? null : GetAssignedMemberNames(initializerSyntax));
-
-    private void ValidateRequiredMembers(
-    NamedTypeSymbol typeSymbol,
-    MethodSymbol constructor,
-    SyntaxNode creationSyntax,
-    HashSet<string>? assigned)
-    {
-        // If the selected constructor claims it sets required members, we're done.
-        // Later steps can implement deeper checks (e.g. ctor chaining, actual assignments).
-        if (constructor.SetsRequiredMembers)
-            return;
-
-        // Collect required member names from this type + base types.
-        var required = GetRequiredMembers(typeSymbol);
-        if (required.IsDefaultOrEmpty)
-            return;
-
-        assigned ??= new HashSet<string>(StringComparer.Ordinal);
-        foreach (var memberName in required)
-        {
-            if (!assigned.Contains(memberName))
-                _diagnostics.ReportRequiredMemberMustBeSet(memberName, creationSyntax.GetLocation());
-        }
-    }
-
-    private static ImmutableArray<string> GetRequiredMembers(NamedTypeSymbol type)
-    {
-        var builder = ImmutableArray.CreateBuilder<string>();
-
-        for (NamedTypeSymbol? t = type; t is not null; t = t.BaseType)
-        {
-            foreach (var member in t.GetMembers())
-            {
-                if (member is SourceFieldSymbol field && field.IsRequired)
-                    builder.Add(field.Name);
-                else if (member is SourcePropertySymbol prop && prop.IsRequired)
-                    builder.Add(prop.Name);
-            }
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private static HashSet<string> GetAssignedMemberNames(ObjectInitializerExpressionSyntax initializer)
-    {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var node in initializer.DescendantNodes())
-        {
-            if (node is ObjectInitializerAssignmentEntrySyntax assign)
-            {
-                switch (assign.Name)
-                {
-                    case IdentifierNameSyntax id:
-                        names.Add(id.Identifier.ValueText);
-                        break;
-                }
-            }
-        }
-
-        return names;
-    }
+    void ConstructorServices.ClearLambdas(InvocationExpressionSyntax invocation) => ClearCachedLambdaBodyNodes(invocation);
 
     protected static MethodSymbol EnsureConstructedConstructor(MethodSymbol constructor, NamedTypeSymbol typeSymbol)
     {

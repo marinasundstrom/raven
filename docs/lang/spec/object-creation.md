@@ -157,8 +157,13 @@ let person = Person("Ada", 36)
 
 When Raven checks a construction, it collects required members from the type and
 its base types. A constructor that sets required members completes the check.
-Otherwise, the object initializer must assign every required member. Missing
-assignments are compile-time errors.
+Otherwise, the object initializer must assign every required member,
+including members of constructed generic types. Each initializer satisfies
+only its own object's requirements. Assigning `Name` on a nested child does
+not initialize the parent's `Name`. Missing assignments report `RAV0905`.
+
+On .NET, these checks also apply to required fields and properties
+imported from other assemblies.
 
 Primary-constructor promotion and record value shape are described under [Type
 declarations and initialization](type-declarations-and-initialization.md).

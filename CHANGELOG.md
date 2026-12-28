@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed missing `RAV0905` diagnostics for required members on constructed
+  generic types, their derived types and imported .NET types. Assignments
+  inside a child initializer no longer satisfy a parent's requirements.
 - Fixed spurious `RAV0305` errors for generic constructors when a named
   argument differs in casing or the target uses a method type parameter.
   Vector constructors also no longer infer element types from matrices.
