@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- VS Code propagation inlay hints are opt-in and can be toggled independently of name and inferred-type hints.
+
 - 2026-12-28: On .NET, `xml!` resolves scoped XML namespaces and preserves their declarations. `xml!` and `json!` preserve literal dollar signs in generated text, and both macros map splice binding diagnostics to the authored identifier, including XML attribute values and element content.
 
 - 2026-12-28: Renamed the standard `timer!` macro to `stopwatch!`, including its release diagnostic (`STOPWATCH002`). Update existing invocations.

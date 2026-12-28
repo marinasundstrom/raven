@@ -26,6 +26,7 @@
     "onCommand:raven.toggleInlayHints",
     "onCommand:raven.toggleInferredTypeInlayHints",
     "onCommand:raven.toggleNameInlayHints",
+    "onCommand:raven.togglePropagationInlayHints",
     "onCommand:raven.showMacroExpansion",
     "onCommand:raven.showCodeActionPreview",
     "onCommand:raven.showToolchainInfo",
@@ -76,6 +77,10 @@
       {
         "command": "raven.toggleInferredTypeInlayHints",
         "title": "Raven: Toggle Inferred Type Inlay Hints"
+      },
+      {
+        "command": "raven.togglePropagationInlayHints",
+        "title": "Raven: Toggle Propagation Inlay Hints"
       },
       {
         "command": "raven.toggleNameInlayHints",
@@ -406,6 +411,11 @@
           "type": "boolean",
           "default": true,
           "description": "Show inferred local type annotations and inferred function return type annotations when Raven inlay hints are enabled."
+        },
+        "raven.inlayHints.propagation.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show which case propagates from ? and ?. when Raven inlay hints are enabled."
         },
         "raven.inlayHints.names.enabled": {
           "type": "boolean",
