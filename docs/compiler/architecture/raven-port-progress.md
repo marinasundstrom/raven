@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Check path-sensitive Never reachability (2026-12-28)
+
+Main revision `f60f1832b` adds eleven cases for direct and imported terminal
+calls, eager arguments, conditional branches, match arms and short-circuit
+operators. Both compilers report a reachable endpoint when a path can skip
+a terminal operand. Neither reports one when every path must evaluate it.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+81 focused tests and 7,682 parity cases. Both Raven images passed IL
+verification. The C# semantic model called the Raven control-flow walker
+with Raven `BoundNodeFacts` and `NeverTypeFacts`. These checks cover .NET
+execution only.
+
 ## Recognize impossible case payloads and native terminal calls (2026-12-28)
 
 Main revision `63e05e6ab` removes union cases whose constructed

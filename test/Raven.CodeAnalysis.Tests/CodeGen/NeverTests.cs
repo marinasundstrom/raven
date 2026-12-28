@@ -98,6 +98,41 @@ public class NeverTests
     }
 
     [Theory]
+    [InlineData("Stop()", false)]
+    [InlineData("Environment.FailFast(\"imported\")", false)]
+    [InlineData("Identity(Stop())", false)]
+    [InlineData("if flag { Stop() } else { false }", true)]
+    [InlineData("if flag { Stop() } else { Stop() }", false)]
+    [InlineData("flag && Identity(Stop())", true)]
+    [InlineData("flag || Identity(Stop())", true)]
+    [InlineData("Identity(Stop()) && flag", false)]
+    [InlineData("Identity(Stop()) || flag", false)]
+    [InlineData("match flag { true => Stop(); false => false }", true)]
+    [InlineData("match flag { true => Stop(); false => Stop() }", false)]
+    public void ReachabilityDependsOnWhichOperandsMustRun(string expression, bool reachable)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.*
+            class Gate {
+                static func Stop() -> ! { throw InvalidOperationException("closed") }
+                static func Identity(value: bool) -> bool => value
+                static func Read(flag: bool) -> bool {
+                    let result: bool = ({{expression}})
+                    return result
+                }
+            }
+            """);
+        var compilation = Compilation.Create("never-flow", [tree], TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        var declaration = tree.GetRoot().DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Single();
+        var flow = compilation.GetSemanticModel(tree).AnalyzeControlFlow(declaration);
+        Assert.True(flow.Succeeded);
+        Assert.Equal(reachable, flow.EndPointIsReachable);
+    }
+
+    [Theory]
     [InlineData("int", "!", "Ok(let n) => n", false)]
     [InlineData("!", "int", "Failure(let n) => n", false)]
     [InlineData("int", "int", "Ok(let n) => n", true)]
