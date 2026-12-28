@@ -22,7 +22,7 @@ public partial class SemanticModel
 
     private void RegisterUnionDeclaredMember(MemberDeclarationSyntax member, UnionDeclarationBinder binder, SourceUnionSymbol symbol)
     {
-        if (member is CaseDeclarationSyntax)
+        if (member is CaseDeclarationSyntax or AssociatedTypeMemberSyntax)
             return;
 
         var diagnostics = binder.Diagnostics;

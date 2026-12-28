@@ -93,6 +93,11 @@ internal abstract class TypeDeclarationBinder(parent: Binder, containingType: Na
             ReportInvalidInheritedBaseType(declaration, baseTypes[0], baseType)
         }
 
+        ReportUnusedAssociatedBindings(associatedBindings, usedBindings)
+        return NominalTypeShape(baseType, interfaces)
+    }
+
+    internal func ReportUnusedAssociatedBindings(associatedBindings: AssociatedTypeMemberSyntax[], usedBindings: HashSet<AssociatedTypeMemberSyntax>?) {
         if let used: HashSet<AssociatedTypeMemberSyntax> = usedBindings {
             for binding in associatedBindings {
                 if !used.Contains(binding) {
@@ -100,10 +105,9 @@ internal abstract class TypeDeclarationBinder(parent: Binder, containingType: Na
                 }
             }
         }
-        return NominalTypeShape(baseType, interfaces)
     }
 
-    private func ResolveBase(syntax: TypeSyntax, native: bool, bindings: AssociatedTypeMemberSyntax[],
+    internal func ResolveBase(syntax: TypeSyntax, native: bool, bindings: AssociatedTypeMemberSyntax[],
         used: HashSet<AssociatedTypeMemberSyntax>?) -> NamedTypeSymbol? {
         if native && OpenAssociatedInterface(syntax) is NamedTypeSymbol owner {
             return BindAssociatedInterface(owner, syntax, bindings, used)

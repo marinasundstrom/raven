@@ -73,13 +73,13 @@ internal static class AssociatedTypeBinding {
         return result.DrainToImmutable()
     }
 
-    internal static func ValidateMembers(declaration: TypeDeclarationSyntax, target: TargetPlatform, diagnostics: DiagnosticBag) {
-        for member in declaration.Members.OfType<AssociatedTypeMemberSyntax>() {
+    internal static func ValidateMembers(declarations: IEnumerable<AssociatedTypeMemberSyntax>, target: TargetPlatform, diagnostics: DiagnosticBag) {
+        for member in declarations {
             let reason: string? = if target != TargetPlatform.NeoCLR {
                 "Associated type members require the neoCLR target."
             } else if member.Modifiers.Count != 0 || member.AttributeLists.Count != 0 {
                 "Associated type members do not accept modifiers or attributes."
-            } else if let contract: InterfaceDeclarationSyntax = declaration {
+            } else if let contract: InterfaceDeclarationSyntax = member.Parent {
                 let members = contract.Members.OfType<AssociatedTypeMemberSyntax>()
                 if contract.TypeParameterList is not null || members.Skip(2).Any() ||
                     members.Count(other => other.Name.ToString() == member.Name.ToString()) > 1 ||
@@ -88,7 +88,7 @@ internal static class AssociatedTypeBinding {
                 } else {
                     null
                 }
-            } else if (declaration is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax) &&
+            } else if (member.Parent is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax or UnionDeclarationSyntax) &&
                 member.Target is not null && member.Name is IdentifierNameSyntax or AssociatedTypeSyntax {
                 null
             } else {

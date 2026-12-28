@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
@@ -119,14 +120,14 @@ public open partial class SemanticModel {
 
     private func ResolveUnionInterfaceTypes(declaration: UnionDeclarationSyntax,
         binder: UnionDeclarationBinder) -> ImmutableArray<NamedTypeSymbol> {
-        let bases: BaseListSyntax = declaration.BaseList else {
-            return ImmutableArray<NamedTypeSymbol>.Empty
-        }
-
+        let bindings = declaration.Members.OfType<AssociatedTypeMemberSyntax>().ToArray()
+        AssociatedTypeBinding.ValidateMembers(bindings, Compilation.Options.TargetPlatform, binder.Diagnostics)
+        let used = HashSet<AssociatedTypeMemberSyntax>()
+        let native = Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR
         let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
-        for item in bases.Types {
-            if !binder.TryBindNamedTypeFromTypeSyntax(item.Type, out let candidate, reportDiagnostics: true) ||
-                candidate is not NamedTypeSymbol resolved {
+        let bases = declaration.BaseList?.Types ?? default(SeparatedSyntaxList<BaseTypeSyntax>)
+        for item in bases {
+            let resolved: NamedTypeSymbol = binder.ResolveBase(item.Type, native, bindings, used) else {
                 continue
             }
 
@@ -141,6 +142,7 @@ public open partial class SemanticModel {
             builder.Add(resolved)
         }
 
+        binder.ReportUnusedAssociatedBindings(bindings, used)
         return builder.DrainToImmutable()
     }
 
