@@ -6,6 +6,61 @@ namespace Raven.CodeAnalysis.Tests.Documentation;
 [Trait("Profile", "documentation-e2e")]
 public sealed class RavenDocGenerationTests : CompilationTestBase
 {
+    [Fact]
+    public void MetadataDeclarationLinesUseTheMappedOverloadAndMatchingSources()
+    {
+        const string source = """
+            namespace Links
+            public class Box {
+                public func Read(value: string) -> int => 1
+                public func Read(value: int) -> int => 2
+            }
+            """;
+        var root = Path.Combine(Path.GetTempPath(), "ravendoc-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var file = Path.Combine(root, "Box.rvn");
+            File.WriteAllText(file, source);
+            var compilation = Compilation.Create("Producer", [SyntaxTree.ParseText(source, path: file)],
+                TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            using var image = new MemoryStream();
+            compilation.Emit(image).Success.ShouldBeTrue();
+            var dll = Path.Combine(root, "Producer.dll");
+            File.WriteAllBytes(dll, image.ToArray());
+            var docs = Directory.CreateDirectory(Path.ChangeExtension(dll, ".docs"));
+            Raven.CodeAnalysis.Documentation.DocumentationDeclarationMap.Write(compilation, docs.FullName, image.ToArray());
+            var reference = MetadataReference.CreateFromFile(dll);
+            var consumer = Compilation.Create("Consumer", [], [.. TestMetadataReferences.Default, reference],
+                options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            _ = consumer.GetDiagnostics();
+            var assembly = (AssemblySymbol)consumer.GetAssemblyOrModuleSymbol(reference)!;
+
+            string Render(string name)
+            {
+                var output = Path.Combine(root, name);
+                DocumentationGenerator.ProcessAssembly(consumer, assembly, output,
+                    new DocumentationSiteOptions([], SourceRepository: new DocumentationSourceRepository(
+                        "https://github.com/example/library", "v1", root, ["Box.rvn"])));
+                return Path.Combine(output, "Links/Box");
+            }
+
+            var pages = Render("matching");
+            File.ReadAllText(Path.Combine(pages, "index.html")).ShouldContain("Box.rvn#L2");
+            var overloads = File.ReadAllText(Path.Combine(pages, "method_Read.html")).Split("api-signature--variant");
+            overloads.Length.ShouldBe(3);
+            overloads[0].ShouldNotContain("Box.rvn#");
+            foreach (var variant in overloads.Skip(1))
+                variant.ShouldContain(variant.Split("</code>")[0].Contains("string") ? "Box.rvn#L3" : "Box.rvn#L4");
+
+            File.WriteAllText(file, "\n" + source);
+            File.ReadAllText(Path.Combine(Render("edited"), "method_Read.html")).ShouldNotContain("Box.rvn#");
+            File.AppendAllText(dll, "changed");
+            Raven.CodeAnalysis.Documentation.DocumentationDeclarationMap.Read(dll).ShouldBeNull();
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData(false, "static func Invoke", false)]
     [InlineData(true, "static func Invoke", false)]

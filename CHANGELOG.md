@@ -16,6 +16,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   declaration reads an earlier binding and an enclosing block declares
   the same name further down.
 
+- RavenDoc can link imported neoCLR types and individual overloads to their declaration lines using the compiler’s assembly-matched documentation sidecar.
+
 - VS Code propagation inlay hints are opt-in and can be toggled independently of name and inferred-type hints.
 
 - RAV0505 now checks the full metadata name of `System.ObsoleteAttribute`.

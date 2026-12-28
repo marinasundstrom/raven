@@ -288,6 +288,10 @@ public static partial class DocumentationGenerator
 
         foreach (var r in compilation.References)
         {
+#if NEOCLR_METADATA
+            if (r is Raven.CodeAnalysis.NeoClr.NeoClrMetadataReference { FilePath: { } path })
+                SourceLinks.AddAssembly(compilation, r, path);
+#endif
             // Roslyn-style: PortableExecutableReference has FilePath
             if (r is PortableExecutableReference per &&
                 !string.IsNullOrWhiteSpace(per.FilePath))
@@ -297,6 +301,7 @@ public static partial class DocumentationGenerator
                 // Good-enough mapping; if you want perfect identity matching,
                 // see the note below.
                 AssemblyNameToPath[name] = per.FilePath;
+                SourceLinks.AddAssembly(compilation, r, per.FilePath);
             }
         }
 
@@ -1396,13 +1401,13 @@ public static partial class DocumentationGenerator
 
     private static IReadOnlyList<string> GetSourceAndAssemblyLines(
         Compilation compilation,
-        Symbol symbol)
+        Symbol symbol, bool includeSource = true)
     {
         var lines = new List<string>();
         var asmFile = GetAssemblyFileNameForSymbol(compilation, symbol);
         lines.Add($"**Assembly**: {HtmlEscape(asmFile)}<br />");
 
-        var sourceFileLine = GetSourceFileLine(symbol);
+        var sourceFileLine = includeSource ? GetSourceFileLine(symbol) : null;
         if (sourceFileLine is not null)
             lines.Add(sourceFileLine);
         return lines;
@@ -2056,7 +2061,7 @@ public static partial class DocumentationGenerator
                 $"**{(CurrentSiteOptions.ModuleTerminology || containingNamespace.IsModule ? "Module" : "Namespace")}**: [{memberName}]({RelLink(currentDir, target)})<br />");
         }
 
-        metadataLines.AddRange(GetSourceAndAssemblyLines(compilation, members[0]));
+        metadataLines.AddRange(GetSourceAndAssemblyLines(compilation, members[0], includeSource: members.Count == 1));
 
         if (members.Count == 1)
         {
