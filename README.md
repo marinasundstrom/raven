@@ -64,7 +64,7 @@ or browse the Markdown sources under [`docs/`](docs/).
 
 These prototypes explore features before they become part of a release. Each entry points to an example or the branch where development takes place.
 
-- **Integer range refinements (neoCLR).** Raven checks that an integer fits a declared range and preserves its type name across assemblies. [Percentage example](docs/status.md#integer-range-refinements). The paired local branch is `experiment/int32-range-refinements`. Its semantic-model sample is `docs/experiments/range-refinements/probe/Program.cs`.
+- **Integer range refinements (neoCLR).** Raven checks that an integer fits a declared range and preserves its type name across assemblies. [Percentage example](docs/status.md#integer-range-refinements). [Experiment branch](https://github.com/marinasundstrom/raven/tree/experiment/int32-range-refinements) · [Semantic-model sample](https://github.com/marinasundstrom/raven/blob/experiment/int32-range-refinements/docs/experiments/range-refinements/probe/Program.cs).
 - **Compiler bootstrapping.** The compiler is being ported from C# to Raven in stages. [Browse the bootstrap branch](https://github.com/marinasundstrom/raven/tree/codex/raven-compiler-port).
 
 <!-- Keep active entries short. Include the target, branch and an example or source link. When an experiment lands, move readers to its feature guide. Remove retired entries and preserve their outcome in the development record. -->

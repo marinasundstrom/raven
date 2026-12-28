@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-12-28: Added an active experiment list to the README and a documentation example for native integer range refinements.
+- 2026-12-28: Added an active experiment list to the README and a documentation example for native integer range refinements, with direct links to the published experiment branch and sample.
 
 - VS Code propagation inlay hints are opt-in and can be toggled independently of name and inferred-type hints.
 
