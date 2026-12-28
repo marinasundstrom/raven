@@ -21,25 +21,30 @@ internal static class SequenceTypeUtilities
 
         var synchronous = services.GetSequenceDefinition(asynchronous: false);
         var asynchronous = services.GetSequenceDefinition(asynchronous: true);
-        foreach (var candidate in EnumerateSelfAndInterfaces(namedType))
+        var element = Match(namedType, synchronous, asynchronous);
+        foreach (var candidate in namedType.AllInterfaces)
         {
-            if (candidate.TypeArguments.Length == 1 &&
-                (IsDefinition(candidate, synchronous) || IsDefinition(candidate, asynchronous)))
-            {
-                return candidate.TypeArguments[0];
-            }
+            if (Match(candidate, synchronous, asynchronous) is not { } next)
+                continue;
+
+            if (element is not null && !SymbolEqualityComparer.Default.Equals(element, next))
+                return null;
+
+            element ??= next;
         }
 
-        return null;
+        return element;
     }
 
-    private static bool IsDefinition(NamedTypeSymbol candidate, NamedTypeSymbol? definition)
-        => definition is not null && SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, definition);
-
-    private static IEnumerable<NamedTypeSymbol> EnumerateSelfAndInterfaces(NamedTypeSymbol type)
+    private static TypeSymbol? Match(NamedTypeSymbol candidate, NamedTypeSymbol? synchronous, NamedTypeSymbol? asynchronous)
     {
-        yield return type;
-        foreach (var @interface in type.AllInterfaces)
-            yield return @interface;
+        var arguments = candidate.TypeArguments;
+        if (arguments.Length != 1)
+            return null;
+
+        var definition = candidate.OriginalDefinition;
+        return (synchronous is not null && SymbolEqualityComparer.Default.Equals(definition, synchronous)) ||
+            (asynchronous is not null && SymbolEqualityComparer.Default.Equals(definition, asynchronous))
+            ? arguments[0] : null;
     }
 }

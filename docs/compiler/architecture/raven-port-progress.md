@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile macro projects and fragment hints (2026-12-28)
+
+Integrated the port of the host macro project and namespace expansion
+changes through 940918d62. The port retains red-node syntax identity and
+the target-selected sequence definitions, including async protocols.
+SequenceTypeUtilities now rejects conflicting element types in either
+interface order and walks AllInterfaces without allocating an iterator.
+MacroFragmentAnnotations records each authored local once across regions.
+It allocates a set only for locals with a source span.
+
+On .NET 11 the C# host and both hybrids matched 7,669 parity and 233
+focused cases. The two Raven helpers passed IL verification and dispatch
+checks before and after recompilation with the hybrid. The tests used a
+fresh Raven.Macros build because the old binary disagreed with the current
+syntax kinds. Markup tests now compile each fixed sample only once per
+process and create a fresh macro reference for each test. No native neoCLR
+execution was part of these checks.
+
 ## Port .NET try expression emission (2026-12-28)
 
 TryExpressionEmission shares case construction and conversion between

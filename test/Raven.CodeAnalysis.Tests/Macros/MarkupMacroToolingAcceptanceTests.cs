@@ -798,13 +798,17 @@ public sealed class MarkupMacroToolingAcceptanceTests
         return count;
     }
 
+    // Compile each sample once, but keep the loaded macro instances private to each test.
+    private static readonly Lazy<byte[]> MarkupImage = new(() => CompileMacro("MarkupMacro.rvn"));
+    private static readonly Lazy<byte[]> BlazorImage = new(() => CompileMacro("MarkupMacro.rvn", "ComponentDeclarationMacro.rvn"));
+
     private static MacroReference CreateCheckedInMarkupMacroReference()
-        => CreateCheckedInMacroReference("MarkupMacro.rvn");
+        => MacroReference.CreateFromImage(MarkupImage.Value, display: "checked-in Blazor markup macro sample");
 
     private static MacroReference CreateCheckedInBlazorMacroReference()
-        => CreateCheckedInMacroReference("MarkupMacro.rvn", "ComponentDeclarationMacro.rvn");
+        => MacroReference.CreateFromImage(BlazorImage.Value, display: "checked-in Blazor markup macro sample");
 
-    private static MacroReference CreateCheckedInMacroReference(params string[] fileNames)
+    private static byte[] CompileMacro(params string[] fileNames)
     {
         var repositoryRoot = Path.GetFullPath(
             Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
@@ -839,8 +843,6 @@ public sealed class MarkupMacroToolingAcceptanceTests
             emitResult.Success,
             string.Join(Environment.NewLine, emitResult.Diagnostics));
 
-        return MacroReference.CreateFromImage(
-            image.ToArray(),
-            display: "checked-in Blazor markup macro sample");
+        return image.ToArray();
     }
 }

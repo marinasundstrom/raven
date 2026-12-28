@@ -1,6 +1,5 @@
 namespace Raven.CodeAnalysis
 
-import System.Collections.Generic.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class SequenceTypeUtilities {
@@ -24,27 +23,30 @@ internal static class SequenceTypeUtilities {
 
         let synchronous = services.GetSequenceDefinition(asynchronous: false)
         let asynchronous = services.GetSequenceDefinition(asynchronous: true)
-        for candidate in EnumerateSelfAndInterfaces(namedType) {
-            if candidate.TypeArguments.Length == 1 &&
-                (IsDefinition(candidate, synchronous) || IsDefinition(candidate, asynchronous)) {
-                return candidate.TypeArguments[0]
+        var element = Match(namedType, synchronous, asynchronous)
+        for candidate in namedType.AllInterfaces {
+            let next: TypeSymbol = Match(candidate, synchronous, asynchronous) else {
+                continue
             }
+
+            if element is not null && !SymbolEqualityComparer.Default.Equals(element, next) {
+                return null
+            }
+
+            element ??= next
         }
 
-        return null
+        return element
     }
 
-    private static func IsDefinition(candidate: NamedTypeSymbol, definition: NamedTypeSymbol?) -> bool {
-        let resolved: NamedTypeSymbol = definition else {
-            return false
+    private static func Match(candidate: NamedTypeSymbol, synchronous: NamedTypeSymbol?, asynchronous: NamedTypeSymbol?) -> TypeSymbol? {
+        let arguments = candidate.TypeArguments
+        if arguments.Length != 1 {
+            return null
         }
-        return SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, resolved)
-    }
 
-    private static func EnumerateSelfAndInterfaces(type: NamedTypeSymbol) -> IEnumerable<NamedTypeSymbol> {
-        yield type
-        for implemented in type.AllInterfaces {
-            yield implemented
-        }
+        let definition = candidate.OriginalDefinition
+        return if (synchronous is not null && SymbolEqualityComparer.Default.Equals(definition, synchronous)) ||
+            (asynchronous is not null && SymbolEqualityComparer.Default.Equals(definition, asynchronous)) then arguments[0] else null
     }
 }

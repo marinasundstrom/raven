@@ -65,6 +65,7 @@ public open partial class SemanticModel {
             return ImmutableArray<MacroFragmentInferredTypeAnnotation>.Empty
         }
 
+        var declarations: HashSet<TextSpan>? = null
         let annotations = ImmutableArray.CreateBuilder<MacroFragmentInferredTypeAnnotation>()
         let context = CreateTokenTreeMacroContext(syntax, cancellationToken)
         let parentBinder = GetBinder(syntax)
@@ -72,6 +73,8 @@ public open partial class SemanticModel {
 
         for region in regions {
             cancellationToken.ThrowIfCancellationRequested()
+            declarations = MacroFragmentAnnotations.AddLocals(region.Locals, declarations, annotations)
+
             let fragment: SyntaxNode = ParseMacroFragment(context, region) else {
                 continue
             }

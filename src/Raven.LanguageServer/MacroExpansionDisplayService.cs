@@ -143,13 +143,13 @@ internal static class MacroExpansionDisplayService
         display = default;
 
         var expansion = semanticModel.GetMacroExpansion(macroExpression);
-        if (expansion?.Expression is null)
+        if (expansion?.Node is not { } expandedNode)
             return false;
 
         if (!macroExpression.TryGetMacroName(out var macroName))
             macroName = macroExpression.Name.ToString();
 
-        var fullText = FormatNode(expansion.Expression);
+        var fullText = FormatNode(expandedNode);
         if (string.IsNullOrWhiteSpace(fullText))
             return false;
 

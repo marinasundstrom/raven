@@ -8667,6 +8667,21 @@ modifier would change that contract. Shared C# contracts cover equality, normali
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
 
+## Macro fragment locals and sequence inference
+
+The semantic model reports the authored declaration span of a macro local
+once per invocation, even when several fragment regions share the local.
+A synthetic local without a declaration span can participate in binding
+and completion without creating an inlay hint.
+
+SequenceTypeServices selects the synchronous and asynchronous sequence
+definitions for the target. For a query without an explicit protocol,
+SequenceTypeUtilities checks the type and its interfaces. Multiple matches
+must agree on the element type. A conflicting element type leaves the
+query unresolved, independent of interface order. Arrays and strings keep
+their direct element lookup. This rule affects tooling and fragment type
+inference and does not change how a loop binds its iteration protocol.
+
 ## Try expression emission (.NET only)
 
 TryExpressionEmission evaluates the operand in a protected region and

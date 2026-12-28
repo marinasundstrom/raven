@@ -1,8 +1,10 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
@@ -94,6 +96,7 @@ public partial class SemanticModel
         if (regions.IsDefaultOrEmpty)
             return ImmutableArray<MacroFragmentInferredTypeAnnotation>.Empty;
 
+        HashSet<TextSpan>? declarations = null;
         var annotations = ImmutableArray.CreateBuilder<MacroFragmentInferredTypeAnnotation>();
         var context = CreateTokenTreeMacroContext(syntax, cancellationToken);
         var parentBinder = GetBinder(syntax);
@@ -103,6 +106,8 @@ public partial class SemanticModel
         foreach (var region in regions)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            declarations = MacroFragmentAnnotations.AddLocals(region.Locals, declarations, annotations);
 
             var fragment = ParseMacroFragment(context, region);
             if (fragment is null)

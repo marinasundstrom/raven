@@ -10,6 +10,35 @@ public sealed class SequenceTypeContractTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ConflictingElementTypesAreAmbiguousRegardlessOfInterfaceOrder(bool reverse)
+    {
+        var definition = Named("Selected");
+        var first = Construct(definition, Named("First"));
+        var second = Construct(definition, Named("Second"));
+        var owner = Named("Owner");
+        MetadataSymbolFixture.Set(owner, "get_AllInterfaces", reverse
+            ? ImmutableArray.Create(second, first)
+            : ImmutableArray.Create(first, second));
+
+        Assert.Null(SequenceTypeUtilities.TryGetElementType(new Services(definition, null, Named("Char")), owner));
+    }
+
+    [Fact]
+    public void SyncAndAsyncSequencesCanShareAnElementType()
+    {
+        var sync = Named("Sync");
+        var asyncDefinition = Named("Async");
+        var element = Named("Element");
+        var owner = Named("Owner");
+        MetadataSymbolFixture.Set(owner, "get_AllInterfaces",
+            ImmutableArray.Create(Construct(sync, element), Construct(asyncDefinition, element)));
+
+        Assert.Same(element, SequenceTypeUtilities.TryGetElementType(new Services(sync, asyncDefinition, Named("Char")), owner));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void SelectedSequenceIdentityDeterminesElement(bool asynchronous)
     {
         var element = Named("Item");
