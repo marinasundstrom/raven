@@ -28,12 +28,6 @@ internal static partial class ExternalDocumentationEmitter
         return WriteXmlDocumentation(compilation.AssemblyName, xmlPath, GetEntries(compilation, includeMarkdownWhenEmittingXml));
     }
 
-    private static IEnumerable<DocumentationEmissionEntry> Collect(Compilation compilation, bool includeMarkdown = true)
-    {
-        foreach (var entry in Collect(compilation.GetSourceGlobalNamespace(), EnumerateMacroSymbols(compilation), includeMarkdown))
-            yield return entry;
-    }
-
     private static IEnumerable<Symbol> EnumerateMacroSymbols(Compilation compilation)
     {
         foreach (var tree in compilation.MacroSyntaxTrees)
@@ -49,8 +43,13 @@ internal static partial class ExternalDocumentationEmitter
 
     private static ImmutableArray<DocumentationEmissionEntry> GetEntries(Compilation compilation, bool includeMarkdown)
     {
-        var cache = s_entryCache.GetValue(compilation, static compilation => new DocumentationEmissionEntryCache(includeMarkdown => Collect(compilation, includeMarkdown)));
+        var cache = s_entryCache.GetValue(compilation, CreateCache);
         return includeMarkdown ? cache.WithMarkdown.Value : cache.WithoutMarkdown.Value;
     }
 
+    private static DocumentationEmissionEntryCache CreateCache(Compilation compilation)
+    {
+        compilation.EnsureSourceDeclarationsComplete();
+        return new(includeMarkdown => Collect(compilation.GetSourceGlobalNamespace(), EnumerateMacroSymbols(compilation), includeMarkdown));
+    }
 }

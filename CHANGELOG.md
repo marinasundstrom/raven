@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed empty XML and Markdown sidecars when documentation was the first
+  request on a compilation.
+
 - Compiler-supplied default and static constructors now report
   `IsImplicitlyDeclared` and no longer copy the type's documentation.
 

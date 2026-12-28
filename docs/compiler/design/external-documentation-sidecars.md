@@ -14,6 +14,19 @@ for normal build output folders and for NuGet package layouts.
 - Leave room for RavenDoc to become a producer of Markdown sidecars later,
   without making RavenDoc a required runtime dependency for lookup.
 
+## Emitting from a compilation
+
+The compiler completes source declarations before caching documentation
+entries. Callers can request XML or Markdown without running diagnostics
+first. XML output with Markdown excluded uses a separate set of entries,
+so the order of requests does not change the result. Synthesized default
+and static constructors do not repeat the type's comment.
+
+Use `symbol.TryGetDocumentationId(out var id)` to obtain the same ID as
+the emitter, including parameter types for overloads. For a symbol without
+a documentation ID, such as a local, the method returns false and sets
+`id` to an empty string.
+
 ## Assembly-adjacent layout
 
 Given an assembly:

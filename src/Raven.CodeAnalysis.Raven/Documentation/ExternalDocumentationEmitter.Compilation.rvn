@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static partial class ExternalDocumentationEmitter {
+    private static readonly field s_entryCache: ConditionalWeakTable<Compilation, DocumentationEmissionEntryCache> =
+        ConditionalWeakTable<Compilation, DocumentationEmissionEntryCache>()
+
+    static func WriteDocumentation(compilation: Compilation, format: DocumentationFormat,
+        outputPath: string, includeMarkdownWhenEmittingXml: bool = true) -> string {
+        return if format == DocumentationFormat.Markdown {
+            WriteMarkdownDocumentation(compilation, outputPath)
+        } else {
+            WriteXmlDocumentation(compilation, outputPath, includeMarkdownWhenEmittingXml)
+        }
+    }
+
+    static func WriteMarkdownDocumentation(compilation: Compilation, outputPath: string) -> string {
+        let docsRoot = NormalizeMarkdownOutputPath(outputPath)
+        return WriteMarkdownDocumentation(compilation.AssemblyName, docsRoot, GetEntries(compilation, includeMarkdown: true))
+    }
+
+    static func WriteXmlDocumentation(compilation: Compilation, outputPath: string, includeMarkdownWhenEmittingXml: bool = true) -> string {
+        let xmlPath = NormalizeXmlOutputPath(outputPath)
+        return WriteXmlDocumentation(compilation.AssemblyName, xmlPath, GetEntries(compilation, includeMarkdownWhenEmittingXml))
+    }
+
+    private static func EnumerateMacroSymbols(compilation: Compilation) -> IEnumerable<Symbol> {
+        for tree in compilation.MacroSyntaxTrees {
+            let semanticModel = compilation.GetSemanticModel(tree)
+            for declaration in tree.GetRoot().DescendantNodesAndSelf().OfType<MacroDeclarationSyntax>() {
+                if let symbol: Symbol = semanticModel.GetDeclaredSymbol(declaration) {
+                    yield symbol
+                }
+            }
+        }
+    }
+
+    private static func GetEntries(compilation: Compilation, includeMarkdown: bool) -> ImmutableArray<DocumentationEmissionEntry> {
+        let cache = s_entryCache.GetValue(compilation, CreateCache)
+        return if includeMarkdown {
+            cache.WithMarkdown.Value
+        } else {
+            cache.WithoutMarkdown.Value
+        }
+    }
+
+    private static func CreateCache(compilation: Compilation) -> DocumentationEmissionEntryCache {
+        compilation.EnsureSourceDeclarationsComplete()
+        return DocumentationEmissionEntryCache(func(includeMarkdown) => Collect(compilation.GetSourceGlobalNamespace(), EnumerateMacroSymbols(compilation), includeMarkdown))
+    }
+}

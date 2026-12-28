@@ -11,6 +11,23 @@ namespace Raven.CodeAnalysis.Tests.Documentation;
 public sealed class SymbolDocumentationIdContractTests
 {
     [Fact]
+    public void PublicDocumentationIdDistinguishesOverloadsAndRejectsLocals()
+    {
+        var f = new Fixture();
+        var owner = f.Type("Widget");
+        var first = f.Method(owner, "Map");
+        var second = f.Method(owner, "Map");
+        Set(second, "get_Parameters", ImmutableArray.Create(Arg(f.Int)));
+
+        Assert.True(first.TryGetDocumentationId(out var empty));
+        Assert.Equal("M:Example.Widget.Map", empty);
+        Assert.True(second.TryGetDocumentationId(out var parameterized));
+        Assert.Equal("M:Example.Widget.Map(System.Int32)", parameterized);
+        Assert.False(Make<LocalSymbol>(SymbolKind.Local, "local").TryGetDocumentationId(out var unsupported));
+        Assert.Empty(unsupported);
+    }
+
+    [Fact]
     public void DispatchHandlesNamespaceTypeAndUnsupportedSymbols()
     {
         var f = new Fixture();

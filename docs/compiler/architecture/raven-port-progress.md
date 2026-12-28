@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port compilation sidecars and public documentation IDs (2026-12-28)
+
+Ported the compilation adapter for XML and Markdown output and the
+`TryGetDocumentationId` symbol extension. Cold emission previously cached
+an empty list if no earlier query had populated the source namespace.
+Complete declarations when creating the cache. Collect lazily for each
+Markdown policy without the extra forwarding iterator.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid passed the
+same 289 focused cases (199 documentation and 86 constructor baseline
+cases plus four new cases) and 7,698 parity cases. Both Raven generations
+passed IL verification. A separate C# consumer compiled the extension
+call against each build. The native neoCLR fixture printed 8 and 6 on
+the interpreter and JIT for all three builds. Its Markdown sidecar
+contained exactly the documented class and the explicit constructor.
+No RavenDoc site generation or native compiler hosting was involved.
+
 ## Identify synthesized default constructors (2026-12-28)
 
 Class binding, compilation declaration completion and semantic lookup now

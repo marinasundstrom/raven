@@ -7,6 +7,38 @@ namespace Raven.CodeAnalysis.Tests.Documentation;
 public sealed class NamespaceDocumentationTests : CompilationTestBase
 {
     [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CompilationSidecarsKeepMarkdownPoliciesSeparate(bool includeFirst)
+    {
+        var tree = SyntaxTree.ParseText("/// Widget summary\npublic class Widget {}",
+            new ParseOptions { DocumentationMode = true, DocumentationFormat = DocumentationFormat.Markdown });
+        var compilation = Compilation.Create("WidgetDocs", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var root = Directory.CreateTempSubdirectory("widget-docs-");
+        try
+        {
+            var path = Path.Combine(root.FullName, "Widget.dll");
+            foreach (var include in new[] { includeFirst, !includeFirst, includeFirst })
+            {
+                var xml = ExternalDocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Xml, path, include);
+                var members = System.Xml.Linq.XDocument.Load(xml).Descendants("member");
+                Assert.Equal(include, members.Any(member => (string?)member.Attribute("name") == "T:Widget"));
+            }
+
+            var docs = ExternalDocumentationEmitter.WriteDocumentation(compilation, DocumentationFormat.Markdown, path,
+                includeMarkdownWhenEmittingXml: false);
+            var file = Assert.Single(Directory.EnumerateFiles(docs, "*.md", SearchOption.AllDirectories));
+            Assert.Contains("Widget summary", File.ReadAllText(file));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
     [InlineData(false, "Namespace")]
     [InlineData(true, "Module")]
     [Trait("Profile", "documentation-e2e")]
