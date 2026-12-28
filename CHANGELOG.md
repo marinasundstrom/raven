@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
-- 2026-12-28: The experimental native emitter accepts associated type bindings on positional records. A mismatched associated argument now reports the receiver’s declared binding and the supplied type (RAV0481).
+- 2026-12-28: Positional records on neoCLR can bind associated types declared by an interface. A mismatched associated argument now reports the receiver’s declared binding and the supplied type (RAV0481).
 
 - 2026-12-28: The neoCLR native emitter supports computed getters and binary operators on positional record structs.
 
