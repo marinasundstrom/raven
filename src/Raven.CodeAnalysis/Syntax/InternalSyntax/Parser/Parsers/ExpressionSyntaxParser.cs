@@ -2775,9 +2775,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
                 if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
                 {
-                    var valueExpression = new ExpressionSyntaxParser(this).ParseExpression();
-                    if (valueExpression is null)
-                        break;
+                    var valueExpression = ParseDictionaryValue(spreadExpr);
 
                     element = DictionarySpreadElement(dotDotToken, spreadExpr, colonToken, valueExpression);
                 }
@@ -2794,9 +2792,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
                 if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
                 {
-                    var valueExpression = new ExpressionSyntaxParser(this).ParseExpression();
-                    if (valueExpression is null)
-                        break;
+                    var valueExpression = ParseDictionaryValue(keyOrExpression);
 
                     element = DictionaryElement(keyOrExpression, colonToken, valueExpression);
                 }
@@ -2872,6 +2868,18 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         return false;
     }
 
+    private ExpressionSyntax ParseDictionaryValue(ExpressionSyntax key)
+    {
+        if (key is ExpressionSyntax.Missing)
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetStartOfLastToken()));
+
+        var value = new ExpressionSyntaxParser(this).ParseExpression();
+        if (value is ExpressionSyntax.Missing)
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetSpanOfPeekedToken()));
+
+        return value;
+    }
+
     private CollectionElementSyntax ParseCollectionComprehensionElement()
     {
         var forKeyword = ReadToken();
@@ -2914,7 +2922,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
         if (ConsumeToken(SyntaxKind.ColonToken, out var colonToken))
         {
-            var valueSelector = new ExpressionSyntaxParser(this).ParseExpression();
+            var valueSelector = ParseDictionaryValue(keyOrSelector);
             return DictionaryComprehensionElement(forKeyword, bindingKeyword, target, inKeyword, source, ifKeyword, condition, fatArrowToken, keyOrSelector, colonToken, valueSelector);
         }
 

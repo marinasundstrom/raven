@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Diagnose incomplete dictionary entries (2026-12-28)
+
+An indexer regression exposed an independent parser bug. The malformed
+initializer `[:]` supplied two missing expressions to the binder and
+could produce `Add(null, null)` for a dictionary with an integer key.
+The shared syntax rule requires both expressions. Both parsers now
+report `RAV1000` and retain the incomplete tree for editor recovery.
+All seven new cases previously parsed without a diagnostic.
+
+The .NET 11 C# reference, Raven parser hybrid and rebuilt parser hybrid
+matched 248 focused and 7,673 parity tests by name. All three rejected
+the original initializer at emission with two missing-expression errors.
+Both Raven assemblies passed IL verification. Native neoCLR was not run.
+
 ## Preserve destinations across nested enumeration (2026-12-28)
 
 Ten new .NET executions failed with invalid IL and one failed to update

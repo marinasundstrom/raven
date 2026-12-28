@@ -191,7 +191,11 @@ target typing and element conversions as ordinary collection elements.
 
 ## Dictionary expressions
 
-Write `key: value` to create a dictionary entry:
+Write `key: value` to create a dictionary entry. Both expressions are
+required, including in `...key: value` and comprehension selectors.
+A missing key or value produces `RAV1000` (expression expected).
+Use `Dictionary<int, int>()` for an empty .NET dictionary. The syntax
+`[:]` leaves both expressions missing.
 
 ```raven
 let byName = ["Ada": 10, "Lin": 12]

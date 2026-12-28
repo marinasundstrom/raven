@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Dictionary entries, keyed spreads and dictionary comprehensions now
+  report `RAV1000` for a missing key or value. Previously, `[:]` could
+  compile into an invalid call to `Add`.
+
 - Fixed invalid .NET code when nested spreads run in constructors,
   dictionary entries, comprehension selectors and assignment values.
   Calls with a spread now preserve writes to earlier `ref` arguments.

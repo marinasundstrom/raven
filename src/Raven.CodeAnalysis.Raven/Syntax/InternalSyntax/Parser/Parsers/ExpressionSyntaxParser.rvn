@@ -2196,10 +2196,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                     break
                 }
                 if (ConsumeToken(SyntaxKind.ColonToken, out let colonToken)) {
-                    let valueExpression = ExpressionSyntaxParser(self).ParseExpression()
-                    if (valueExpression is null) {
-                        break
-                    }
+                    let valueExpression = ParseDictionaryValue(spreadExpr)
                     element = DictionarySpreadElement(dotDotToken, spreadExpr, colonToken, valueExpression)
                 } else {
                     element = SpreadElement(dotDotToken, spreadExpr)
@@ -2210,10 +2207,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                     break
                 }
                 if (ConsumeToken(SyntaxKind.ColonToken, out let colonToken)) {
-                    let valueExpression = ExpressionSyntaxParser(self).ParseExpression()
-                    if (valueExpression is null) {
-                        break
-                    }
+                    let valueExpression = ParseDictionaryValue(keyOrExpression)
                     element = DictionaryElement(keyOrExpression, colonToken, valueExpression)
                 } else {
                     element = ExpressionElement(keyOrExpression)
@@ -2268,6 +2262,19 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
         return false
     }
 
+    private func ParseDictionaryValue(key: ExpressionSyntax) -> ExpressionSyntax {
+        if key is ExpressionSyntax.Missing {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetStartOfLastToken()))
+        }
+
+        let value = ExpressionSyntaxParser(self).ParseExpression()
+        if value is ExpressionSyntax.Missing {
+            AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.ExpressionExpected, GetSpanOfPeekedToken()))
+        }
+
+        return value
+    }
+
     private func ParseCollectionComprehensionElement() -> CollectionElementSyntax {
         let forKeyword = ReadToken()
         var bindingKeyword = Token(SyntaxKind.None)
@@ -2297,7 +2304,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
         ConsumeTokenOrMissing(SyntaxKind.FatArrowToken, out let fatArrowToken)
         let keyOrSelector = ExpressionSyntaxParser(self).ParseExpression()
         if (ConsumeToken(SyntaxKind.ColonToken, out let colonToken)) {
-            let valueSelector = ExpressionSyntaxParser(self).ParseExpression()
+            let valueSelector = ParseDictionaryValue(keyOrSelector)
             return DictionaryComprehensionElement(forKeyword, bindingKeyword, target, inKeyword, source, ifKeyword, condition, fatArrowToken, keyOrSelector, colonToken, valueSelector)
         }
         return CollectionComprehensionElement(forKeyword, bindingKeyword, target, inKeyword, source, ifKeyword, condition, fatArrowToken, keyOrSelector)

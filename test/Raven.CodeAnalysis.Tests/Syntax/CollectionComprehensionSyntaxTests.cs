@@ -6,6 +6,22 @@ namespace Raven.CodeAnalysis.Syntax.Tests;
 
 public class CollectionComprehensionSyntaxTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("[:]")]
+    [InlineData("[: 1]")]
+    [InlineData("[1:]")]
+    [InlineData("[...: 1]")]
+    [InlineData("[...1:]")]
+    [InlineData("[for x in xs => : x]")]
+    [InlineData("[for x in xs => x:]")]
+    public void DictionaryEntryRequiresKeyAndValue(string literal)
+    {
+        var tree = SyntaxTree.ParseText($"let values = {literal}");
+        Assert.Contains(tree.GetDiagnostics(), diagnostic => diagnostic.Descriptor == CompilerDiagnostics.ExpressionExpected);
+        Assert.Equal(literal, tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single().ToString());
+    }
+
     [Fact]
     public void SpreadFactories_UseSpreadPunctuation()
     {
