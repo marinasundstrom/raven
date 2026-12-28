@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda return inference (2026-12-28)
+
+`LambdaReturnInference.Prepare` checks the annotation and decides which
+return type, if any, can guide body binding. Initial binding and replay
+share a recursive check for open type parameters. Initial binding also
+looks up the parameter in the lambda scope so an enclosing generic
+parameter remains usable as context.
+
+`Select` combines the body type, collected returns and iterator inference
+with candidate delegate signatures. It classifies a result conversion
+once per candidate and keeps the concrete target's async builder.
+The block binder still applies the final conversion, checks captures
+and publishes the selected function.
+
+The C# seed reported `RAV1503` for an async callback returning an integer
+when the overload taking `Func<Task<string>>` preceded the overload taking
+`Func<Task<int>>`. The opposite order passed. Selection now compares the
+awaited result before choosing a task delegate. The two regression cases
+check diagnostics and the inferred lambda return type.
+
+The .NET 11 C# reference, hybrid and rebuilt hybrid matched by name on
+1,005 focused tests and 7,679 parity cases. Both hybrid hosts called
+Raven for preparation and selection, and both Raven images passed IL
+verification. The focused run included neoCLR semantic tests using host
+references. It did not execute a native neoCLR runtime.
+
 ## Port lambda candidate filtering and receiver inference (2026-12-28)
 
 `LambdaCandidates` filters overloads, collects contextual delegate types

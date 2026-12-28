@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a spurious `RAV1503` on async lambdas when an incompatible
+  `Task<T>` overload appeared before one matching the lambda result.
 - Fixed lambda parameter inference in piped calls to overloaded functions
   with expanded variadic arguments. A valid call could report `RAV2200`
   even though its direct equivalent compiled.

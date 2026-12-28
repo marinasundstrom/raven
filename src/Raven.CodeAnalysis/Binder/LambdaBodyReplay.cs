@@ -153,14 +153,31 @@ internal static class LambdaBodyReplay
         _ => null
     };
 
-    internal static bool ContainsTypeParameter(TypeSymbol type) => type switch
+    // During initial binding an enclosing type parameter already supplies context.
+    // Replay has no lexical scope and must treat every type parameter as open.
+    internal static bool ContainsTypeParameter(TypeSymbol type, FunctionExpressionBinder? scope = null)
     {
-        TypeParameterSymbol => true,
-        NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty => named.TypeArguments.Any(ContainsTypeParameter),
-        ArrayTypeSymbol array => ContainsTypeParameter(array.ElementType),
-        RefTypeSymbol reference => ContainsTypeParameter(reference.ElementType),
-        NullableTypeSymbol nullable => ContainsTypeParameter(nullable.UnderlyingType),
-        TupleTypeSymbol tuple => tuple.TupleElements.Any(e => ContainsTypeParameter(e.Type)),
-        _ => false
-    };
+        switch (type)
+        {
+            case TypeParameterSymbol parameter:
+                return scope is null || !SymbolEqualityComparer.Default.Equals(scope.LookupType(parameter.Name), parameter);
+            case NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty:
+                foreach (var argument in named.TypeArguments)
+                    if (ContainsTypeParameter(argument, scope))
+                        return true;
+                break;
+            case ArrayTypeSymbol array:
+                return ContainsTypeParameter(array.ElementType, scope);
+            case RefTypeSymbol reference:
+                return ContainsTypeParameter(reference.ElementType, scope);
+            case NullableTypeSymbol nullable:
+                return ContainsTypeParameter(nullable.UnderlyingType, scope);
+            case TupleTypeSymbol tuple:
+                foreach (var element in tuple.TupleElements)
+                    if (ContainsTypeParameter(element.Type, scope))
+                        return true;
+                break;
+        }
+        return false;
+    }
 }

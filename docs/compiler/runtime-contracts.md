@@ -117,6 +117,15 @@
 > the portable adapter selects original, lowered or synthesized nodes
 > through the semantic model. The model itself has no emission interface.
 
+> **Lambda return inference.** Before binding the body, distinguish type
+> parameters visible in the lambda scope from method results still being
+> inferred. Keep value-returning callbacks eligible when a completion-only
+> overload supplies the first hint. For an async body, compare the inferred
+> result with each delegate's awaited result. Prefer an identity conversion
+> over an earlier incompatible or less specific hint. Open generic results
+> remain eligible for inference. A concrete contextual task type determines
+> the async builder. Iterator bodies use their sequence type instead.
+
 > **Lambda candidate selection.** Count the implicit source exactly once.
 > For a non-extension pipe, the source occupies parameter zero and the
 > first written argument maps to parameter one. For an implicit extension

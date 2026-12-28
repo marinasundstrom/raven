@@ -165,13 +165,41 @@ internal static class LambdaBodyReplay {
         ParenthesizedFunctionExpressionSyntax group => group.ReturnType?.Type
     }
 
-    internal static func ContainsTypeParameter(type: TypeSymbol) -> bool => type match {
-        TypeParameterSymbol => true
-        NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty => named.TypeArguments.Any(ContainsTypeParameter)
-        ArrayTypeSymbol array => ContainsTypeParameter(array.ElementType)
-        RefTypeSymbol reference => ContainsTypeParameter(reference.ElementType)
-        NullableTypeSymbol nullable => ContainsTypeParameter(nullable.UnderlyingType)
-        TupleTypeSymbol tuple => tuple.TupleElements.Any(e => ContainsTypeParameter(e.Type))
-        _ => false
+    // During initial binding an enclosing type parameter already supplies context.
+    // Replay has no lexical scope and must treat every type parameter as open.
+    internal static func ContainsTypeParameter(type: TypeSymbol, scope: FunctionExpressionBinder? = null) -> bool {
+        match type {
+            TypeParameterSymbol parameter => {
+                let binder: FunctionExpressionBinder = scope else {
+                    return true
+                }
+                return !SymbolEqualityComparer.Default.Equals(binder.LookupType(parameter.Name), parameter)
+            }
+            NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty => {
+                for argument in named.TypeArguments {
+                    if ContainsTypeParameter(argument, scope) {
+                        return true
+                    }
+                }
+            }
+            ArrayTypeSymbol array => {
+                return ContainsTypeParameter(array.ElementType, scope)
+            }
+            RefTypeSymbol reference => {
+                return ContainsTypeParameter(reference.ElementType, scope)
+            }
+            NullableTypeSymbol nullable => {
+                return ContainsTypeParameter(nullable.UnderlyingType, scope)
+            }
+            TupleTypeSymbol tuple => {
+                for element in tuple.TupleElements {
+                    if ContainsTypeParameter(element.Type, scope) {
+                        return true
+                    }
+                }
+            }
+            _ => {}
+        }
+        return false
     }
 }

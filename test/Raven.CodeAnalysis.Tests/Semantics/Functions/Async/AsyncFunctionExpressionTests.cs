@@ -11,6 +11,31 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class AsyncFunctionExpressionTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int", "string")]
+    [InlineData("string", "int")]
+    public void DotNet_AsyncLambdaOverloadResultIsIndependentOfDeclarationOrder(string first, string second)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+            import System.Threading.Tasks.*
+            class C {
+                func Pick(callback: Func<Task<{{first}}>>) -> int => 1
+                func Pick(callback: Func<Task<{{second}}>>) -> int => 2
+                func M() -> int => Pick(async () => await Task.FromResult(42))
+            }
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.True(diagnostics.IsEmpty, string.Join(Environment.NewLine, diagnostics));
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().Single();
+        var lambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(syntax));
+        var result = Assert.IsAssignableFrom<NamedTypeSymbol>(lambda.ReturnType);
+        Assert.Equal(SpecialType.System_Threading_Tasks_Task_T, result.OriginalDefinition.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(result.TypeArguments).SpecialType);
+    }
+
     [Fact]
     public void AsyncLambda_WithInferredResult_DefaultsToTaskOfResult()
     {
