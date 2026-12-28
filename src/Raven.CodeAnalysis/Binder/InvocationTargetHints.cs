@@ -29,7 +29,7 @@ internal static class InvocationTargetHints
         return parameters.Length > 0 && parameters[^1].IsVarParams ? parameters.Length - 1 : -1;
     }
 
-    private static TypeSymbol Target(MethodSymbol method, int index, ArgumentSyntax argument, int count,
+    internal static TypeSymbol Target(MethodSymbol method, int index, ArgumentSyntax argument, int count,
         BoundExpression? receiver, TypeSymbol? pipe)
     {
         var type = InvocationTypeInference.ParameterType(method, index, receiver, pipe);

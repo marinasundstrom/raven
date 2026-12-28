@@ -276,7 +276,11 @@ because the bottom type converts to every type.
 > **Constructor inference.** Close the declaring type before selecting
 > a constructor. Use the original constructor signatures for inference,
 > including delegate inputs and results. Match argument labels through
-> the overload mapper. Compare type parameters by their declaring owner,
+> the overload mapper. When a non-generic type shares a name with an
+> open generic type, check explicit callbacks against the non-generic
+> constructor first. Use the named parameter's position and the delegate
+> element type for expanded callbacks, including during generic inference.
+> Compare type parameters by their declaring owner,
 > position and name, so a method parameter can close a constructor even
 > when its name matches the declaring type's placeholder. When argument
 > inference fails, normalize the target once for direct or union case

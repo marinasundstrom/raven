@@ -143,11 +143,16 @@ internal static class ConstructorInference
             if (argument.Type is not { } type || type.TypeKind == TypeKind.Error)
                 continue;
             var index = string.IsNullOrEmpty(argument.Name) ? i : OverloadArgumentMapper.FindParameterIndex(parameters, argument.Name);
+            if (index >= parameters.Length && parameters[^1].IsVarParams && argument.Expression is BoundFunctionExpression)
+                index = parameters.Length - 1;
             if (index < 0 || index >= parameters.Length)
                 return false;
-            var pattern = parameters[index].Type;
+            var parameter = parameters[index];
+            var pattern = parameter.Type;
             if (argument.Expression is BoundFunctionExpression lambda)
             {
+                if (parameter.IsVarParams && !argument.IsSpread)
+                    pattern = ParamsArgumentBinding.ElementType(pattern) ?? pattern;
                 if (!Function(variables, pattern, lambda, map))
                     return false;
             }

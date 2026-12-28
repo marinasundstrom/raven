@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -35,8 +36,11 @@ partial class BlockBinder : InvocationCalleeServices
     BoundExpression InvocationCalleeServices.InvokeCase(BoundUnionCaseExpression callee, InvocationExpressionSyntax syntax)
         => UnionInvocationBinding.Bind(this, callee, syntax);
 
-    BoundExpression? InvocationCalleeServices.Alternative(NamedTypeSymbol type, string name, InvocationExpressionSyntax syntax)
-        => HasExplicitFunctionExpressionArgument(syntax) && !HasApplicableExplicitFunctionConstructor(type, syntax) && TryBindInferredGenericConstructorAlternative(name, syntax, out var inferred) ? inferred : null;
+    IEnumerable<NamedTypeSymbol> InvocationCalleeServices.NamedTypes(string name)
+        => LookupNamedTypeCandidates(name);
+
+    bool InvocationCalleeServices.AcceptsAnnotation(TypeSymbol target, TypeSyntax annotation)
+        => IsAssignable(target, ResolveTypeSyntaxOrError(annotation), out _);
 
     BoundExpression InvocationCalleeServices.Dispatch(BoundExpression? receiver, string name, InvocationExpressionSyntax syntax)
         => DispatchInvocation(receiver, name, syntax);

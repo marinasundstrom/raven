@@ -26,7 +26,7 @@ internal static class InvocationTargetHints {
         return if last >= 0 && parameters[last].IsVarParams then last else -1
     }
 
-    private static func Target(method: MethodSymbol, index: int, argument: ArgumentSyntax, count: int,
+    internal static func Target(method: MethodSymbol, index: int, argument: ArgumentSyntax, count: int,
         receiver: BoundExpression?, pipe: TypeSymbol?) -> TypeSymbol {
         let type = InvocationTypeInference.ParameterType(method, index, receiver, pipe)
         if !method.Parameters[index].IsVarParams || argument.DotDotDotToken.Kind == SyntaxKind.DotDotDotToken {

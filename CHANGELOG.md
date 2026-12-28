@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Constructor calls with reordered named callbacks now keep an applicable
+  non-generic overload when a generic type shares its name. Expanded
+  `params` callbacks use the delegate element type during constructor inference.
+
 - Rebinding a generic call with an invalid type argument now preserves the
   constraint diagnostic without adding a spurious missing-overload error.
 

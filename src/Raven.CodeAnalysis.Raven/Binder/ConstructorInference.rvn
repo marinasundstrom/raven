@@ -165,12 +165,19 @@ internal static class ConstructorInference {
             if type.TypeKind == TypeKind.Error {
                 continue
             }
-            let index = if argument.Name is string name && name.Length > 0 then OverloadArgumentMapper.FindParameterIndex(parameters, name) else i
+            var index = if argument.Name is string name && name.Length > 0 then OverloadArgumentMapper.FindParameterIndex(parameters, name) else i
+            if index >= parameters.Length && parameters[parameters.Length - 1].IsVarParams && argument.Expression is BoundFunctionExpression {
+                index = parameters.Length - 1
+            }
             if index < 0 || index >= parameters.Length {
                 return false
             }
-            let pattern = parameters[index].Type
+            let parameter = parameters[index]
+            var pattern = parameter.Type
             if let lambda: BoundFunctionExpression = argument.Expression {
+                if parameter.IsVarParams && !argument.IsSpread {
+                    pattern = ParamsArgumentBinding.ElementType(pattern) ?? pattern
+                }
                 if !Function(variables, pattern, lambda, map) {
                     return false
                 }

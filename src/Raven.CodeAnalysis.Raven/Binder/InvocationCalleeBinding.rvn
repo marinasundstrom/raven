@@ -1,11 +1,12 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface InvocationCalleeServices : InvocationDispatchServices, InvocationOperandServices {
+internal interface InvocationCalleeServices : InvocationDispatchServices, InvocationOperandServices, ConstructorAccessibility {
     func Allocate(syntax: InvocationExpressionSyntax, array: ArrayTypeSyntax) -> BoundExpression
 
     func Member(access: MemberAccessExpressionSyntax) -> BoundExpression
@@ -22,7 +23,9 @@ internal interface InvocationCalleeServices : InvocationDispatchServices, Invoca
 
     func InvokeCase(callee: BoundUnionCaseExpression, syntax: InvocationExpressionSyntax) -> BoundExpression
 
-    func Alternative(type: NamedTypeSymbol, name: string, syntax: InvocationExpressionSyntax) -> BoundExpression?
+    func NamedTypes(name: string) -> IEnumerable<NamedTypeSymbol>
+
+    func AcceptsAnnotation(target: TypeSymbol, annotation: TypeSyntax) -> bool
 
     func Dispatch(receiver: BoundExpression?, name: string, syntax: InvocationExpressionSyntax) -> BoundExpression
 
@@ -158,7 +161,7 @@ internal static class InvocationCalleeBinding {
                 return MissingCase(host, id)
             }
             BoundTypeExpression { Type: NamedTypeSymbol type } => {
-                if let alternative: BoundExpression = host.Alternative(type, name, syntax) {
+                if let alternative: BoundExpression = ConstructorAlternative.Bind(host, type, name, syntax) {
                     return alternative
                 }
                 if type.TryGetUnionCase() == null {

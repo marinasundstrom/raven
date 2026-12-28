@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -6,7 +7,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface InvocationCalleeServices : InvocationDispatchServices, InvocationOperandServices
+internal interface InvocationCalleeServices : InvocationDispatchServices, InvocationOperandServices, ConstructorAccessibility
 {
     BoundExpression Allocate(InvocationExpressionSyntax syntax, ArrayTypeSyntax array);
     BoundExpression Member(MemberAccessExpressionSyntax access);
@@ -16,7 +17,8 @@ internal interface InvocationCalleeServices : InvocationDispatchServices, Invoca
     BoundExpression Identifier(IdentifierNameSyntax id);
     BoundUnionCaseExpression? ContextualCase(TypeSymbol target, IdentifierNameSyntax id);
     BoundExpression InvokeCase(BoundUnionCaseExpression callee, InvocationExpressionSyntax syntax);
-    BoundExpression? Alternative(NamedTypeSymbol type, string name, InvocationExpressionSyntax syntax);
+    IEnumerable<NamedTypeSymbol> NamedTypes(string name);
+    bool AcceptsAnnotation(TypeSymbol target, TypeSyntax annotation);
     BoundExpression Dispatch(BoundExpression? receiver, string name, InvocationExpressionSyntax syntax);
     BoundExpression Group(BoundMethodGroupExpression methodGroup, InvocationExpressionSyntax syntax);
     ImmutableArray<TypeSymbol> TypeArguments(GenericNameSyntax generic);
@@ -137,7 +139,7 @@ internal static class InvocationCalleeBinding
                     return host.InvokeCase(unionCase, syntax);
                 return MissingCase(host, id);
             case BoundTypeExpression { Type: NamedTypeSymbol type }:
-                if (host.Alternative(type, name, syntax) is BoundExpression alternative)
+                if (ConstructorAlternative.Bind(host, type, name, syntax) is BoundExpression alternative)
                     return alternative;
                 if (type.TryGetUnionCase() is null)
                     return host.Construct(type, syntax);

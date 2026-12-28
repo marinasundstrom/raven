@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Select constructors for explicit callbacks (2026-12-28)
+
+`ConstructorAlternative` checks whether a non-generic constructor accepts
+the call before looking for a generic type of the same name. The host
+supplies named type lookup and annotation conversion checks. The probe
+reads function parameters directly from syntax, keeps the candidate
+array when all signatures fit, and delays construction until inference
+identifies a unique type.
+
+The previous probe indexed constructor parameters by argument position.
+In a call such as `Apply(handler: func (id: int) => id, label: "test")`
+it checked the callback against the first parameter, `label`, and picked
+`Apply<int>` even though `Apply` matched. Both ports now use the same
+label and variadic target lookup as ordinary argument binding. Generic
+constructor inference also matches expanded callbacks against the
+delegate element type. The previous compiler failed three of six shared
+cases, choosing the generic type for both spellings of a reordered label
+and reporting RAV1501 for two callbacks requiring generic inference.
+
+On .NET 11 the C# reference, Raven replacement and re-emitted replacement
+passed identical sets of 603 focused tests (597 baseline and six new)
+and 7,698 parity tests. Both replacement assemblies passed IL verification
+and call checks for constructor binding, alternative selection, inference
+and target lookup. The reordered callback example printed `0` before
+the fix and `42` on all three updated builds. The existing RAV0403 warnings
+in address binding and invocation dispatch remain. The tests included
+neoCLR semantic checks without native neoCLR execution.
+
 ## Bind invocation targets (2026-12-28)
 
 `InvocationCalleeBinding` selects the call path for identifiers, explicit
