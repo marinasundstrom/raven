@@ -714,6 +714,31 @@ including failure cases. Keep an unverified platform or known difference
 visible until both runs agree. For any proposed rewrite, test the
 mapping through the compiler as well.
 
+### Experiment with generated BCL mappings after stabilization
+
+Use the neoCLR metadata reader to inventory the portable compiler's BCL
+dependencies against a pinned native library image. Compare them with .NET
+reference assemblies for the chosen framework. Reuse CLI bridge knowledge
+as hints and validation fixtures. A bridge representation can lose information.
+For example, the CLI profile recognizes `System.Character` as `System.Char`
+for special-type lookup while enabling grapheme semantics. Substituting a
+single UTF-16 code unit would require separate justification.
+
+Generate a report first. Match declaring type, member kind, generic arity
+and constraints, parameter modes, overload and return type. Flag ambiguous,
+missing and lossy matches. Review the intended behavior for each match and
+store approved mappings by symbol identity and signature. Generate both
+forwarding code and rewrite rules from those same decisions for comparison.
+Require explicit adapters for differences such as `Map.Find` returning
+`Optional<V>` versus `TryGetValue` returning a flag and writing an out value.
+Test absence separately from a present default value.
+
+On a BCL update, regenerate and diff the inventory. Invalidate changed
+signatures and fail validation for any consumed API without an approved
+mapping. Run shared behavior tests even when signatures are unchanged.
+Keep the generator outside the portable compiler and verify that the
+bootstrap seed can consume its outputs without a generation cycle.
+
 ### Share analysis and specialize code generation
 
 After the .NET self-rebuild, review the dependency inventory for lexing,
