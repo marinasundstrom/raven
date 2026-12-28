@@ -143,6 +143,14 @@
 > of `CollectionBuilderDiscovery.Find` in the Raven binder. The native
 > neoCLR reference-null operation remains restricted to references.
 
+> **Choosing an update strategy.** The target supplies the record clone
+> name. Both binders use the same strategy order for source and imported
+> members. When considering `Update` or `With`, check the visibility of the
+> member and its getter without reporting a diagnostic for a discarded
+> candidate. Map parameters to the same member symbols used by lowering.
+> Only the selected method can read omitted values. The shared binder
+> delegates overload resolution for individual `WithX` calls to the host.
+
 > **Copy updates.** `with` entries bind replacement values against the
 > selected instance member types. Only strategies that write to a copy
 > require writable fields or accessible setters. This includes record

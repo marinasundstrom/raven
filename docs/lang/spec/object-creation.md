@@ -239,7 +239,18 @@ order, even for a single assignment. It uses the first applicable strategy.
    constructor. This path writes the assigned members on the copy, so properties
    need accessible setters or `init` accessors and fields must be writable.
 
-Missing `WithX` methods do not cause diagnostics when a copy strategy applies.
+The same rules apply to imported methods. For `Update` and `With`, Raven
+looks for a readable instance member by capitalizing the first letter
+of each parameter name, then tries the original spelling. For example,
+both `number` and `Number` can identify the property `Number`. Each member
+can supply only one parameter, and every explicit update must be used.
+A property needs an accessible getter to participate in this mapping.
+
+These two conventions take parameters by value. Raven skips generic
+`Update`, `With` and `Clone` methods that would require type arguments.
+An inapplicable convention does not prevent Raven from trying the next
+strategy. Missing `WithX` methods do not cause diagnostics when a copy
+strategy applies.
 
 Record cloning precedes all of these conventions. If no strategy applies,
 Raven reports `RAV0240` because the type does not support `with`.

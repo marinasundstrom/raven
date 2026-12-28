@@ -12,6 +12,11 @@ public sealed class ValueWithInteropTests
     [InlineData("func With(number: int) -> Item => Item(number + 20)", 22)]
     [InlineData("func WithNumber(number: int) -> Item => Item(number + 30)", 32)]
     [InlineData("func Update(number: int) -> Item => Item(number + 10)\n    func WithNumber(number: int) -> Item => Item(number + 30)", 12)]
+    [InlineData("func Update(Number: int) -> Item => Item(Number + 10)", 12)]
+    [InlineData("private val Hidden: int => 7\n    func Update(number: int, hidden: int) -> Item => Item(number + hidden + 10)\n    func Clone() -> Item => Item(Number)", 2)]
+    [InlineData("var Hidden: int { private get; set; }\n    func Update(number: int, hidden: int) -> Item => Item(number + hidden + 10)\n    func Clone() -> Item => Item(Number)", 2)]
+    [InlineData("func Update<T>(number: int) -> Item => Item(number + 10)\n    func Clone() -> Item => Item(Number)", 2)]
+    [InlineData("func Clone<T>() -> Item => Item(Number + 10)\n    init(other: Item) : self(other.Number) { }", 2)]
     [InlineData("func Clone() -> Item => Item(Number)", 2)]
     [InlineData("init(other: Item) : self(other.Number) { }", 2)]
     public void DotNet_WithConventionUsesFirstApplicableStrategy(string members, int expected)
@@ -35,6 +40,46 @@ public sealed class ValueWithInteropTests
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
         Assert.Equal(100 + expected, loaded.Assembly.GetType("Probe", true)!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Fact]
+    public void DotNet_ImportedWithUsesReplacementAndPreservesOmittedMember()
+    {
+        var references = TestMetadataReferences.Default;
+        var producer = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("WithProducer",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
+                public sealed class Item(int number, int tag)
+                {
+                    public int Number { get; } = number;
+                    public int Tag { get; } = tag;
+                    public Item With(int tag, int number) => new(number + 10, tag);
+                }
+                """)],
+            references.OfType<PortableExecutableReference>()
+                .Select(reference => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(reference.FilePath!)),
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        using var producerImage = new MemoryStream();
+        var result = producer.Emit(producerImage);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var consumer = Compilation.Create("WithConsumer", [SyntaxTree.ParseText("""
+            public static class Probe {
+                static func Run() -> int {
+                    let original = Item(1, 7)
+                    let changed = original with { Number = 2 }
+                    let both = original with { Number = 3, Tag = 9 }
+                    return (changed.Number * 10 + changed.Tag) * 1000 + both.Number * 10 + both.Tag
+                }
+            }
+            """)], [.. references, MetadataReference.CreateFromImage(producerImage.ToArray())],
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = consumer.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(producerImage, references);
+        image.Position = 0;
+        var assembly = AssemblyLoadContext.GetLoadContext(loaded.Assembly)!.LoadFromStream(image);
+        Assert.Equal(127139, assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
     }
 
     [Theory]

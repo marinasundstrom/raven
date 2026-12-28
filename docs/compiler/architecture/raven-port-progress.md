@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port `with` strategy selection (2026-12-28)
+
+`WithExpressionBinding` completes the path from bound entries to a value
+copy, record clone, update method, member calls or ordinary clone and
+copy constructor. The block binder supplies lookup, target clone naming,
+accessibility, conversions and overload resolution. Both implementations
+use a readonly struct and materialize the bound assignment array only
+for the selected strategy. A single replacement needs no dictionary.
+
+Four .NET execution tests exposed missing support for imported `With`,
+an exact parameter spelling rejected by camel-case normalization, a
+spurious visibility diagnostic and a private getter called at runtime.
+The binder now probes readable members without diagnostics, checks the
+getter and matches replacements by symbol as lowering does. The imported
+case also covers two replacements in a different order from the parameters.
+Two further tests exercise fallback from open generic methods.
+
+The .NET 11 reference, hybrid and rebuilt hybrid matched by name on
+123 focused tests and 7,679 parity cases. Both Raven images passed IL
+verification. Host calls reached Raven strategy selection and then Raven
+copy validation. The three neoCLR cases checked binding with host references.
+Native execution remains unverified.
+
 ## Port `with` assignment binding (2026-12-28)
 
 `WithAssignmentBinding` shares instance member selection and expression

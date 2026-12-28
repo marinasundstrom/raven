@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `with` method selection for imported `With` methods and parameters
+  named exactly like their properties. Inaccessible getters and open generic
+  update or clone methods no longer prevent a valid fallback.
 - Fixed `with` expressions that allowed writes to readonly fields or
   properties without an accessible setter on record clones. A replacement
   expression can no longer write an unrelated object's init-only property.
