@@ -174,6 +174,41 @@ public sealed class CollectionExpressionBindingTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnumerableTargetUsesTheClassifiedArrayOnce(bool union)
+    {
+        var services = new Services { HasAdd = false, ArrayConversion = new Conversion(isImplicit: true, isReference: true) };
+        var target = services.EnumerableTarget();
+        TypeSymbol expected = target;
+        if (union)
+        {
+            var carrier = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Struct);
+            Set(carrier, "get_IsUnion", true);
+            Set(carrier, "get_MemberTypes", ImmutableArray.Create<TypeSymbol>(target, target));
+            expected = carrier;
+        }
+
+        services.Inputs.Enqueue(services.Item);
+        services.Inputs.Enqueue(Vector(services.Key, 2));
+        var result = Bind(services, "first, ...more", expected);
+        Assert.Same(target, result.Type);
+        Assert.Equal(1, services.Classifications);
+        Assert.Equal([(services.Key, services.Item)], services.CheckedSpread);
+        Assert.Empty(services.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnionRejectsMissingAndExplicitArrayConversions(bool exists)
+    {
+        var services = new Services { HasAdd = false, ArrayConversion = exists ? new Conversion(isImplicit: false, isReference: true) : Conversion.None };
+        Assert.Null(CollectionExpressionBinding.UniqueTarget(services, [services.EnumerableTarget()], false));
+        Assert.Equal(1, services.Classifications);
+    }
+
     [Fact]
     public void InaccessibleFactoryDoesNotParticipateInOverloadResolution()
     {
@@ -413,9 +448,38 @@ public sealed class CollectionExpressionBindingTests
             return new CollectionFactory(builder, "Create");
         }
 
-        public bool AcceptsArray(NamedTypeSymbol target) => false;
+        public Conversion ArrayConversion { get; init; }
+        public int Classifications { get; private set; }
+        private TypeSymbol? _classifiedArray;
+
+        public NamedTypeSymbol EnumerableTarget()
+        {
+            Set(Provider, "get_IsUnion", false);
+            Set(Provider, "GetMembers", ImmutableArray<Symbol>.Empty);
+            Set(Provider, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+            Set(Provider, "get_TypeArguments", ImmutableArray.Create(Item));
+            return Provider;
+        }
+
+        public Conversion ClassifyArray(TypeSymbol array, NamedTypeSymbol target)
+        {
+            Assert.Same(Provider, target);
+            Assert.Same(Item, Assert.IsAssignableFrom<ArrayTypeSymbol>(array).ElementType);
+            Classifications++;
+            _classifiedArray = array;
+            return ArrayConversion;
+        }
+
         public BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax) => expression;
-        public BoundExpression? BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes) => null;
+
+        public BoundExpression ApplyArray(BoundCollectionExpression array, NamedTypeSymbol target, Conversion conversion, SyntaxNode syntax)
+        {
+            Assert.Same(_classifiedArray, array.Type);
+            Assert.Equal(ArrayConversion, conversion);
+            Assert.Collection(array.Elements, first => Assert.Same(Item, first.Type), spread => Assert.IsType<BoundSpreadElement>(spread));
+            return new BoundTypeExpression(target);
+        }
+
         public BoundExpression ConvertItem(BoundExpression item, TypeSymbol target, SyntaxNode node, SyntaxNode? diagnosticSite) => item;
         public void ValidateSpread(TypeSymbol source, TypeSymbol target, SyntaxNode syntax) => CheckedSpread.Add((source, target));
         public int? KnownLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax) => (int?)CollectionLength.Measure(this, elements);

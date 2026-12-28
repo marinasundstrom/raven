@@ -16,11 +16,11 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
 
     func SpanItem(target: TypeSymbol?) -> TypeSymbol?
 
-    func AcceptsArray(target: NamedTypeSymbol) -> bool
+    func ClassifyArray(array: TypeSymbol, target: NamedTypeSymbol) -> Conversion
 
     func ConvertUnion(expression: BoundExpression, target: TypeSymbol, syntax: SyntaxNode) -> BoundExpression
 
-    func BindEnumerable(syntax: SyntaxNode, target: NamedTypeSymbol, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression?
+    func ApplyArray(array: BoundCollectionExpression, target: NamedTypeSymbol, conversion: Conversion, syntax: SyntaxNode) -> BoundExpression
 
     func ConvertItem(item: BoundExpression, target: TypeSymbol, node: SyntaxNode, diagnosticSite: SyntaxNode?) -> BoundExpression
 
@@ -33,7 +33,9 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
     func InvalidCollection(syntax: SyntaxNode, invalidArray: TypeSymbol?) -> BoundExpression
 }
 
-internal readonly record struct CollectionTarget(Type: TypeSymbol, Factory: CollectionFactory?)
+internal readonly record struct EnumerableConversion(Item: TypeSymbol, Array: TypeSymbol, Conversion: Conversion)
+
+internal readonly record struct CollectionTarget(Type: TypeSymbol, Factory: CollectionFactory?, Enumerable: EnumerableConversion?)
 
 internal static class CollectionExpressionBinding {
     internal static func Bind(services: CollectionBuilderServices, diagnostics: DiagnosticBag,
@@ -81,6 +83,7 @@ internal static class CollectionExpressionBinding {
                 continue
             }
             var factory: CollectionFactory? = null
+            var enumerable: EnumerableConversion? = null
             if dictionary {
                 let keyed: NamedTypeSymbol = type else {
                     continue
@@ -90,8 +93,11 @@ internal static class CollectionExpressionBinding {
                 }
             } else if let named: NamedTypeSymbol = type {
                 factory = services.FindBuilder(named)
-                if factory is null && (FindItem(named) is null || !HasConstructor(named)) && !services.AcceptsArray(named) {
-                    continue
+                if factory is null && (FindItem(named) is null || !HasConstructor(named)) {
+                    enumerable = ResolveEnumerable(services, named)
+                    if enumerable is null {
+                        continue
+                    }
                 }
             } else if type is not ArrayTypeSymbol { IsSZArray: true } {
                 continue
@@ -102,10 +108,20 @@ internal static class CollectionExpressionBinding {
                     return null
                 }
             } else {
-                selected = CollectionTarget(type, factory)
+                selected = CollectionTarget(type, factory, enumerable)
             }
         }
         return selected
+    }
+
+    private static func ResolveEnumerable(services: CollectionExpressionServices, target: NamedTypeSymbol) -> EnumerableConversion? {
+        let item: TypeSymbol = CollectionElementInference.EnumerableElement(target) else {
+            return null
+        }
+
+        let array = services.ArrayType(item)
+        let conversion = services.ClassifyArray(array, target)
+        return if conversion.Exists && conversion.IsImplicit then EnumerableConversion(item, array, conversion) else null
     }
 
     private static func FindItem(type: NamedTypeSymbol) -> TypeSymbol? {
@@ -216,8 +232,11 @@ internal static class CollectionExpressionBinding {
                 if services.LookupAdd(collection, 1) is MethodSymbol add && HasConstructor(collection) {
                     return BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add)
                 }
-                if let enumerable: BoundExpression = services.BindEnumerable(syntax, collection, expressions, nodes) {
-                    return enumerable
+                let cached: EnumerableConversion? = if object.ReferenceEquals(selected?.Type, collection) then selected?.Enumerable else null
+                if let enumerable: EnumerableConversion = cached ?? ResolveEnumerable(services, collection) {
+                    let items = ConvertItems(services, expressions, nodes, enumerable.Item, syntax)
+                    let values = BoundCollectionExpression(enumerable.Array, items)
+                    return services.ApplyArray(values, collection, enumerable.Conversion, syntax)
                 }
             }
         }

@@ -6793,13 +6793,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return inferred is not null;
     }
 
-    private bool TryGetIEnumerableElementType(NamedTypeSymbol targetType, out TypeSymbol elementType)
-    {
-        var item = CollectionElementInference.EnumerableElement(targetType);
-        elementType = item ?? Compilation.ErrorTypeSymbol;
-        return item is not null;
-    }
-
     private bool IsStaticFunctionBody
     {
         get

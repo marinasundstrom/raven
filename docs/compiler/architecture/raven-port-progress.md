@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port enumerable collection binding (2026-12-28)
+
+`CollectionExpressionBinding` now resolves the enumerable element,
+builds the array expression and requests the conversion from the host.
+The C# and Raven implementations use the same array type for classification
+and application. For an exact union target, `CollectionTarget` carries
+the successful conversion into binding, eliminating the second interface
+walk, array construction and conversion lookup. Nothing is cached across
+literals.
+
+Shared tests check direct and union targets with a spread, count
+classifications and verify array identity. Union selection rejects
+both missing and explicit-only conversions.
+
+On .NET 11 the C# reference, hybrid and rebuilt hybrid matched by
+name on 294 focused tests and 7,692 parity cases. Both Raven images
+passed IL verification and call checks for enumerable resolution and
+conversion application. Native neoCLR execution was not tested.
+
 ## Port collection factory selection (2026-12-28)
 
 `CollectionBuilderBinding.Build` filters accessible static factory
@@ -33,10 +52,6 @@ On .NET 11 the C# reference, hybrid and rebuilt hybrid passed the
 same 290 focused tests and 7,688 parity cases by name. Both Raven
 images passed IL verification and call checks for builder discovery
 and factory selection. Native neoCLR execution was not tested.
-
-When porting `BindEnumerable`, check whether it can reuse the array
-conversion classified by `AcceptsArray` for the selected union member.
-Cover implicit and rejected conversions before sharing that result.
 
 ## Port map expression construction (2026-12-28)
 

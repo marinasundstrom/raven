@@ -76,6 +76,13 @@ because the bottom type converts to every type.
 > builder when the type supports construction and `Add`. Only accessible
 > static factory methods participate in overload resolution.
 
+> **Enumerable collection targets.** For a nonempty item literal,
+> try the factory and constructor with `Add` before the enumerable
+> fallback. The fallback needs an element type and an implicit
+> conversion from its array to the target. For a selected union member,
+> reuse the array type and conversion together when the target is
+> unchanged. Convert items and validate spreads before applying it.
+
 > **Expanded collection builders (.NET only).** Ordinary literals normally
 > bind to a factory call. For expanded `params` collections that reach
 > emission without a factory call, use compiler symbols to discover the

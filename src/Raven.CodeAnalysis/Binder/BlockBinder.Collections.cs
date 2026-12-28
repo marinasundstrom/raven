@@ -27,13 +27,11 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
     CollectionFactory? CollectionBuilderServices.FindBuilder(NamedTypeSymbol target)
         => CollectionBuilderDiscovery.Find(this, target);
 
-    bool CollectionExpressionServices.AcceptsArray(NamedTypeSymbol target)
-    {
-        if (!TryGetIEnumerableElementType(target, out var item))
-            return false;
-        var conversion = Compilation.ClassifyConversion(Compilation.CreateArrayTypeSymbol(item), target);
-        return conversion.Exists && conversion.IsImplicit;
-    }
+    Conversion CollectionExpressionServices.ClassifyArray(TypeSymbol array, NamedTypeSymbol target)
+        => Compilation.ClassifyConversion(array, target);
+
+    BoundExpression CollectionExpressionServices.ApplyArray(BoundCollectionExpression array, NamedTypeSymbol target, Conversion conversion, SyntaxNode syntax)
+        => ApplyConversion(array, target, conversion, syntax);
 
     (string Exposed, string Implementation) CollectionDefaultServices.ItemDefaults => Compilation.DefaultItemCollectionTypes;
 
@@ -113,21 +111,6 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
 
         ReportMemberUseDiagnostics(method, syntax.GetLocation());
         return invocation;
-    }
-
-    BoundExpression? CollectionExpressionServices.BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target,
-        IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
-    {
-        if (!TryGetIEnumerableElementType(target, out var item))
-            return null;
-
-        var array = Compilation.CreateArrayTypeSymbol(item);
-        var conversion = Compilation.ClassifyConversion(array, target);
-        if (!conversion.Exists || !conversion.IsImplicit)
-            return null;
-
-        var converted = CollectionExpressionBinding.ConvertItems(this, elements, nodes, item, syntax);
-        return ApplyConversion(new BoundCollectionExpression(array, converted), target, conversion, syntax);
     }
 
     BoundExpression CollectionExpressionServices.ConvertItem(BoundExpression item, TypeSymbol target, SyntaxNode node, SyntaxNode? diagnosticSite)

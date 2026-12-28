@@ -13,9 +13,9 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices
     LocalSymbol MapTemporary(string name, BoundExpression value, SyntaxNode syntax);
     BoundExpression InvalidMapElement(CollectionElementSyntax element, NamedTypeSymbol target);
     TypeSymbol? SpanItem(TypeSymbol? target);
-    bool AcceptsArray(NamedTypeSymbol target);
+    Conversion ClassifyArray(TypeSymbol array, NamedTypeSymbol target);
     BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax);
-    BoundExpression? BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
+    BoundExpression ApplyArray(BoundCollectionExpression array, NamedTypeSymbol target, Conversion conversion, SyntaxNode syntax);
     BoundExpression ConvertItem(BoundExpression item, TypeSymbol target, SyntaxNode node, SyntaxNode? diagnosticSite);
     void ValidateSpread(TypeSymbol source, TypeSymbol target, SyntaxNode syntax);
     int? KnownLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax);
@@ -23,7 +23,9 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices
     BoundExpression InvalidCollection(SyntaxNode syntax, TypeSymbol? invalidArray);
 }
 
-internal readonly record struct CollectionTarget(TypeSymbol Type, CollectionFactory? Factory);
+internal readonly record struct EnumerableConversion(TypeSymbol Item, TypeSymbol Array, Conversion Conversion);
+
+internal readonly record struct CollectionTarget(TypeSymbol Type, CollectionFactory? Factory, EnumerableConversion? Enumerable);
 
 internal static class CollectionExpressionBinding
 {
@@ -68,6 +70,7 @@ internal static class CollectionExpressionBinding
             if (ReferenceEquals(selected?.Type, type))
                 continue;
             CollectionFactory? factory = null;
+            EnumerableConversion? enumerable = null;
             if (dictionary)
             {
                 if (type is not NamedTypeSymbol keyed || !DictionaryExpressionBinding.IsCandidate(keyed))
@@ -76,18 +79,32 @@ internal static class CollectionExpressionBinding
             else if (type is NamedTypeSymbol named)
             {
                 factory = services.FindBuilder(named);
-                if (factory is null && (FindItem(named) is null || !HasConstructor(named)) && !services.AcceptsArray(named))
-                    continue;
+                if (factory is null && (FindItem(named) is null || !HasConstructor(named)))
+                {
+                    enumerable = ResolveEnumerable(services, named);
+                    if (enumerable is null)
+                        continue;
+                }
             }
             else if (type is not ArrayTypeSymbol { IsSZArray: true })
                 continue;
 
             if (selected is not { } previous)
-                selected = new CollectionTarget(type, factory);
+                selected = new CollectionTarget(type, factory, enumerable);
             else if (!SymbolEqualityComparer.Default.Equals(previous.Type, type))
                 return null;
         }
         return selected;
+    }
+
+    private static EnumerableConversion? ResolveEnumerable(CollectionExpressionServices services, NamedTypeSymbol target)
+    {
+        if (CollectionElementInference.EnumerableElement(target) is not { } item)
+            return null;
+
+        var array = services.ArrayType(item);
+        var conversion = services.ClassifyArray(array, target);
+        return conversion.Exists && conversion.IsImplicit ? new EnumerableConversion(item, array, conversion) : null;
     }
 
     private static TypeSymbol? FindItem(NamedTypeSymbol type)
@@ -186,8 +203,13 @@ internal static class CollectionExpressionBinding
             {
                 if (services.LookupAdd(collection, 1) is { } add && HasConstructor(collection))
                     return new BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add);
-                if (services.BindEnumerable(syntax, collection, expressions, nodes) is { } enumerable)
-                    return enumerable;
+                var cached = ReferenceEquals(selected?.Type, collection) ? selected?.Enumerable : null;
+                if ((cached ?? ResolveEnumerable(services, collection)) is { } enumerable)
+                {
+                    var items = ConvertItems(services, expressions, nodes, enumerable.Item, syntax);
+                    var values = new BoundCollectionExpression(enumerable.Array, items);
+                    return services.ApplyArray(values, collection, enumerable.Conversion, syntax);
+                }
             }
         }
 
