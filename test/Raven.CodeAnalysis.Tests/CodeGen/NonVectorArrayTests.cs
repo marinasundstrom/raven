@@ -6,6 +6,12 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
+// Runtime compilation discovers loaded assembly paths process-wide. The fixture
+// must not disappear between another test's reference discovery and metadata load.
+[CollectionDefinition("Temporary array assembly", DisableParallelization = true)]
+public sealed class TemporaryArrayAssemblyCollection { }
+
+[Collection("Temporary array assembly")]
 [Trait("Target", "DotNet")]
 public sealed class NonVectorArrayTests : IDisposable
 {
