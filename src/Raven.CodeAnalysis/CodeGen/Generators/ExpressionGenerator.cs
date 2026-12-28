@@ -377,10 +377,7 @@ internal partial class ExpressionGenerator : Generator
                     return EmitInfo.None;
 
                 EmitExpression(pointerMemberAccess.PointerReceiver);
-                ILGenerator.Emit(OpCodes.Ldflda, GetField(pField));
-
-                if (TryGetAsyncInvestigationFieldLabel(pField, out var pFieldLabel))
-                    EmitAsyncInvestigationAddressLogPreservingPointer(pFieldLabel);
+                ReceiverAddressEmission.EmitFieldAddress(this, pField);
 
                 return EmitInfo.ForAddress(pField);
 
@@ -399,9 +396,7 @@ internal partial class ExpressionGenerator : Generator
                 // Static fields are always directly addressable.
                 if (fieldAccess.Field.IsStatic)
                 {
-                    ILGenerator.Emit(OpCodes.Ldsflda, GetField(fieldAccess.Field));
-                    if (TryGetAsyncInvestigationFieldLabel(fieldAccess.Field, out var staticFieldLabel))
-                        EmitAsyncInvestigationAddressLogPreservingPointer(staticFieldLabel);
+                    ReceiverAddressEmission.EmitFieldAddress(this, fieldAccess.Field);
                     return EmitInfo.ForAddress(fieldAccess.Field);
                 }
 
@@ -409,13 +404,13 @@ internal partial class ExpressionGenerator : Generator
                 if (fieldAccess.Receiver is not null)
                 {
                     if (fieldAccess.Field.ContainingType?.IsReferenceType == true)
-                        EmitReferenceFieldReceiver(fieldAccess.Receiver, fieldAccess.Field);
-                    else if (!TryEmitValueTypeReceiverAddress(fieldAccess.Receiver, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType))
+                        ReceiverAddressEmission.EmitReferenceOwner(this, fieldAccess.Receiver, fieldAccess.Field);
+                    else if (!ReceiverAddressEmission.TryEmitValue(this, fieldAccess.Receiver, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType))
                     {
                         EmitExpression(fieldAccess.Receiver, emitAddress: fieldAccess.Field.ContainingType?.IsValueType == true);
 
                         if (fieldAccess.Field.ContainingType?.IsValueType == true)
-                            EmitValueTypeAddressIfNeeded(fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType);
+                            ReceiverAddressEmission.SpillValue(this, fieldAccess.Receiver.Type, fieldAccess.Field.ContainingType);
                     }
                 }
                 else
@@ -426,9 +421,7 @@ internal partial class ExpressionGenerator : Generator
                     ILGenerator.Emit(OpCodes.Ldarg_0);
                 }
 
-                ILGenerator.Emit(OpCodes.Ldflda, GetField(fieldAccess.Field));
-                if (TryGetAsyncInvestigationFieldLabel(fieldAccess.Field, out var fieldLabel))
-                    EmitAsyncInvestigationAddressLogPreservingPointer(fieldLabel);
+                ReceiverAddressEmission.EmitFieldAddress(this, fieldAccess.Field);
                 return EmitInfo.ForAddress(fieldAccess.Field);
 
             case BoundArrayAccessExpression arrayAccess:
@@ -1049,9 +1042,7 @@ internal partial class ExpressionGenerator : Generator
                 break;
 
             case FieldSymbol field when field.IsStatic:
-                ILGenerator.Emit(OpCodes.Ldsflda, GetField(field));
-                if (TryGetAsyncInvestigationFieldLabel(field, out var staticFieldLabel))
-                    EmitAsyncInvestigationAddressLogPreservingPointer(staticFieldLabel);
+                ReceiverAddressEmission.EmitFieldAddress(this, field);
                 break;
 
             case FieldSymbol field:
@@ -1065,13 +1056,13 @@ internal partial class ExpressionGenerator : Generator
                         ILGenerator.Emit(OpCodes.Ldarg_0);
                     }
                     else if (field.ContainingType?.IsReferenceType == true)
-                        EmitReferenceFieldReceiver(addressOf.Receiver, field);
-                    else if (!TryEmitValueTypeReceiverAddress(addressOf.Receiver, addressOf.Receiver.Type, field.ContainingType))
+                        ReceiverAddressEmission.EmitReferenceOwner(this, addressOf.Receiver, field);
+                    else if (!ReceiverAddressEmission.TryEmitValue(this, addressOf.Receiver, addressOf.Receiver.Type, field.ContainingType))
                     {
                         EmitExpression(addressOf.Receiver);
 
                         if (field.ContainingType?.IsValueType == true)
-                            EmitValueTypeAddressIfNeeded(addressOf.Receiver.Type, field.ContainingType);
+                            ReceiverAddressEmission.SpillValue(this, addressOf.Receiver.Type, field.ContainingType);
                     }
                 }
                 else
@@ -1082,9 +1073,7 @@ internal partial class ExpressionGenerator : Generator
                     ILGenerator.Emit(OpCodes.Ldarg_0);
                 }
 
-                ILGenerator.Emit(OpCodes.Ldflda, GetField(field));
-                if (TryGetAsyncInvestigationFieldLabel(field, out var fieldLabel))
-                    EmitAsyncInvestigationAddressLogPreservingPointer(fieldLabel);
+                ReceiverAddressEmission.EmitFieldAddress(this, field);
                 break;
 
             case TypeSymbol:
@@ -2849,38 +2838,34 @@ internal partial class ExpressionGenerator : Generator
                     {
                         if (fieldSymbol.IsStatic)
                         {
-                            ILGenerator.Emit(OpCodes.Ldsflda, GetField(fieldSymbol));
-                            if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var staticDefaultLabel))
-                                EmitAsyncInvestigationAddressLogPreservingPointer(staticDefaultLabel);
+                            ReceiverAddressEmission.EmitFieldAddress(this, fieldSymbol);
                         }
                         else
                         {
                             if (containingType?.IsReferenceType == true)
-                                EmitReferenceFieldReceiver(receiver, fieldSymbol);
-                            else if (!TryEmitValueTypeReceiverAddress(receiver, receiver?.Type, containingType))
+                                ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol);
+                            else if (!ReceiverAddressEmission.TryEmitValue(this, receiver, receiver?.Type, containingType))
                             {
                                 if (receiver is not null)
                                 {
                                     EmitExpression(receiver);
 
                                     if (fieldSymbol.ContainingType!.IsValueType)
-                                        EmitValueTypeAddressIfNeeded(receiver?.Type, fieldSymbol.ContainingType);
+                                        ReceiverAddressEmission.SpillValue(this, receiver?.Type, fieldSymbol.ContainingType);
 
                                     if (needsReceiverAddress)
-                                        EmitValueTypeAddressIfNeeded(containingType!);
+                                        ReceiverAddressEmission.SpillValue(this, containingType!);
                                 }
                                 else
                                 {
                                     ILGenerator.Emit(OpCodes.Ldarg_0);
 
                                     if (needsReceiverAddress)
-                                        EmitValueTypeAddressIfNeeded(containingType!);
+                                        ReceiverAddressEmission.SpillValue(this, containingType!);
                                 }
                             }
 
-                            ILGenerator.Emit(OpCodes.Ldflda, GetField(fieldSymbol));
-                            if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var defaultLabel))
-                                EmitAsyncInvestigationAddressLogPreservingPointer(defaultLabel);
+                            ReceiverAddressEmission.EmitFieldAddress(this, fieldSymbol);
                         }
 
                         ILGenerator.Emit(OpCodes.Initobj, ResolveClrType(fieldSymbol.Type));
@@ -2901,7 +2886,7 @@ internal partial class ExpressionGenerator : Generator
                     {
                         // Evaluate the receiver first, but leave an empty stack for RHS returns.
                         // Reload this same object after the RHS, even if it changes the receiver variable.
-                        EmitReferenceFieldReceiver(receiver, fieldSymbol);
+                        ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol);
                         cachedReceiverLocal = ILGenerator.DeclareLocal(ResolveClrType(containingType));
                         ILGenerator.Emit(OpCodes.Stloc, cachedReceiverLocal);
                     }
@@ -2925,25 +2910,25 @@ internal partial class ExpressionGenerator : Generator
                         }
                         else if (containingType?.IsReferenceType == true)
                         {
-                            EmitReferenceFieldReceiver(receiver, fieldSymbol);
+                            ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol);
                         }
                         else if (needsAddress)
                         {
-                            if (!TryEmitValueTypeReceiverAddress(receiver, receiver?.Type, containingType))
+                            if (!ReceiverAddressEmission.TryEmitValue(this, receiver, receiver?.Type, containingType))
                             {
                                 if (receiver is not null)
                                 {
                                     EmitExpression(receiver);
 
                                     if (needsReceiverAddress)
-                                        EmitValueTypeAddressIfNeeded(containingType!);
+                                        ReceiverAddressEmission.SpillValue(this, containingType!);
                                 }
                                 else
                                 {
                                     ILGenerator.Emit(OpCodes.Ldarg_0);
 
                                     if (needsReceiverAddress)
-                                        EmitValueTypeAddressIfNeeded(containingType!);
+                                        ReceiverAddressEmission.SpillValue(this, containingType!);
                                 }
                             }
                         }
@@ -2953,17 +2938,17 @@ internal partial class ExpressionGenerator : Generator
 
                             if (fieldSymbol.ContainingType!.IsValueType)
                             {
-                                EmitValueTypeAddressIfNeeded(receiver?.Type, fieldSymbol.ContainingType);
+                                ReceiverAddressEmission.SpillValue(this, receiver?.Type, fieldSymbol.ContainingType);
                             }
                             if (needsReceiverAddress)
-                                EmitValueTypeAddressIfNeeded(containingType!);
+                                ReceiverAddressEmission.SpillValue(this, containingType!);
                         }
                         else
                         {
                             ILGenerator.Emit(OpCodes.Ldarg_0);
 
                             if (needsReceiverAddress)
-                                EmitValueTypeAddressIfNeeded(containingType!);
+                                ReceiverAddressEmission.SpillValue(this, containingType!);
                         }
                     }
 
@@ -4128,14 +4113,14 @@ internal partial class ExpressionGenerator : Generator
 
                     if (receiverAlreadyLoaded)
                     {
-                        EmitValueTypeAddressIfNeeded(receiver?.Type ?? containingType, containingType);
+                        ReceiverAddressEmission.SpillValue(this, receiver?.Type ?? containingType, containingType);
                     }
-                    else if (!TryEmitInvocationReceiverAddress(receiver))
+                    else if (!ReceiverAddressEmission.TryEmit(this, receiver))
                     {
                         if (receiver is not null)
                         {
                             EmitExpression(receiver);
-                            EmitValueTypeAddressIfNeeded(receiver.Type, containingType);
+                            ReceiverAddressEmission.SpillValue(this, receiver.Type, containingType);
                         }
                         else
                         {
@@ -4145,7 +4130,7 @@ internal partial class ExpressionGenerator : Generator
                 }
                 else
                 {
-                    EmitReferenceFieldReceiver(receiver, fieldSymbol, receiverAlreadyLoaded);
+                    ReceiverAddressEmission.EmitReferenceOwner(this, receiver, fieldSymbol, receiverAlreadyLoaded);
                 }
 
                 if (fieldSymbol.IsConst)
@@ -4360,34 +4345,6 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Call, GetMethodInfo(propertySymbol.GetMethod));
     }
 
-    private void EmitReceiverIfNeeded(BoundExpression? receiver, Symbol symbol, bool receiverAlreadyLoaded)
-    {
-        if (receiverAlreadyLoaded)
-            return;
-
-        if (symbol.IsStatic)
-            return;
-
-        if (receiver is not null)
-        {
-            EmitPreservedValue(receiver);
-            return;
-        }
-
-        if (MethodSymbol.IsStatic)
-            throw new InvalidOperationException($"Instance member '{symbol.Name}' requires a receiver.");
-
-        ILGenerator.Emit(OpCodes.Ldarg_0);
-    }
-
-    private void EmitReferenceFieldReceiver(BoundExpression? receiver, FieldSymbol field, bool receiverAlreadyLoaded = false)
-    {
-        EmitReceiverIfNeeded(receiver, field, receiverAlreadyLoaded);
-        // CLI field instructions require an object reference, even when T has a class constraint.
-        if (!field.IsStatic && receiver?.Type is TypeParameterSymbol parameter)
-            ILGenerator.Emit(OpCodes.Box, Generator.InstantiateType(ResolveClrType(parameter)));
-    }
-
     // A constrained call needs the address before the arguments, and the prefix immediately before the call.
     private Type? EmitPropertyReceiver(BoundExpression? receiver, PropertySymbol property, bool receiverAlreadyLoaded)
     {
@@ -4401,12 +4358,12 @@ internal partial class ExpressionGenerator : Generator
             if (property.ContainingType!.TypeKind != TypeKind.Interface ||
                 (parameter.ConstraintKind & TypeParameterConstraintKind.ReferenceType) != 0)
             {
-                EmitReceiverIfNeeded(receiver, property, receiverAlreadyLoaded);
+                ReceiverAddressEmission.EmitReceiver(this, receiver, property, receiverAlreadyLoaded);
                 ILGenerator.Emit(OpCodes.Box, type);
                 return null;
             }
 
-            if (!receiverAlreadyLoaded && TryEmitInvocationReceiverAddress(receiver))
+            if (!receiverAlreadyLoaded && ReceiverAddressEmission.TryEmit(this, receiver))
                 return type;
 
             if (!receiverAlreadyLoaded)
@@ -4422,18 +4379,18 @@ internal partial class ExpressionGenerator : Generator
         {
             if (!receiverAlreadyLoaded)
             {
-                if (TryEmitInvocationReceiverAddress(receiver))
+                if (ReceiverAddressEmission.TryEmit(this, receiver))
                     return null;
                 if (receiver is null)
                     throw new InvalidOperationException($"Instance property '{property.Name}' requires a receiver.");
                 EmitPreservedValue(receiver);
             }
 
-            EmitValueTypeAddressIfNeeded(receiver?.Type, property.ContainingType);
+            ReceiverAddressEmission.SpillValue(this, receiver?.Type, property.ContainingType);
             return null;
         }
 
-        EmitReceiverIfNeeded(receiver, property, receiverAlreadyLoaded);
+        ReceiverAddressEmission.EmitReceiver(this, receiver, property, receiverAlreadyLoaded);
         return null;
     }
 
@@ -4496,206 +4453,6 @@ internal partial class ExpressionGenerator : Generator
     private bool ShouldDiscardCurrentResult(BoundExpression expression)
         => !_preserveResult && ReferenceEquals(expression, _expression);
 
-    private bool RequiresDefensiveReceiverCopy(FieldSymbol field, BoundExpression? owner)
-    {
-        if (field.IsConst)
-            return true;
-        if (!field.IsReadOnly)
-            return false;
-
-        var initializesOwner = SymbolEqualityComparer.Default.Equals(MethodSymbol.ContainingType, field.ContainingType);
-        return !(initializesOwner && (field.IsStatic
-            ? MethodSymbol.MethodKind == MethodKind.StaticConstructor
-            : MethodSymbol.MethodKind == MethodKind.Constructor && owner is null or BoundSelfExpression));
-    }
-
-    internal bool TryEmitValueTypeReceiverAddress(BoundExpression? receiver, TypeSymbol? runtimeType, TypeSymbol? declaredType = null)
-    {
-        var effectiveType = runtimeType ?? declaredType;
-
-        // A constrained call can mutate a struct even when T only has an interface
-        // constraint. Keep the writable alias instead of spilling its value to a copy.
-        if (effectiveType is TypeParameterSymbol &&
-            receiver is BoundParameterAccess { Parameter.RefKind: RefKind.Ref or RefKind.Out } parameter)
-        {
-            VariableAccessEmission.EmitParameterAddress(this, parameter.Parameter);
-            return true;
-        }
-
-        if (effectiveType is null || !effectiveType.IsValueType)
-            return false;
-
-        if (TryEmitInvocationReceiverAddress(receiver))
-            return true;
-
-        if (receiver is BoundDereferenceExpression dereference)
-        {
-            EmitExpression(dereference.Reference);
-            return true;
-        }
-
-        if (receiver is BoundMemberAccessExpression { Member: FieldSymbol fieldSymbol } member && !fieldSymbol.IsStatic &&
-            !RequiresDefensiveReceiverCopy(fieldSymbol, member.Receiver))
-        {
-            var containingType = fieldSymbol.ContainingType;
-
-            if (TryEmitValueTypeReceiverAddress(member.Receiver, member.Receiver?.Type, containingType))
-            {
-                ILGenerator.Emit(OpCodes.Ldflda, GetField(fieldSymbol));
-                if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var receiverLabel))
-                    EmitAsyncInvestigationAddressLogPreservingPointer(receiverLabel);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    internal bool TryEmitInvocationReceiverAddress(BoundExpression? receiver)
-    {
-        switch (receiver)
-        {
-            case null:
-                if (MethodSymbol.IsStatic)
-                    return false;
-
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-                return true;
-
-            case BoundSelfExpression or BoundBaseExpression:
-                if (MethodSymbol.IsStatic)
-                    return false;
-
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-                return true;
-
-            case BoundAddressOfExpression addressOf:
-                EmitAddressOfExpression(addressOf);
-                return true;
-
-            case BoundDereferenceExpression dereference:
-                EmitExpression(dereference.Reference);
-                return true;
-
-            case BoundLocalAccess localAccess:
-                {
-                    if (VariableAccessEmission.TryLoadCapture(this, localAccess.Local, address: true))
-                        return true;
-
-                    var local = GetLocal(localAccess.Local);
-                    if (local is null)
-                        return false;
-
-                    ILGenerator.Emit(OpCodes.Ldloca, local);
-                    return true;
-                }
-
-            case BoundParameterAccess parameterAccess:
-                {
-                    VariableAccessEmission.EmitParameterAddress(this, parameterAccess.Parameter);
-                    return true;
-                }
-
-            case BoundArrayAccessExpression arrayAccess:
-                ArrayAccessEmission.Address(this, arrayAccess);
-                return true;
-
-            case BoundFieldAccess fieldAccess:
-                return TryEmitInvocationReceiverAddress(new BoundMemberAccessExpression(
-                    fieldAccess.Receiver ?? new BoundSelfExpression(fieldAccess.Field.ContainingType!), fieldAccess.Field));
-
-            case BoundMemberAccessExpression memberAccess when memberAccess.Member is FieldSymbol fieldSymbol:
-                {
-                    if (RequiresDefensiveReceiverCopy(fieldSymbol, memberAccess.Receiver))
-                        return false;
-
-                    if (fieldSymbol.IsStatic)
-                    {
-                        ILGenerator.Emit(OpCodes.Ldsflda, GetField(fieldSymbol));
-                        if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var staticLabel))
-                            EmitAsyncInvestigationAddressLogPreservingPointer(staticLabel);
-                        return true;
-                    }
-
-                    // ldflda consumes an object reference for a class owner, but an
-                    // address for a value owner. Taking a class local's address here
-                    // addresses the reference slot rather than the object's field.
-                    if (fieldSymbol.ContainingType?.IsValueType == false && memberAccess.Receiver is not null)
-                        EmitReferenceFieldReceiver(memberAccess.Receiver, fieldSymbol);
-                    else if (!TryEmitInvocationReceiverAddress(memberAccess.Receiver))
-                        return false;
-
-                    ILGenerator.Emit(OpCodes.Ldflda, GetField(fieldSymbol));
-                    if (TryGetAsyncInvestigationFieldLabel(fieldSymbol, out var instanceLabel))
-                        EmitAsyncInvestigationAddressLogPreservingPointer(instanceLabel);
-                    return true;
-                }
-        }
-
-        return false;
-    }
-
-    private bool CanReEmitInvocationReceiverAddress(BoundExpression? receiver)
-    {
-        switch (receiver)
-        {
-            case null:
-                return !MethodSymbol.IsStatic;
-
-            case BoundSelfExpression or BoundBaseExpression:
-                return !MethodSymbol.IsStatic;
-
-            case BoundAddressOfExpression addressOf:
-                return CanReEmitInvocationReceiverAddress(addressOf.Receiver);
-
-            case BoundDereferenceExpression dereference:
-                return CanReEmitInvocationReceiverAddress(dereference.Reference);
-
-            case BoundLocalAccess localAccess:
-                if (MethodBodyGenerator.GetCapturedField(localAccess.Local) is not null)
-                    return true;
-
-                return GetLocal(localAccess.Local) is not null;
-
-            case BoundParameterAccess parameterAccess:
-                return true;
-
-            case BoundFieldAccess fieldAccess:
-                return fieldAccess.Field.IsStatic || CanReEmitInvocationReceiverAddress(fieldAccess.Receiver);
-
-            case BoundMemberAccessExpression memberAccess when memberAccess.Member is FieldSymbol fieldSymbol:
-                if (fieldSymbol.IsStatic)
-                    return true;
-
-                return CanReEmitInvocationReceiverAddress(memberAccess.Receiver);
-
-            default:
-                return false;
-        }
-    }
-
-    private void EmitValueTypeAddressIfNeeded(TypeSymbol? runtimeType, TypeSymbol? declaredType = null)
-    {
-        runtimeType ??= declaredType;
-
-        if (runtimeType is null || !runtimeType.IsValueType)
-            return;
-
-        var clrType = ResolveClrType(runtimeType);
-
-        if (clrType.ContainsGenericParameters && declaredType is not null)
-        {
-            var declaredClrType = ResolveClrType(declaredType);
-
-            if (!declaredClrType.ContainsGenericParameters)
-                clrType = declaredClrType;
-        }
-
-        var tmp = ILGenerator.DeclareLocal(clrType);
-        ILGenerator.Emit(OpCodes.Stloc, tmp);
-        ILGenerator.Emit(OpCodes.Ldloca, tmp);
-    }
-
     private void EmitInvocationExpression(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
         => InvocationEmission.Emit(this, invocationExpression, receiverAlreadyLoaded, _preserveResult);
 
@@ -4721,7 +4478,7 @@ internal partial class ExpressionGenerator : Generator
     public void EmitInvocationExpressionBase(BoundInvocationExpression invocationExpression, bool receiverAlreadyLoaded = false)
         => InvocationEmission.EmitCall(this, invocationExpression, receiverAlreadyLoaded);
 
-    private bool TryGetAsyncInvestigationFieldLabel(FieldSymbol fieldSymbol, out string fieldLabel)
+    internal bool TryGetAsyncInvestigationFieldLabel(FieldSymbol fieldSymbol, out string fieldLabel)
     {
         var options = Compilation.Options.AsyncInvestigation;
         if (!options.IsEnabled)
@@ -4778,7 +4535,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Call, ConsoleWriteLineString);
     }
 
-    private void EmitAsyncInvestigationAddressLogPreservingPointer(string fieldLabel)
+    internal void EmitAsyncInvestigationAddressLogPreservingPointer(string fieldLabel)
     {
         if (!Compilation.Options.AsyncInvestigation.IsEnabled)
             return;
@@ -4898,7 +4655,7 @@ internal partial class ExpressionGenerator : Generator
 
         if (requiresReceiverAddress)
         {
-            loadedByReference = TryEmitValueTypeReceiverAddress(
+            loadedByReference = ReceiverAddressEmission.TryEmitValue(this,
                 fieldAccess.Receiver,
                 fieldAccess.Receiver?.Type,
                 containingType);
@@ -4929,18 +4686,18 @@ internal partial class ExpressionGenerator : Generator
                 ILGenerator.Emit(OpCodes.Ldfld, closureFieldInfo);
 
                 if (requiresReceiverAddress)
-                    EmitValueTypeAddressIfNeeded(fieldSymbol.ContainingType, containingType);
+                    ReceiverAddressEmission.SpillValue(this, fieldSymbol.ContainingType, containingType);
             }
             else if (fieldAccess.Receiver is not null)
             {
                 if (requiresReceiverAddress)
                 {
                     EmitExpression(fieldAccess.Receiver);
-                    EmitValueTypeAddressIfNeeded(fieldAccess.Receiver.Type, containingType);
+                    ReceiverAddressEmission.SpillValue(this, fieldAccess.Receiver.Type, containingType);
                 }
                 else
                 {
-                    EmitReferenceFieldReceiver(fieldAccess.Receiver, fieldSymbol);
+                    ReceiverAddressEmission.EmitReferenceOwner(this, fieldAccess.Receiver, fieldSymbol);
                 }
             }
             else
@@ -4948,7 +4705,7 @@ internal partial class ExpressionGenerator : Generator
                 ILGenerator.Emit(OpCodes.Ldarg_0);
 
                 if (requiresReceiverAddress)
-                    EmitValueTypeAddressIfNeeded(null, containingType);
+                    ReceiverAddressEmission.SpillValue(this, null, containingType);
             }
         }
 
@@ -4974,7 +4731,7 @@ internal partial class ExpressionGenerator : Generator
         {
             ILGenerator.Emit(OpCodes.Ldarg_0);
             if (propertySymbol.ContainingType!.IsValueType)
-                EmitValueTypeAddressIfNeeded(MethodSymbol.ContainingType, propertySymbol.ContainingType);
+                ReceiverAddressEmission.SpillValue(this, MethodSymbol.ContainingType, propertySymbol.ContainingType);
         }
 
         if (propertySymbol.GetMethod is null)

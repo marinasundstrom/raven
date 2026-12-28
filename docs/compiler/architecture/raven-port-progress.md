@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port .NET receiver addresses and preserve generic fields (2026-12-28)
+
+`ReceiverAddressEmission` handles local and captured storage, parameters,
+arrays, field owners and temporary copies. Direct field access and member
+access now use the same address logic without constructing a bound member
+access or an implicit self expression. Field address tracing is shared by
+calls, assignments and explicit addresses.
+
+Before the fix, two calls on a generic struct field produced 1 and 1
+in four Debug and Release cases covering writable instance and static
+storage. Both implementations now preserve those mutations. The two
+readonly cases still use defensive copies. The shared tests also count
+owner evaluations and check reference identity.
+
+The .NET 11 reference and both hybrids matched 470 focused and 7,669
+parity tests by name. Both hybrids used IL-verified Raven receiver address,
+array access, invocation, lookup and argument helpers together. The first
+hybrid rebuilt those helpers for the second run. Native neoCLR execution
+was outside this slice.
+
+Portable follow-up: `LinearCalls.Constrained` wraps a local as an address
+but passes a field expression directly to `LinearReferences.Lower`, which
+expects field storage inside an address expression. Check source-field
+admission, readonly copies and target capabilities separately before
+claiming neoCLR support. The .NET regression uses imported fields.
+
 ## Port .NET invocation dispatch and preserve generic receiver storage (2026-12-28)
 
 `InvocationEmission` coordinates closure loading, receiver evaluation,

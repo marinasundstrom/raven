@@ -8690,6 +8690,13 @@ by-value parameter still owns its copy. A class receiver keeps its object
 identity. Writable `ref` and `out` aliases and defensive copies for `in`
 parameters retain their existing handling.
 
+A writable instance or static field of type `T` also supplies its storage
+to a constrained call. Evaluate the instance owner once per access. A
+class owner supplies an object reference, while a struct owner requires
+an address. Outside initialization of the declaring type, a readonly
+field supplies a defensive copy for a mutating struct call. Copying a
+class reference still allows the call to mutate the same object.
+
 For a vector element used as a constrained receiver, the CLI emitter
 uses a controlled-mutability address. This allows a call through an
 interface array backed by a more specific class array without authorizing

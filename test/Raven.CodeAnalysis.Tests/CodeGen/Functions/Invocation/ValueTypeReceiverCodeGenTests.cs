@@ -65,6 +65,53 @@ public class ValueTypeReceiverCodeGenTests
         }
     }
 
+    [Theory]
+    [InlineData(OptimizationLevel.Debug, "Writable", 12)]
+    [InlineData(OptimizationLevel.Release, "Writable", 12)]
+    [InlineData(OptimizationLevel.Debug, "ReadOnly", 11)]
+    [InlineData(OptimizationLevel.Release, "ReadOnly", 11)]
+    [InlineData(OptimizationLevel.Debug, "Shared", 12)]
+    [InlineData(OptimizationLevel.Release, "Shared", 12)]
+    public void DotNet_ConstrainedCallsRespectFieldStorage(OptimizationLevel optimization, string member, int expected)
+    {
+        var receiver = member == "Shared" ? "ReceiverHolder<T>.Shared" : $"holder.Read().{member}";
+        var tree = SyntaxTree.ParseText($$"""
+            import Raven.CodeAnalysis.Tests.CodeGen.Functions.Invocation.*
+
+            class Harness {
+                static func Run<T>(holder: ReceiverHolder<T>) -> int where T: ReceiverCounter {
+                    return {{receiver}}.Next() * 10 + {{receiver}}.Next()
+                }
+            }
+            """);
+        MetadataReference[] references =
+        [
+            .. TestMetadataReferences.Default,
+            MetadataReference.CreateFromFile(typeof(ReceiverCounter).Assembly.Location)
+        ];
+        var compilation = Compilation.Create("FieldReceiverDispatch", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var run = loaded.Assembly.GetType("Harness")!.GetMethod("Run")!;
+        ReceiverHolder<MutableReceiverFixture>.Shared = new();
+        var holder = new ReceiverHolder<MutableReceiverFixture>(new());
+        Assert.Equal(expected, run.MakeGenericMethod(typeof(MutableReceiverFixture)).Invoke(null, [holder]));
+        Assert.Equal(member == "Shared" ? 0 : 2, holder.Reads);
+        Assert.Equal(member == "Writable" ? 2 : 0, holder.Writable.Value);
+        Assert.Equal(0, holder.ReadOnly.Value);
+        Assert.Equal(member == "Shared" ? 2 : 0, ReceiverHolder<MutableReceiverFixture>.Shared.Value);
+
+        var reference = new ReferenceReceiverFixture();
+        ReceiverHolder<ReferenceReceiverFixture>.Shared = reference;
+        var owner = new ReceiverHolder<ReferenceReceiverFixture>(reference);
+        Assert.Equal(12, run.MakeGenericMethod(typeof(ReferenceReceiverFixture)).Invoke(null, [owner]));
+        Assert.Equal(2, reference.Value);
+    }
+
     [Fact]
     public void MutableStructInstanceMethod_OnLocal_PreservesMutation()
     {
@@ -129,4 +176,18 @@ public struct MutableReceiverFixture : ReceiverCounter
     public int Next() => ++Value;
 
     public void Increment() => Value++;
+}
+
+public sealed class ReceiverHolder<T>(T value)
+{
+    public T Writable = value;
+    public readonly T ReadOnly = value;
+    public static T Shared = default!;
+    public int Reads { get; private set; }
+
+    public ReceiverHolder<T> Read()
+    {
+        Reads++;
+        return this;
+    }
 }

@@ -103,12 +103,13 @@ internal static class InvocationEmission {
                 return true
             }
 
-            if receiver is BoundLocalAccess or BoundParameterAccess { Parameter.RefKind: RefKind.None or RefKind.Ref or RefKind.Out } {
-                return host.TryEmitInvocationReceiverAddress(receiver)
+            if receiver is BoundLocalAccess or BoundFieldAccess or BoundMemberAccessExpression { Member: FieldSymbol }
+                or BoundParameterAccess { Parameter.RefKind: RefKind.None or RefKind.Ref or RefKind.Out } {
+                return ReceiverAddressEmission.TryEmit(host, receiver)
             }
         }
 
-        return host.TryEmitValueTypeReceiverAddress(receiver, receiver?.Type, owner)
+        return ReceiverAddressEmission.TryEmitValue(host, receiver, receiver?.Type, owner)
     }
 
     private static func Dispatch(host: ExpressionGenerator, target: MethodSymbol, closure: LambdaClosure?,
