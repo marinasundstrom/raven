@@ -11,6 +11,46 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 
 public sealed class TargetTypeScopeTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CollectionTarget_DoesNotLeakAcrossNestedScopesOrIntoInference(bool inferFirst)
+    {
+        var tree = SyntaxTree.ParseText("func Main() { let values = [1, 2] }");
+        var compilation = Compilation.Create("collection-scope", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+        var binder = Assert.IsAssignableFrom<BlockBinder>(compilation.GetSemanticModel(tree).GetBinder(syntax));
+        var int32 = compilation.GetSpecialType(SpecialType.System_Int32);
+        var int64 = compilation.GetSpecialType(SpecialType.System_Int64);
+
+        if (inferFirst)
+            AssertInferredList();
+
+        using (binder.PushTargetType(compilation.CreateArrayTypeSymbol(int32), syntax))
+        {
+            AssertElement(SpecialType.System_Int32);
+            using (binder.PushTargetType(compilation.CreateArrayTypeSymbol(int64), syntax))
+                AssertElement(SpecialType.System_Int64);
+            AssertElement(SpecialType.System_Int32);
+        }
+
+        AssertInferredList();
+
+        void AssertElement(SpecialType expected)
+        {
+            var array = Assert.IsAssignableFrom<ArrayTypeSymbol>(binder.BindExpression(syntax).Type);
+            Assert.Equal(expected, array.ElementType.SpecialType);
+        }
+
+        void AssertInferredList()
+        {
+            var list = Assert.IsAssignableFrom<NamedTypeSymbol>(binder.BindExpression(syntax).Type);
+            Assert.Equal("List", list.Name);
+            Assert.Equal(SpecialType.System_Int32, Assert.Single(list.TypeArguments).SpecialType);
+        }
+    }
+
     [Fact]
     public void TargetTypeScope_Dispose_IsIdempotentWhenStackAlreadyUnwound()
     {

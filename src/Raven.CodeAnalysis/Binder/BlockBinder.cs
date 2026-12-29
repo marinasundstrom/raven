@@ -273,114 +273,8 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return BindExpression(syntax, allowReturn, allowReturnInBlockExpressionsOnly);
     }
 
-    public override BoundExpression BindExpression(ExpressionSyntax syntax)
-    {
-        SemanticModel.ThrowIfDiagnosticBindingCancellationRequested();
-        using var _ = EnterExecutionScope();
-
-        if (syntax is FreestandingMacroExpressionSyntax macroExpressionForScope)
-            OnFreestandingMacroExpressionBinding(macroExpressionForScope);
-
-        var activeTargetType = GetScopedTargetType(syntax);
-        var useContextualCache = activeTargetType is not null;
-        var skipCache = syntax is CollectionExpressionSyntax or ArrayExpressionSyntax or FunctionExpressionSyntax;
-
-        if (useContextualCache && TryGetCachedBoundNode(syntax, activeTargetType) is BoundExpression contextualCached)
-            return contextualCached;
-
-        if (!skipCache && !useContextualCache && TryGetCachedBoundNode(syntax) is BoundExpression cached)
-            return cached;
-
-        var boundNode = syntax switch
-        {
-            LiteralExpressionSyntax literal => LiteralBinding.Bind(this, literal),
-            IdentifierNameSyntax identifier => BindIdentifierName(identifier),
-            TypeSyntax type => BindTypeSyntaxAsExpression(type),
-            InfixOperatorExpressionSyntax binary => BinaryExpressionBinding.Bind(this, binary),
-            NullCoalesceExpressionSyntax coalesce => BindNullCoalesceExpression(coalesce),
-            RangeExpressionSyntax rangeExpression => RangeExpressionBinding.Range(this, rangeExpression),
-            InvocationExpressionSyntax invocation => BindInvocationExpression(invocation),
-            WithExpressionSyntax withExpression => BindWithExpression(withExpression),
-            MemberAccessExpressionSyntax memberAccess => BindMemberAccessExpression(memberAccess),
-            MemberBindingExpressionSyntax memberBinding => BindMemberBindingExpression(memberBinding),
-            ConditionalAccessExpressionSyntax conditionalAccess => BindConditionalAccessExpression(conditionalAccess),
-            ElementAccessExpressionSyntax elementAccess => BindElementAccessExpression(elementAccess),
-            AssignmentExpressionSyntax assignment => BindAssignmentExpression(assignment),
-            CollectionExpressionSyntax collection => BindCollectionExpression(collection),
-            ArrayExpressionSyntax arrayExpression => BindArrayExpression(arrayExpression),
-            ObjectInitializerExpressionSyntax objectInitializer => BindObjectInitializerExpressionForSemanticQuery(objectInitializer),
-            CheckedExpressionSyntax checkedExpression => CheckedBinding.Bind(this, checkedExpression),
-            ParenthesizedExpressionSyntax parenthesizedExpression => ConversionExpressionBinding.Parenthesized(this, parenthesizedExpression),
-            CastExpressionSyntax castExpression => ConversionExpressionBinding.Cast(this, Compilation, _diagnostics, castExpression),
-            AsExpressionSyntax asExpression => ConversionExpressionBinding.As(this, Compilation, asExpression),
-            DefaultExpressionSyntax defaultExpression => LiteralBinding.BindDefault(this, defaultExpression),
-            TypeOfExpressionSyntax typeOfExpression => TypeQueryBinding.TypeOf(this, typeOfExpression),
-            SizeOfExpressionSyntax sizeOfExpression => TypeQueryBinding.SizeOf(this, sizeOfExpression),
-            StackAllocExpressionSyntax stackAllocExpression => AllocationBinding.BindStack(this, _diagnostics, stackAllocExpression),
-            NameOfExpressionSyntax nameOfExpression => TypeQueryBinding.NameOf(this, nameOfExpression),
-            TupleExpressionSyntax tupleExpression => TupleExpressionBinding.Bind(this, Compilation, tupleExpression, GetTargetType(tupleExpression)),
-            IfExpressionSyntax ifExpression => IfExpressionBinding.Bind(this, _diagnostics, ifExpression),
-            IfPatternExpressionSyntax ifPatternExpression => IfExpressionBinding.Bind(this, _diagnostics, ifPatternExpression),
-            BlockSyntax block => BindBlock(block, allowReturn: _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
-            UnsafeExpressionSyntax unsafeExpression => BindUnsafeExpression(unsafeExpression, _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
-            IsPatternExpressionSyntax isPatternExpression => BindIsPatternExpression(isPatternExpression),
-            MatchExpressionSyntax matchExpression => BindMatchExpression(
-                matchExpression,
-                matchExpression.Expression,
-                matchExpression.Arms, _allowReturnsInExpression),
-            PostfixMatchExpressionSyntax matchExpression => BindMatchExpression(
-                matchExpression,
-                matchExpression.Expression,
-                matchExpression.Arms, _allowReturnsInExpression),
-            TryExpressionSyntax tryExpression => TryExpressionBinding.Bind(this, tryExpression),
-            ReturnExpressionSyntax returnExpression => BindReturnExpression(returnExpression),
-            ThrowExpressionSyntax throwExpression => BindThrowExpression(throwExpression),
-            BreakExpressionSyntax breakExpression => BindBreakExpression(breakExpression),
-            ContinueExpressionSyntax continueExpression => BindContinueExpression(continueExpression),
-            YieldExpressionSyntax yieldExpression => BindYieldExpression(yieldExpression),
-            PropagateExpressionSyntax propagateExpression => BindPropagateExpression(propagateExpression),
-            FunctionExpressionSyntax lambdaExpression => BindLambdaExpression(lambdaExpression),
-            InterpolatedStringExpressionSyntax interpolated => StringInterpolationBinding.Bind(this, interpolated),
-            PrefixOperatorExpressionSyntax unaryExpression => UnaryExpressionBinding.Prefix(this, _diagnostics, unaryExpression),
-            PostfixOperatorExpressionSyntax postfixUnary => UnaryExpressionBinding.Postfix(this, _diagnostics, postfixUnary),
-            IndexExpressionSyntax indexExpression => RangeExpressionBinding.Index(this, indexExpression),
-            SelfExpressionSyntax selfExpression => BindSelfExpression(selfExpression),
-            BaseExpressionSyntax baseExpression => BindBaseExpression(baseExpression),
-            ReceiverBindingExpressionSyntax receiverBindingExpression => BindReceiverBindingExpression(receiverBindingExpression),
-            DiscardExpressionSyntax discardExpression => BindDiscardExpression(discardExpression),
-            FreestandingMacroExpressionSyntax macro => FreestandingMacroBinding.Expression(this, macro, activeTargetType),
-            UnitExpressionSyntax => BoundFactory.UnitExpression(),
-            ExpressionSyntax.Missing missing => BindMissingExpression(missing),
-            _ => throw new NotSupportedException($"Unsupported expression: {syntax.Kind}")
-        };
-
-        if (boundNode is BoundUnionCaseExpression { CaseConstructor: null } value)
-            boundNode = UnionCaseValueBinding.Complete(this, value, syntax);
-
-        boundNode = CheckedBinding.Validate(this, _diagnostics, boundNode, syntax);
-
-        if (useContextualCache)
-            CacheBoundNode(syntax, boundNode, activeTargetType);
-        else if (!skipCache)
-            CacheBoundNode(syntax, boundNode);
-
-        return boundNode;
-    }
-
     protected virtual void OnFreestandingMacroExpressionBinding(FreestandingMacroExpressionSyntax syntax)
     {
-    }
-
-    private BoundExpression BindObjectInitializerExpressionForSemanticQuery(ObjectInitializerExpressionSyntax syntax)
-    {
-        if (syntax.Parent is InvocationExpressionSyntax invocation)
-        {
-            var boundInvocation = BindExpression(invocation);
-            if (boundInvocation.Type is { TypeKind: not TypeKind.Error } type)
-                return new BoundDefaultValueExpression(type);
-        }
-
-        return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
     }
 
     public override BoundNode GetOrBind(SyntaxNode node)
@@ -515,12 +409,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         }
     }
 
-    private BoundExpression BindReceiverBindingExpression(ReceiverBindingExpressionSyntax syntax)
-    {
-        _diagnostics.ReportInvalidInvocation(syntax.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
-    }
-
     Binder FreestandingMacroServices.Scope => this;
 
     FreestandingMacroExpansionResult? FreestandingMacroServices.Expand(FreestandingMacroExpressionSyntax syntax)
@@ -581,12 +469,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         }
 
         return right;
-    }
-
-    private BoundExpression BindDiscardExpression(DiscardExpressionSyntax discardExpression)
-    {
-        _diagnostics.ReportDiscardExpressionNotAllowed(discardExpression.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
     }
 
     BoundExpression TupleExpressionServices.BindElement(ExpressionSyntax syntax, TypeSymbol? expected) =>
@@ -674,11 +556,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     TypeSymbol IncrementServices.Int32Type => Compilation.GetSpecialType(SpecialType.System_Int32);
 
     protected override bool IsAwaitExpressionAllowed() => AwaitExpressionBinding.Allowed(this);
-
-    private BoundExpression BindMissingExpression(ExpressionSyntax.Missing missing)
-    {
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
-    }
 
     TypeSymbol? ConversionExpressionServices.Expected(ExpressionSyntax syntax) => GetTargetType(syntax);
 

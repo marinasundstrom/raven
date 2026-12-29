@@ -481,6 +481,13 @@ Exercise the Raven service declarations separately with their implementations
 and the C# base, then compare the same operator tests across both arrangements.
 This split is temporary and does not apply to a fully Raven compiler.
 
+When a temporary harness exposes a protected virtual method to a Raven
+assembly, check the accessibility of its overrides as well. Widening only
+the base method can prevent the runtime from loading a derived binder.
+Run `SyntaxRuntimeIdentityTests.SelectedAssembly_AllTypesCanBeLoaded`
+against the linked host before starting the longer parity runs. Keep
+harness visibility changes out of the compiler sources.
+
 When a compiler build or parity run takes unexpectedly long, investigate within
 minutes instead of repeatedly waiting for completion. Capture the exact command,
 process tree, elapsed time and latest output, then collect a short managed stack

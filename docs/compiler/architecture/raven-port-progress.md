@@ -16,6 +16,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block expression dispatch (2026-12-29)
+
+The first `BlockBinder` partial in Raven implements the expression entry
+point. The C# switch and Raven match route expression syntax to the same
+specialized binders. Both handle missing expressions, invalid receiver
+and discard uses, and object initializer queries. A single cache decision
+controls lookup and storage. A null target selects the ordinary cache,
+except for collections, arrays and lambdas that can acquire a target
+during inference. Macro scope registration still precedes cache lookup.
+Union case completion and checked validation run before storage.
+
+The new .NET tests bind one collection literal under nested `int[]` and
+`long[]` targets, then verify that inference still selects `List<int>`.
+They exercise both query orders. Native neoCLR runs combined a targeted
+array literal, leading-dot enum arguments, match arms, indexing and
+arithmetic. The interpreter and JIT printed 8 and 6 for all three builds.
+
+The hybrid redirects the single-argument `BlockBinder.BindExpression`
+overload to Raven with an explicit binder receiver. The remaining partials
+and specialized binders are C# in this run. All 52 syntax cases and the
+fallback retain their original order. Both emitted assemblies passed IL
+verification. Inspection confirmed that the execution scope is disposed
+without boxing. The temporary host must expose the macro fragment hook
+and its override with matching accessibility for reflection to load
+every binder.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid passed
+the same 913 focused tests (911 existing and two new) and 7,709 parity
+tests. The case names and test assemblies matched across all three runs.
+
 ## Qualify the enum member binder merge (2026-12-29)
 
 Integrated `4c774f626` from the published port branch. The previous
