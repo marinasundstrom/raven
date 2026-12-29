@@ -17,6 +17,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualify analyzer execution in the self-built compiler (2026-12-29)
+
+The previous Raven-built compiler compiled all 2,882 Raven inputs at
+`8ad3f560b` against 181 references on .NET 11 in 22m39s. This build used
+no C# seed. The resulting library passed all 7,898 tests, matching all
+7,834 C# cases plus 64 Raven-specific cases. The C# reference remains
+available to differential tests. The public type comparison found 119
+C# names still missing, down from 136. This counts names only.
+
+ILVerify still reports the three known stack allocation sites in
+`AttributeUsageHelper.FormatTargetName`, `DecimalConstantMetadata.Attribute`
+and `LiteralEmission.EmitDecimal`. No new sites appeared.
+
+That library then compiled the seven analyzer files added through
+`27bad859a` into a separate friend assembly. The assembly passed ILVerify.
+All 7,970 tests passed with the same case names as the earlier component
+run, including all 7,906 C# cases. Include those seven files in the next
+whole-library rebuild. This validates .NET hosting only.
+
 ## Port unused method and property analysis (2026-12-29)
 
 Ported RAV9018 and RAV9019 with the shared interface contract checks.
