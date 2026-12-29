@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port document snapshots and text versions (2026-12-29)
+
+Ported DocumentInfo, its DocumentAttributes record and TextAndVersion.
+Retained the mutable class contract for TextAndVersion with primary
+constructors in both sources. Two tests failed on the original C# snapshot.
+Both implementations now retain unchanged metadata and publish a single
+syntax tree using compare-exchange. A failed parse returning null can be
+retried. Text edits still seed incremental parsing from a published tree.
+
+All seven shared cases and 12 existing C# document tests passed on .NET
+11. The component built by `6bfaa20f4` passed ILVerify. All 8,140 C#
+parity cases matched the Raven run plus 64 Raven-specific tests. The
+14 Raven files added since the last self-build were compiled together
+with the friend assembly declarations, pending the next full rebuild.
+
 ## Port workspace version stamps (2026-12-29)
 
 The original C# comparison truncated UTC ticks to 48 bits and the global

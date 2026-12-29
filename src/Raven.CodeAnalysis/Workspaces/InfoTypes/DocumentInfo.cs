@@ -37,21 +37,27 @@ public sealed class DocumentInfo
         if (ReferenceEquals(updatedAttributes, Attributes))
             return this;
 
-        var updatedSyntaxTree = _syntaxTree?.WithChangedText(newText);
+        var updatedSyntaxTree = Volatile.Read(ref _syntaxTree)?.WithChangedText(newText);
         return new DocumentInfo(updatedAttributes, updatedSyntaxTree);
     }
 
-    public DocumentInfo WithName(string newName) => new(Attributes.WithName(newName));
+    public DocumentInfo WithName(string newName) => WithAttributes(Attributes.WithName(newName));
 
-    public DocumentInfo WithFilePath(string? newPath) => new(Attributes.WithFilePath(newPath));
+    public DocumentInfo WithFilePath(string? newPath) => WithAttributes(Attributes.WithFilePath(newPath));
+
+    private DocumentInfo WithAttributes(DocumentAttributes updated) =>
+        ReferenceEquals(updated, Attributes) ? this : new DocumentInfo(updated);
 
     internal DocumentInfo WithParseOptionsChanged()
         => new(Attributes with { Version = Attributes.Version.GetNewerVersion() });
 
     internal SyntaxTree? GetOrCreateSyntaxTree(Func<SyntaxTree?> factory)
     {
-        _syntaxTree ??= factory();
-        return _syntaxTree;
+        if (Volatile.Read(ref _syntaxTree) is { } tree)
+            return tree;
+
+        var created = factory();
+        return Interlocked.CompareExchange(ref _syntaxTree, created, null) ?? created;
     }
 
     /// <summary>Record that actually stores the data. Immutable for structural sharing.</summary>

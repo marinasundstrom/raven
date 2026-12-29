@@ -41,6 +41,13 @@ stamp can produce equal versions. Use the item ID for identity across
 snapshots. The decimal display may exceed 64 bits and the hexadecimal
 diagnostic display may exceed 16 digits. Treat both as diagnostic text.
 
+A `DocumentInfo` represents one immutable document snapshot. Reusing the
+same text instance, name or path retains the snapshot. A text edit can
+reuse the previous syntax tree incrementally. A change to the name, path
+or parse options invalidates the tree. Concurrent requests can parse in
+parallel, but callers share the first tree published for that snapshot.
+A parser returning no tree leaves the snapshot eligible for a later retry.
+
 ## Syntax Analysis
 
 This section covers the basics of syntax analysis, including parsing source code, transforming syntax trees, and visualizing syntax hierarchies. For a structured tour of the public surface, see the [Syntax Tree API](syntax-tree.md).

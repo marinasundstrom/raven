@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed concurrent syntax tree creation returning different trees for the
+  same document snapshot. Unchanged names and paths now retain the existing
+  `DocumentInfo` and its cached tree.
+
 - Fixed `VersionStamp` ordering and equality when timestamps or global tags
   exceeded the old packed ranges. Creating stamps concurrently now reserves
   distinct ticks. The numeric display can exceed 64 bits.

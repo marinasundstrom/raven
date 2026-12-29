@@ -2,18 +2,11 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-public sealed class TextAndVersion
+public sealed class TextAndVersion(SourceText text, VersionStamp version, string? filePath = null)
 {
-    public TextAndVersion(SourceText text, VersionStamp version, string? filePath = null)
-    {
-        Text = text;
-        Version = version;
-        FilePath = filePath;
-    }
+    public SourceText Text { get; set; } = text;
 
-    public SourceText Text { get; set; }
+    public VersionStamp Version { get; set; } = version;
 
-    public VersionStamp Version { get; set; }
-
-    public string? FilePath { get; set; }
+    public string? FilePath { get; set; } = filePath;
 }
