@@ -112,6 +112,9 @@ internal class MethodBodyGenerator
 
     internal void EmitSequencePoint(BoundStatement statement)
     {
+        if (!MethodGenerator.TypeGenerator.CodeGen.HasDebugOutput)
+            return;
+
         var syntax = (_pointSource ??= new(this)).Find(statement);
         if (syntax is null)
         {
@@ -123,10 +126,14 @@ internal class MethodBodyGenerator
             return;
         }
 
-        EmitSequencePoint(syntax);
+        SequencePoints.Emit(syntax);
     }
 
-    internal void EmitSequencePoint(SyntaxNode syntax) => SequencePoints.Emit(syntax);
+    internal void EmitSequencePoint(SyntaxNode syntax)
+    {
+        if (MethodGenerator.TypeGenerator.CodeGen.HasDebugOutput)
+            SequencePoints.Emit(syntax);
+    }
 
     internal bool TryEmitLoadClosure(LambdaClosure target) => ClosureStorage.TryLoad(this, target);
 
@@ -190,7 +197,7 @@ internal class MethodBodyGenerator
 
     internal void EmitMethodEntrySequencePointOnce()
     {
-        if (Compilation.Options.OptimizationLevel != OptimizationLevel.Release)
+        if (MethodGenerator.TypeGenerator.CodeGen.HasDebugOutput && Compilation.Options.OptimizationLevel != OptimizationLevel.Release)
             SequencePoints.EmitEntry();
     }
 

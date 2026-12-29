@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reduced .NET emission work when no PDB is requested by skipping debugger
+  source lookups and document checksums.
+
 - Fixed a parser bug that could discard a standalone block after a call.
   An object initializer must open on the same line as the argument list.
 

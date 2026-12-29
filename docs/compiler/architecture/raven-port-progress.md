@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Skip debugger source lookup without a PDB (2026-12-29)
+
+Two stack samples during whole-library emission landed in sequence point
+lookup across 2,869 trees. Without a PDB the method body generators now
+skip the lookup. Both no-PDB checksum cases failed before the change.
+The seed and Raven hybrid each passed four runtime and checksum cases,
+51 adjacent tests and the same 7,724 parity cases on .NET 11.
+
+A local synthetic check timed emission only, with 300 trees after warmup.
+Two seed measurements changed from 394 and 350 ms to 197 and 190 ms.
+Emitting-thread allocations went from about 69.5 MB to 65 MB. This sample
+does not measure whole-compiler speed. The 41103f807 build predates this
+optimization. No portable backend or native neoCLR change was needed.
+
 ## Respect line breaks after invocations (2026-12-29)
 
 The 509801c97 seed compiled all 2,869 inputs and emitted a .NET library in

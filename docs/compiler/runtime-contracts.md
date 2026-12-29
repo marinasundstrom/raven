@@ -8791,6 +8791,13 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### .NET emission without a PDB
+
+When the caller omits the PDB stream, the method body generator skips entry,
+statement and expression sequence points. It avoids cross-document syntax
+searches and checksum generation used only for debugger mappings. With a
+PDB stream, both Debug and Release retain the existing mapping rules.
+
 ### Invocation and block boundaries
 
 Both parsers apply the same newline check to an initializer after an explicit

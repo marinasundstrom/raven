@@ -131,6 +131,10 @@ internal class MethodBodyGenerator {
     }
 
     internal func EmitSequencePoint(statement: BoundStatement) {
+        if !MethodGenerator.TypeGenerator.CodeGen.HasDebugOutput {
+            return
+        }
+
         let source = _pointSource ?? SequencePointSource(self)
         _pointSource = source
         let syntax: SyntaxNode = source.Find(statement) else {
@@ -140,10 +144,14 @@ internal class MethodBodyGenerator {
             return
         }
 
-        EmitSequencePoint(syntax)
+        SequencePoints.Emit(syntax)
     }
 
-    internal func EmitSequencePoint(syntax: SyntaxNode) => SequencePoints.Emit(syntax)
+    internal func EmitSequencePoint(syntax: SyntaxNode) {
+        if MethodGenerator.TypeGenerator.CodeGen.HasDebugOutput {
+            SequencePoints.Emit(syntax)
+        }
+    }
 
     internal func TryEmitLoadClosure(target: LambdaClosure) -> bool => ClosureStorage.TryLoad(self, target)
 
@@ -195,7 +203,7 @@ internal class MethodBodyGenerator {
     }
 
     internal func EmitMethodEntrySequencePointOnce() {
-        if Compilation.Options.OptimizationLevel != OptimizationLevel.Release {
+        if MethodGenerator.TypeGenerator.CodeGen.HasDebugOutput && Compilation.Options.OptimizationLevel != OptimizationLevel.Release {
             SequencePoints.EmitEntry()
         }
     }
