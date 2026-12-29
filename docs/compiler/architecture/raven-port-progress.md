@@ -17,6 +17,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualify usage analysis in the self-built compiler (2026-12-29)
+
+The Raven-built compiler from `8ad3f560b` compiled the 2,897 source files
+at `6bfaa20f4` against 181 references on .NET 11 in 33m18s without a C#
+seed. That library passed 8,077 tests without a separate analyzer assembly.
+All 8,013 C# cases matched, plus 64 Raven-specific tests. Differential
+tests still reference the C# implementation. The count of public C# type
+names absent from the library fell from 119 to 103. This comparison checks
+names only.
+
+ILVerify reported the same three stack allocation sites in
+`AttributeUsageHelper.FormatTargetName`, `DecimalConstantMetadata.Attribute`
+and `LiteralEmission.EmitDecimal` as the previous build.
+
+The new library then compiled all eight Raven files added through
+`b51d6c52f` with the friend assembly declarations. This component passed
+ILVerify. All 8,153 cases matched the earlier component run, including
+8,089 shared C# cases. Include these files in the next whole-library
+build. The remaining built-in analyzer in the type comparison is
+`VarCanBeLetAnalyzer`. Native neoCLR hosting remains untested.
+
 ## Port string concatenation suggestions (2026-12-29)
 
 Ported RAV9021 and RAV9022. The C# reference reported a duplicate
