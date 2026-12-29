@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block semantic queries (2026-12-29)
+
+The Raven block binder now handles expression-bodied members, nested
+query scopes and speculative initializer binding. Both implementations
+reuse the execution lock for return-context binding. Query scopes snapshot
+locals, disposal entries and narrowed symbols into arrays because restore
+only enumerates them. This avoids copying two hash tables and a list
+into new mutable collections. Statement progress retains its existing
+snapshot API. Failure during scope construction releases the lock, and
+disposal releases it even if restoration fails.
+
+The shared tests cancel an outer query after a nested initializer query
+has changed transient state. Two more cases query an arrow body twice
+and check cache identity, single binding and preservation of resources.
+The hybrid uses an explicit receiver for five query methods and a
+nonvirtual call to the C# base binder for ordinary nodes. The snapshot
+and disposal code runs in Raven alongside the expression dispatch and
+scope methods. The host still supplies the rest of the block binder.
+
+The C# seed and both hybrid builds passed the same 630 focused tests
+and 7,709 parity tests. A follow-up run of 14 scope tests on all three
+hosts included the two additional arrow cases. Both Raven assemblies
+passed IL verification. Each host compiled an expression-bodied match
+for neoCLR. Its interpreter and JIT both printed 8 and 6.
+
 ## Port block expression scopes (2026-12-29)
 
 Both binders keep the visible target frame on the binder and save its

@@ -17,12 +17,9 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     private MethodGroupBinding? _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
     private int _tempCounter;
-    private int _semanticQueryScopeDepth;
 
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
-
-    protected override IDisposable EnterInitializerQuery() => EnterSemanticQueryScope();
 
     protected override TypeSymbol ValidateLocalType(TypeSymbol type, Location location)
         => EnsureTypeValidForStorageLocation(EnsureTypeAccessible(type, location), location);
@@ -200,136 +197,10 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     {
     }
 
-    public override BoundNode GetOrBind(SyntaxNode node)
-    {
-        using var _ = EnterExecutionScope();
-
-        if (node is ArrowExpressionClauseSyntax arrow)
-        {
-            if (TryGetCachedBoundNode(arrow) is BoundNode cached)
-                return cached;
-
-            var expression = BindExpression(arrow.Expression, allowReturn: true);
-            if (GetContainingReturnTargetType() is { } targetType &&
-                targetType.SpecialType is not SpecialType.System_Unit and not SpecialType.System_Void &&
-                ReportStructUnionReturnMayBeDefault(targetType, expression, arrow.Expression))
-            {
-                expression = new BoundErrorExpression(targetType, null, BoundExpressionReason.OtherError);
-            }
-
-            BoundBlockStatement bound = expression is BoundBlockExpression blockExpression
-                ? new BoundBlockStatement(blockExpression.Statements, blockExpression.LocalsToDispose)
-                : new BoundBlockStatement([new BoundExpressionStatement(expression)]);
-
-            CacheBoundNode(arrow, bound);
-            return bound;
-        }
-
-        return base.GetOrBind(node);
-    }
-
-    public override BoundNode GetOrBindForSemanticQuery(SyntaxNode node)
-    {
-        using var _ = EnterSemanticQueryScope();
-        return GetOrBind(node);
-    }
-
-    private bool IsInSemanticQueryScope => _semanticQueryScopeDepth > 0;
-
-    private IDisposable EnterNestedBinderExecutionScope(BlockBinder binder)
-        => IsInSemanticQueryScope
-            ? binder.EnterSemanticQueryScope()
-            : binder.EnterExecutionScope();
-
     private ExecutionScope EnterExecutionScope()
     {
         Monitor.Enter(_executionGate);
         return new ExecutionScope(_executionGate);
-    }
-
-    private SemanticQueryScope EnterSemanticQueryScope()
-    {
-        Monitor.Enter(_executionGate);
-        return new SemanticQueryScope(this);
-    }
-
-    private sealed class SemanticQueryScope : IDisposable
-    {
-        private readonly BlockBinder _binder;
-        private readonly BlockTransientStateSnapshot _snapshot;
-        private readonly IDisposable _diagnosticsScope;
-        private bool _disposed;
-
-        public SemanticQueryScope(BlockBinder binder)
-        {
-            _binder = binder;
-            _binder._semanticQueryScopeDepth++;
-            _snapshot = BlockTransientStateSnapshot.Capture(binder);
-            _diagnosticsScope = binder.Diagnostics.CreateNonReportingScope();
-        }
-
-        public void Dispose()
-        {
-            if (_disposed)
-                return;
-
-            _diagnosticsScope.Dispose();
-            _snapshot.Restore(_binder);
-            _binder._semanticQueryScopeDepth--;
-            _disposed = true;
-            Monitor.Exit(_binder._executionGate);
-        }
-    }
-
-    private readonly struct BlockTransientStateSnapshot
-    {
-        private readonly Dictionary<string, (LocalSymbol Symbol, int Depth)> _locals;
-        private readonly List<(LocalSymbol Local, int Depth)> _localsToDispose;
-        private readonly Dictionary<SyntaxReferenceKey, int> _statementDeclarationProgress;
-        private readonly HashSet<Symbol> _isNotNullNarrowedSymbols;
-        private readonly int _scopeDepth;
-        private readonly SyntaxKind _ambientPatternDeclarationBindingKeyword;
-
-        private BlockTransientStateSnapshot(
-            Dictionary<string, (LocalSymbol Symbol, int Depth)> locals,
-            List<(LocalSymbol Local, int Depth)> localsToDispose,
-            Dictionary<SyntaxReferenceKey, int> statementDeclarationProgress,
-            HashSet<Symbol> isNotNullNarrowedSymbols,
-            int scopeDepth,
-            SyntaxKind ambientPatternDeclarationBindingKeyword)
-        {
-            _locals = locals;
-            _localsToDispose = localsToDispose;
-            _statementDeclarationProgress = statementDeclarationProgress;
-            _isNotNullNarrowedSymbols = isNotNullNarrowedSymbols;
-            _scopeDepth = scopeDepth;
-            _ambientPatternDeclarationBindingKeyword = ambientPatternDeclarationBindingKeyword;
-        }
-
-        public static BlockTransientStateSnapshot Capture(BlockBinder binder)
-            => new(
-                new Dictionary<string, (LocalSymbol Symbol, int Depth)>(binder._locals, StringComparer.Ordinal),
-                new List<(LocalSymbol Local, int Depth)>(binder._localsToDispose),
-                binder._statementDeclarationProgress.CreateSnapshot(),
-                new HashSet<Symbol>(binder._isNotNullNarrowedSymbols, SymbolEqualityComparer.Default),
-                binder._scopeDepth,
-                binder._ambientPatternDeclarationBindingKeyword);
-
-        public void Restore(BlockBinder binder)
-        {
-            binder._locals.Clear();
-            foreach (var entry in _locals)
-                binder._locals[entry.Key] = entry.Value;
-
-            binder._localsToDispose.Clear();
-            binder._localsToDispose.AddRange(_localsToDispose);
-
-            binder._statementDeclarationProgress.Restore(_statementDeclarationProgress);
-            binder._isNotNullNarrowedSymbols.Clear();
-            binder._isNotNullNarrowedSymbols.UnionWith(_isNotNullNarrowedSymbols);
-            binder._scopeDepth = _scopeDepth;
-            binder._ambientPatternDeclarationBindingKeyword = _ambientPatternDeclarationBindingKeyword;
-        }
     }
 
     Binder FreestandingMacroServices.Scope => this;

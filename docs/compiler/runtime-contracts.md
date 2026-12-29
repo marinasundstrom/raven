@@ -15,6 +15,13 @@ A failed lookup stops resolution of that path. The binder preserves
 the target's pointer, array and void-to-unit mappings. Fully supplied
 constructor arguments reuse the type arguments bound during callee lookup.
 
+**Block semantic queries.** Querying an expression body caches a block.
+A block expression keeps its statements and disposal list. A single value
+becomes an expression statement. Nested semantic queries suppress
+diagnostics and restore the caller's locals, disposal order, statement
+progress, narrowing facts, scope depth and pattern binding keyword on
+exit, including cancellation. The bound-node cache survives the query.
+
 **Expression binding scopes.** A block binder takes its execution lock
 before changing either return permission. It holds the lock through
 virtual dispatch and restores both permissions before releasing it,

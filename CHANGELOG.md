@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reduced temporary allocations during block semantic queries. Query
+  scopes now release the binder lock even if snapshot setup or restoration
+  fails.
+
 - Fixed a race where concurrent expression binding on the same block
   could use another caller's return permissions.
 

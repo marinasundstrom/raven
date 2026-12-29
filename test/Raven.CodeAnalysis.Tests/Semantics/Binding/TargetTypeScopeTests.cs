@@ -67,6 +67,105 @@ public sealed class TargetTypeScopeTests
         Assert.Null(binder.Target(syntax));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ArrowQuery_CachesTheBlockAndPreservesDisposal(bool block)
+    {
+        var tree = SyntaxTree.ParseText("func Read() -> int => 1");
+        var compilation = Compilation.Create("arrow-scope", [tree], TestMetadataReferences.Default);
+        var arrow = tree.GetRoot().DescendantNodes().OfType<ArrowExpressionClauseSyntax>().Single();
+        var parent = compilation.GetSemanticModel(tree).GetBinder(arrow.Expression);
+        var type = compilation.GetSpecialType(SpecialType.System_Int32);
+        var resource = new SourceLocalSymbol("resource", type, false, parent.ContainingSymbol!, null, null, [], []);
+        var value = new BoundTypeExpression(type);
+        var statement = new BoundExpressionStatement(value);
+        BoundExpression body = block ? new BoundBlockExpression([statement], compilation.UnitTypeSymbol, [resource]) : value;
+        var binder = new ArrowProbe(parent, body);
+
+        var result = Assert.IsType<BoundBlockStatement>(binder.GetOrBindForSemanticQuery(arrow));
+        Assert.Same(result, binder.GetOrBind(arrow));
+        Assert.Equal(1, binder.BindCount);
+        var single = Assert.IsType<BoundExpressionStatement>(Assert.Single(result.Statements));
+        Assert.Same(value, single.Expression);
+        if (block)
+        {
+            Assert.Same(statement, single);
+            Assert.Same(resource, Assert.Single(result.LocalsToDispose));
+        }
+        else
+        {
+            Assert.Empty(result.LocalsToDispose);
+        }
+    }
+
+    private sealed class ArrowProbe(Binder parent, BoundExpression body) : BlockBinder(parent.ContainingSymbol!, parent)
+    {
+        public int BindCount { get; private set; }
+
+        public override BoundExpression BindExpression(ExpressionSyntax expression)
+        {
+            BindCount++;
+            return body;
+        }
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void SemanticQuery_RestoresNestedStateAndReportingAfterCancellation()
+    {
+        var (parent, syntax) = CreateProbe();
+        var binder = new QueryProbe(parent);
+        Assert.Throws<OperationCanceledException>(() => binder.GetOrBindForSemanticQuery(syntax));
+        binder.AssertRestored(syntax);
+    }
+
+    private sealed class QueryProbe(BlockBinder parent) : BlockBinder(parent.ContainingSymbol!, parent)
+    {
+        public override BoundNode GetOrBind(SyntaxNode node)
+        {
+            Assert.True(Monitor.IsEntered(_executionGate));
+            Assert.True(Diagnostics.IsReportingDisabled);
+            var local = new SourceLocalSymbol("value", Compilation.GetSpecialType(SpecialType.System_Int32),
+                false, _containingSymbol, null, null, [], []);
+            _locals.Add(local.Name, (local, 1));
+            _localsToDispose.Add((local, 1));
+            _statementDeclarationProgress.MarkSeededThrough(node, 1);
+            _isNotNullNarrowedSymbols.Add(local);
+            _scopeDepth = 1;
+            _ambientPatternDeclarationBindingKeyword = SyntaxKind.LetKeyword;
+            using (EnterInitializerQuery())
+            {
+                _locals.Clear();
+                _localsToDispose.Add((local, 2));
+                _statementDeclarationProgress.MarkSeededThrough(node, 2);
+                _isNotNullNarrowedSymbols.Clear();
+                _scopeDepth = 2;
+                _ambientPatternDeclarationBindingKeyword = SyntaxKind.VarKeyword;
+            }
+
+            Assert.True(Diagnostics.IsReportingDisabled);
+            Assert.Same(local, _locals[local.Name].Symbol);
+            Assert.Equal(1, Assert.Single(_localsToDispose).Depth);
+            Assert.Equal(1, _statementDeclarationProgress.GetSeededThrough(node));
+            Assert.Contains(local, _isNotNullNarrowedSymbols);
+            Assert.Equal(1, _scopeDepth);
+            Assert.Equal(SyntaxKind.LetKeyword, _ambientPatternDeclarationBindingKeyword);
+            throw new OperationCanceledException();
+        }
+
+        public void AssertRestored(SyntaxNode node)
+        {
+            Assert.False(Monitor.IsEntered(_executionGate));
+            Assert.False(Diagnostics.IsReportingDisabled);
+            Assert.Empty(_locals);
+            Assert.Empty(_localsToDispose);
+            Assert.Equal(-1, _statementDeclarationProgress.GetSeededThrough(node));
+            Assert.Empty(_isNotNullNarrowedSymbols);
+            Assert.Equal(0, _scopeDepth);
+            Assert.Equal(default, _ambientPatternDeclarationBindingKeyword);
+        }
+    }
+
     private static (ScopeProbe Binder, InfixOperatorExpressionSyntax Syntax) CreateProbe()
     {
         var tree = SyntaxTree.ParseText("func Main() { let value = 1 + 2 }");
