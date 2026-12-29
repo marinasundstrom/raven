@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -8,7 +7,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : MemberAccessServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : MemberAccessServices
 {
     ImmutableArray<MethodSymbol> MemberReceiverServices.ReceiverMethods(string name, TypeSymbol receiverType, Location location, bool isStatic)
     {
@@ -73,156 +72,6 @@ partial class BlockBinder : MemberAccessServices, ElementAccessServices, Indexer
 
     private BoundExpression BindMethodGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location)
         => BindAccessibleMethodGroup(receiver, MethodCandidates.Distinct(methods), location);
-
-    // ============================
-    // Conditional access helpers
-    // ============================
-
-    private BoundExpression BindConditionalAccessExpression(ConditionalAccessExpressionSyntax syntax)
-    {
-        var receiver = BindExpressionAllowingEvent(syntax.Expression);
-        return ApplyConditionalCallPolicy(ConditionalAccessBinding.Bind(this, _diagnostics, syntax, receiver), syntax);
-    }
-
-    NamedTypeSymbol? ConditionalAccessServices.CommonResultError(NamedTypeSymbol carrier, TypeSymbol left, TypeSymbol right)
-    {
-        static IEnumerable<NamedTypeSymbol> Interfaces(TypeSymbol type) =>
-            type is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract
-                ? type.AllInterfaces.Prepend(contract)
-                : type.AllInterfaces;
-
-        if (Compilation.Options.MetadataImportOptions?.UseNativeMetadata != true ||
-            !SymbolEqualityComparer.Default.Equals(carrier.OriginalDefinition, Compilation.GetTypeByMetadataName("System.Result`2")))
-            return null;
-
-        var comparer = SymbolEqualityComparer.Default;
-        if (Compilation.GetTypeByMetadataName("System.Error") is not NamedTypeSymbol errorInterface)
-            return null;
-
-        var rightInterfaces = Interfaces(right).ToHashSet(comparer);
-        var common = Interfaces(left).Where(i => rightInterfaces.Contains(i) &&
-            (comparer.Equals(i, errorInterface) || i.AllInterfaces.Contains(errorInterface, comparer))).ToArray();
-        return common.FirstOrDefault(candidate =>
-            common.All(other => comparer.Equals(candidate, other) || candidate.AllInterfaces.Contains(other, comparer)));
-    }
-
-    BoundExpression ConditionalAccessServices.BindContinuation(ExpressionSyntax syntax, BoundExpression receiver, TypeSymbol? lookup)
-        => ConditionalChainBinding.Bind(this, _diagnostics, syntax, receiver, lookup);
-
-    BoundExpression ConditionalAccessServices.EventReceiver(EventSymbol symbol, BoundMemberAccessExpression access, ExpressionSyntax syntax)
-        => InvocationCalleeBinding.EventReceiver(this, symbol, access, syntax);
-
-    BoundExpression ConditionalChainServices.Member(BoundExpression receiver, SimpleNameSyntax name,
-        bool preferMethods, bool conditional, TypeSymbol? lookup)
-        => BindMemberAccessOnReceiver(receiver, name, preferMethods, allowEventAccess: !preferMethods,
-            suppressNullWarning: conditional, receiverTypeForLookup: lookup, forceExtensionReceiver: conditional);
-
-    BoundExpression ConditionalChainServices.Pointer(BoundExpression receiver, MemberAccessExpressionSyntax member, bool preferMethods)
-        => MemberReceiverBinding.Pointer(this, member, preferMethods, !preferMethods, receiver);
-
-    BoundExpression ConditionalChainServices.Element(BoundExpression receiver, BracketedArgumentListSyntax arguments,
-        ExpressionSyntax syntax, bool conditional)
-        => BindElementAccessExpression(receiver, arguments, syntax, suppressNullWarning: conditional);
-
-    BoundExpression ConditionalChainServices.Invoke(BoundExpression target, InvocationExpressionSyntax syntax)
-        => target is BoundMethodGroupExpression methods
-            ? BindInvocationOnMethodGroup(methods, syntax)
-            : DispatchInvocation(target, "Invoke", syntax);
-
-    void ConditionalChainServices.Cache(ExpressionSyntax syntax, BoundExpression result)
-        => CacheBoundNode(syntax, result);
-
-    BoundExpression ConditionalChainServices.HasValue(BoundExpression receiver)
-        => CreateNullableHasValueCondition(receiver);
-
-    BoundExpression ConditionalChainServices.Assign(BoundExpression target, ExpressionSyntax right, SyntaxNode node,
-        ConditionalAccessExpressionSyntax left, SyntaxKind op)
-        => new AssignmentBinding(this, this, _diagnostics).BoundTarget(target, right, node, left, op);
-
-    private BoundExpression BindElementAccessExpression(ElementAccessExpressionSyntax syntax)
-    {
-        var receiver = BindExpression(syntax.Expression);
-        return BindElementAccessExpression(receiver, syntax.ArgumentList, syntax, suppressNullWarning: false);
-    }
-
-    private BoundExpression BindElementAccessExpression(
-        BoundExpression receiver,
-        BracketedArgumentListSyntax argumentList,
-        SyntaxNode syntax,
-        bool suppressNullWarning)
-    {
-        if (!suppressNullWarning)
-            ReportNullableValueMemberAccess(receiver, syntax);
-
-        return ElementAccessBinding.Read(this, _diagnostics, receiver, argumentList, syntax);
-    }
-
-    TypeSymbol ElementAccessServices.ObjectType => Compilation.GetSpecialType(SpecialType.System_Object);
-
-    BoundExpression ElementAccessServices.BindIndex(ExpressionSyntax syntax) => BindExpression(syntax);
-
-    BoundExpression ElementAccessServices.ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
-        SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node) =>
-        IndexerAccessBinding.Read(this, receiver, arguments, syntax, node);
-
-    TypeSymbol ElementAccessServices.RangeType => GetRangeType();
-
-    BoundExpression ElementAccessServices.ConvertRange(BoundExpression range, TypeSymbol type, ExpressionSyntax syntax)
-    {
-        if (type.TypeKind == TypeKind.Error || !ShouldAttemptConversion(range))
-            return range;
-        if (IsAssignable(type, range.Type, out var conversion))
-            return ApplyConversion(range, type, conversion, syntax);
-        ReportCannotConvertFromTypeToType(
-            range.Type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
-        return new BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch);
-    }
-
-    MethodSymbol? ElementAccessServices.ArraySlice(ArrayTypeSymbol array, TypeSymbol rangeType)
-        => Compilation.ResolveArraySliceMethod(array, rangeType);
-
-    Targets.RuntimeRangeSliceMembers? ElementAccessServices.RuntimeSlice(TypeSymbol receiver, TypeSymbol range)
-        => receiver.SpecialType == SpecialType.System_String
-            ? Compilation.ResolveStringSliceMembers(range)
-            : Compilation.ResolveSpanSliceMembers(receiver, range);
-
-    LocalSymbol ElementAccessServices.SliceTemp(TypeSymbol type, SyntaxNode syntax) => CreateTempLocal("slice", type, syntax);
-
-    BoundExpression IndexerAccessServices.ConvertReceiver(BoundExpression receiver, TypeSymbol type, SyntaxNode syntax) =>
-        ApplyConversion(receiver, type, Compilation.ClassifyConversion(receiver.Type!, type), syntax);
-
-    List<PropertySymbol> IndexerOverloadServices.InstanceCandidates(TypeSymbol type, bool setter, bool getter) =>
-        IndexerCandidateLookup.Instance(this, type, setter, getter);
-
-    void IndexerOverloadServices.AppendExtensions(List<PropertySymbol> candidates, TypeSymbol type, bool setter, bool getter)
-    {
-        foreach (var property in LookupExtensionProperties("Item", type))
-        {
-            if (IndexerCandidateLookup.Extension(this, property, setter, getter))
-                candidates.Add(property);
-        }
-    }
-
-    bool IndexerOverloadServices.AcceptsArray(TypeSymbol type, BoundExpression argument) =>
-        argument.Type is { } source && IsAssignable(type, source, out _);
-
-    BoundExpression? IndexerOverloadServices.ConvertArgument(BoundExpression argument, TypeSymbol type,
-        ExpressionSyntax syntax, bool expanded, out bool identity)
-    {
-        identity = true;
-        if (!expanded && (type.TypeKind == TypeKind.Error || !ShouldAttemptConversion(argument)))
-            return argument;
-        var bound = BindLambdaToDelegateIfNeeded(argument, type);
-        if (bound.Type is not { } source || !IsAssignable(type, source, out var conversion))
-            return null;
-        identity = conversion.IsIdentity;
-        return ApplyConversion(bound, type, conversion, syntax);
-    }
-
-    void IndexerOverloadServices.Ambiguous(PropertySymbol first, PropertySymbol second, bool setter,
-        SeparatedSyntaxList<ArgumentSyntax> syntax) =>
-        IndexerAccessBinding.Ambiguous(_diagnostics, first, second, setter, syntax);
 
     protected override bool HasUnreachableEndPoint(BlockStatementSyntax block)
     {

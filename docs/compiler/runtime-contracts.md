@@ -689,6 +689,15 @@ before constructing the result. A unique shared interface lets the binder
 use the member's output directly. Otherwise the member result stays nested.
 Same-error composition and .NET behavior are unchanged.
 
+The default `CliRuntimeContract.CommonResultError` returns no common
+interface. The neoCLR override delegates to `NeoClrResultErrors.Find` only
+with native metadata. It requires the canonical `System.Result` definition
+and considers only `System.Error` and interfaces derived from it. The
+selected interface must specialize every other shared candidate. With
+incomparable candidates and no such specialization, neither operand order
+nor interface enumeration order can pick a winner. See
+[`RuntimeTargetContractTests`](../../test/Raven.CodeAnalysis.Tests/Symbols/RuntimeTargetContractTests.cs).
+
 `LoweringContext.SupportsMixedResultAccess` enables the rewrite for native
 metadata. `MixedResultAccessLowering` stores the receiver and evaluates the
 member only on success. Each failure converts its original payload to the

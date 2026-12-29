@@ -16,6 +16,9 @@ public open partial class Compilation : BinderRuntime {
     func BinderRuntime.IsAccessible(symbol: Symbol, within: Symbol?, filePath: string?) -> bool =>
         AccessibilityUtilities.IsAccessible(symbol, within, filePath)
 
+    internal func CommonResultError(carrier: NamedTypeSymbol, left: TypeSymbol, right: TypeSymbol) -> NamedTypeSymbol? =>
+        _target.RuntimeContract.CommonResultError(self, carrier, left, right)
+
     internal func SpanElement(type: TypeSymbol?) -> TypeSymbol? => _target.RuntimeContract.SpanElement(type)
 
     internal func StackSpan(element: TypeSymbol) -> TypeSymbol? => _target.RuntimeContract.StackSpan(self, element)

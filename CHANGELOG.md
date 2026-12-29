@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Moved mixed-error `Result` chain selection into the neoCLR runtime
+  contract. .NET keeps distinct errors nested. Native neoCLR chains
+  require a unique most specific shared error interface.
+
 - Fixed RAV1503 when an unannotated `if` expression chooses between an
   interface and a value type implicitly convertible to that interface.
 

@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
@@ -234,29 +234,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     BoundExpression? UnaryExpressionServices.InstanceMutation(BoundExpression operand, ExpressionSyntax syntax,
         SyntaxKind kind, bool returnInvocation) =>
         TryBindInstanceCompoundAssignment(operand, null, syntax, kind, returnInvocation);
-
-    TypeSymbol RangeExpressionServices.IndexType => GetIndexType();
-
-    TypeSymbol RangeExpressionServices.RangeType => GetRangeType();
-
-    BoundExpression RangeExpressionServices.Operand(ExpressionSyntax syntax) => BindExpression(syntax);
-
-    BoundExpression RangeExpressionServices.ConvertOffset(BoundExpression value, ExpressionSyntax syntax)
-    {
-        var target = Compilation.GetSpecialType(SpecialType.System_Int32);
-        if (target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value))
-            return value;
-
-        var source = value.Type ?? Compilation.ErrorTypeSymbol;
-        if (IsAssignable(target, source, out var conversion))
-            return ApplyConversion(value, target, conversion, syntax);
-
-        ReportCannotConvertFromTypeToType(
-            source.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            target.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            syntax.GetLocation());
-        return new BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch);
-    }
 
     protected override bool IsAwaitExpressionAllowed() => AwaitExpressionBinding.Allowed(this);
 
@@ -593,37 +570,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         }
     }
 
-    private BoundExpression CreateNullableHasValueCondition(BoundExpression nullableOperand)
-    {
-        var nullableType = nullableOperand.Type;
-        if (nullableType is null)
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-
-        if (nullableType.TryGetUnion() is { TypeKind: TypeKind.Struct } &&
-            nullableType is NamedTypeSymbol namedUnionType)
-        {
-            var hasValueProperty = namedUnionType
-                .GetMembers("HasValue")
-                .OfType<PropertySymbol>()
-                .FirstOrDefault(property =>
-                    property.GetMethod is not null &&
-                    SymbolEqualityComparer.Default.Equals(property.ContainingType, namedUnionType));
-
-            if (hasValueProperty?.GetMethod is not null)
-                return new BoundInvocationExpression(
-                    hasValueProperty.GetMethod,
-                    Array.Empty<BoundExpression>(),
-                    nullableOperand,
-                    requiresReceiverAddress: true);
-        }
-
-        var nullLiteral = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, nullableType);
-        if (!BoundBinaryOperator.TryLookup(Compilation, SyntaxKind.NotEqualsToken, nullableType, nullableType, out var notEquals))
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-
-        return new BoundBinaryExpression(nullableOperand, notEquals, nullLiteral);
-    }
-
     private BoundLiteralExpression CreateBoolLiteral(bool value)
     {
         var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
@@ -670,12 +616,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     {
         return BindTypeSyntaxAndReport(typeSyntax, refKindHint: refKindHint);
     }
-
-    protected override TypeSymbol GetIndexType() =>
-        Compilation.GetTypeByMetadataName("System.Index") ?? Compilation.ErrorTypeSymbol;
-
-    protected override TypeSymbol GetRangeType() =>
-        Compilation.GetTypeByMetadataName("System.Range") ?? Compilation.ErrorTypeSymbol;
 
     private readonly struct ExecutionScope : IDisposable
     {

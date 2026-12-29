@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : IndexerAccessServices {
+    func ImplicitIndexServices.OrdinaryIndexer(type: TypeSymbol, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool) -> IndexerResolution =>
+        IndexerOverloadResolution.Resolve(self, type, arguments, syntax, setter, getter)
+
+    func ImplicitIndexServices.IsIndex(type: TypeSymbol) -> bool => SymbolEqualityComparer.Default.Equals(type, GetIndexType())
+
+    val ImplicitIndexServices.IntegerType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Int32)
+
+    func IndexerAccessibility.Accessible(symbol: Symbol) -> bool => IsSymbolAccessible(symbol)
+
+    func ImplicitIndexServices.IndexTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal("indexLocation", type, syntax)
+}

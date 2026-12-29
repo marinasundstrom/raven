@@ -9,6 +9,9 @@ public partial class Compilation : BinderRuntime
     bool BinderRuntime.IsAccessible(Symbol symbol, Symbol? within, string? filePath)
         => AccessibilityUtilities.IsAccessible(symbol, within, filePath);
 
+    internal NamedTypeSymbol? CommonResultError(NamedTypeSymbol carrier, TypeSymbol left, TypeSymbol right) =>
+        _target.RuntimeContract.CommonResultError(this, carrier, left, right);
+
     internal TypeSymbol? SpanElement(TypeSymbol? type) => _target.RuntimeContract.SpanElement(type);
     internal TypeSymbol? StackSpan(TypeSymbol element) => _target.RuntimeContract.StackSpan(this, element);
 

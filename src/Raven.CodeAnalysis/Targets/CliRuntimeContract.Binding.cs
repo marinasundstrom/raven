@@ -2,6 +2,9 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal abstract partial class CliRuntimeContract
 {
+    internal virtual NamedTypeSymbol? CommonResultError(RuntimeContractServices compilation, NamedTypeSymbol carrier,
+        TypeSymbol left, TypeSymbol right) => null;
+
     internal virtual TypeSymbol? SpanElement(TypeSymbol? type)
         => type is NamedTypeSymbol { Name: "Span" or "ReadOnlySpan", TypeArguments.Length: 1 } named &&
             named.ContainingNamespace?.ToDisplayString() == "System" ? named.TypeArguments[0] : null;

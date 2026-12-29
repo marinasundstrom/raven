@@ -8,6 +8,72 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 
 public sealed class RuntimeTargetContractTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_ResultChainsKeepDistinctErrorsNested()
+    {
+        var contract = new DotNetRuntimeContract(CompilationOptions.DotNet);
+        var services = ResultTypes(out var result, out var error);
+        var specific = ErrorInterface("Specific", error);
+
+        Assert.Null(contract.CommonResultError(services, result, error, specific));
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void NeoCLR_ResultChainsRequireNativeMetadataAndTheCanonicalCarrier(bool native, bool canonical)
+    {
+        var imports = new MetadataImportOptions("Runtime").WithNativeMetadata(native);
+        var contract = new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR.WithMetadataImportOptions(imports));
+        var services = ResultTypes(out var result, out var error);
+        var shared = ErrorInterface("Shared", error);
+        var specific = ErrorInterface("Specific", shared, error);
+        var carrier = canonical ? result : Named("Other", "System.Result`2");
+
+        var common = contract.CommonResultError(services, carrier, shared, specific);
+        Assert.Same(native && canonical ? shared : null, common);
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoCLR_ResultChainsRequireOneMostSpecificSharedError(bool reverse)
+    {
+        var imports = new MetadataImportOptions("Runtime").WithNativeMetadata();
+        var contract = new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR.WithMetadataImportOptions(imports));
+        var services = ResultTypes(out var result, out var error);
+        var first = ErrorInterface("First", error);
+        var second = ErrorInterface("Second", error);
+        var unrelated = ErrorInterface("Unrelated");
+        var left = Type("Left");
+        var right = Type("Right");
+        Set(left, "get_AllInterfaces", ImmutableArray.Create(first, second, unrelated, error));
+        Set(right, "get_AllInterfaces", ImmutableArray.Create(error, unrelated, second, first));
+        Assert.Null(contract.CommonResultError(services, result, reverse ? right : left, reverse ? left : right));
+
+        var both = ErrorInterface("Both", first, second, error);
+        Set(left, "get_AllInterfaces", ImmutableArray.Create(first, second, unrelated, error, both));
+        Set(right, "get_AllInterfaces", ImmutableArray.Create(both, error, unrelated, second, first));
+        Assert.Same(both, contract.CommonResultError(services, result, reverse ? right : left, reverse ? left : right));
+    }
+
+    private static Services ResultTypes(out NamedTypeSymbol result, out NamedTypeSymbol error)
+    {
+        var services = new Services();
+        services.Types["System.Result`2"] = result = Type("Result");
+        services.Types["System.Error"] = error = ErrorInterface("Error");
+        return services;
+    }
+
+    private static NamedTypeSymbol ErrorInterface(string name, params NamedTypeSymbol[] parents)
+    {
+        var type = Type(name, kind: TypeKind.Interface);
+        Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+        Set(type, "get_AllInterfaces", parents.ToImmutableArray());
+        return type;
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData("System.Collections.Generic.List`1", true)]
     [InlineData("System.Collections.Immutable.ImmutableList`1", true)]

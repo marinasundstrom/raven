@@ -4,6 +4,12 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class NeoClrCliRuntimeContract
 {
+    internal override NamedTypeSymbol? CommonResultError(RuntimeContractServices compilation, NamedTypeSymbol carrier,
+        TypeSymbol left, TypeSymbol right) =>
+        Options.MetadataImportOptions?.UseNativeMetadata == true
+            ? NeoClrResultErrors.Find(compilation, carrier, left, right)
+            : null;
+
     internal override (string Exposed, string Implementation) DefaultItemCollectionTypes
         => ("System.Collections.List`1", "System.Collections.ArrayList`1");
 

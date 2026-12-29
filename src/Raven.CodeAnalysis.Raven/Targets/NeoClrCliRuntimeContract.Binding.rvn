@@ -6,6 +6,14 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal partial class NeoClrCliRuntimeContract {
+    internal override func CommonResultError(compilation: RuntimeContractServices, carrier: NamedTypeSymbol,
+        left: TypeSymbol, right: TypeSymbol) -> NamedTypeSymbol? =>
+        if Options.MetadataImportOptions?.UseNativeMetadata == true {
+            NeoClrResultErrors.Find(compilation, carrier, left, right)
+        } else {
+            null
+        }
+
     internal override func IsInterpolationCapture(target: TypeSymbol?) -> bool =>
         target is NamedTypeSymbol type && (type.Name == "FormattableText" || type.Name == "TaggedTemplate") &&
         Options.MetadataImportOptions?.ObjectAssemblyName is string provider &&

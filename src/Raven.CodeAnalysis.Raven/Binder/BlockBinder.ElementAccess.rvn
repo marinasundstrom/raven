@@ -1,0 +1,84 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal open partial class BlockBinder : ElementAccessServices, IndexerOverloadServices {
+    private func BindElementAccessExpression(syntax: ElementAccessExpressionSyntax) -> BoundExpression {
+        let receiver = BindExpression(syntax.Expression)
+        return BindElementAccessExpression(receiver, syntax.ArgumentList, syntax, suppressNullWarning: false)
+    }
+
+    private func BindElementAccessExpression(receiver: BoundExpression, argumentList: BracketedArgumentListSyntax,
+        syntax: SyntaxNode, suppressNullWarning: bool) -> BoundExpression {
+        if !suppressNullWarning {
+            ReportNullableValueMemberAccess(receiver, syntax)
+        }
+        return ElementAccessBinding.Read(self, _diagnostics, receiver, argumentList, syntax)
+    }
+
+    val ElementAccessServices.ObjectType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Object)
+
+    func ElementAccessServices.BindIndex(syntax: ExpressionSyntax) -> BoundExpression => BindExpression(syntax)
+
+    func ElementAccessServices.ReadIndexer(receiver: BoundExpression, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, node: SyntaxNode) -> BoundExpression =>
+        IndexerAccessBinding.Read(self, receiver, arguments, syntax, node)
+
+    val ElementAccessServices.RangeType: TypeSymbol => GetRangeType()
+
+    func ElementAccessServices.ConvertRange(range: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression =>
+        ConvertRangeOperand(range, type, syntax)
+
+    func ElementAccessServices.ArraySlice(array: ArrayTypeSymbol, rangeType: TypeSymbol) -> MethodSymbol? =>
+        Compilation!.ResolveArraySliceMethod(array, rangeType)
+
+    func ElementAccessServices.RuntimeSlice(receiver: TypeSymbol, range: TypeSymbol) -> RuntimeRangeSliceMembers? =>
+        if receiver.SpecialType == SpecialType.System_String {
+            Compilation!.ResolveStringSliceMembers(range)
+        } else {
+            Compilation!.ResolveSpanSliceMembers(receiver, range)
+        }
+
+    func ElementAccessServices.SliceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol => CreateTempLocal("slice", type, syntax)
+
+    func IndexerAccessServices.ConvertReceiver(receiver: BoundExpression, type: TypeSymbol, syntax: SyntaxNode) -> BoundExpression =>
+        ApplyConversion(receiver, type, Compilation!.ClassifyConversion(receiver.Type!, type), syntax)
+
+    func IndexerOverloadServices.InstanceCandidates(type: TypeSymbol, setter: bool, getter: bool) -> List<PropertySymbol> =>
+        IndexerCandidateLookup.Instance(self, type, setter, getter)
+
+    func IndexerOverloadServices.AppendExtensions(candidates: List<PropertySymbol>, type: TypeSymbol, setter: bool, getter: bool) {
+        for property in LookupExtensionProperties("Item", type) {
+            if IndexerCandidateLookup.Extension(self, property, setter, getter) {
+                candidates.Add(property)
+            }
+        }
+    }
+
+    func IndexerOverloadServices.AcceptsArray(type: TypeSymbol, argument: BoundExpression) -> bool =>
+        argument.Type is TypeSymbol source && IsAssignable(type, source, out _)
+
+    func IndexerOverloadServices.ConvertArgument(argument: BoundExpression, type: TypeSymbol,
+        syntax: ExpressionSyntax, expanded: bool, out identity: bool) -> BoundExpression? {
+        identity = true
+        if !expanded && (type.TypeKind == TypeKind.Error || !ShouldAttemptConversion(argument)) {
+            return argument
+        }
+        let bound = BindLambdaToDelegateIfNeeded(argument, type)
+        let source: TypeSymbol = bound.Type else {
+            return null
+        }
+        if !IsAssignable(type, source, out let conversion) {
+            return null
+        }
+        identity = conversion.IsIdentity
+        return ApplyConversion(bound, type, conversion, syntax)
+    }
+
+    func IndexerOverloadServices.Ambiguous(first: PropertySymbol, second: PropertySymbol, setter: bool,
+        syntax: SeparatedSyntaxList<ArgumentSyntax>) =>
+        IndexerAccessBinding.Ambiguous(_diagnostics, first, second, setter, syntax)
+}

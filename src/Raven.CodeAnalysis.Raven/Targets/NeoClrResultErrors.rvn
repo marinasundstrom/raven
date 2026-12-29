@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+
+internal static class NeoClrResultErrors {
+    internal static func Find(compilation: RuntimeContractServices, carrier: NamedTypeSymbol,
+        left: TypeSymbol, right: TypeSymbol) -> NamedTypeSymbol? {
+        let result: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Result`2") else {
+            return null
+        }
+        if !SymbolEqualityComparer.Default.Equals(carrier.OriginalDefinition, result) {
+            return null
+        }
+        let error: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Error") else {
+            return null
+        }
+
+        let shared = List<NamedTypeSymbol>()
+        let candidates = HashSet<NamedTypeSymbol>(Interfaces(right), SymbolEqualityComparer.Default)
+        for contract in Interfaces(left) {
+            if candidates.Contains(contract) && Specializes(contract, error) {
+                shared.Add(contract)
+            }
+        }
+
+        // Two unrelated error interfaces must not be resolved by declaration order.
+        for candidate in shared {
+            if CoversAll(candidate, shared) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private static func Interfaces(type: TypeSymbol) -> IEnumerable<NamedTypeSymbol> =>
+        if type is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract {
+            type.AllInterfaces.Prepend(contract)
+        } else {
+            type.AllInterfaces
+        }
+
+    private static func Specializes(candidate: NamedTypeSymbol, other: NamedTypeSymbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(candidate, other) ||
+        candidate.AllInterfaces.Contains(other, SymbolEqualityComparer.Default)
+
+    private static func CoversAll(candidate: NamedTypeSymbol, shared: List<NamedTypeSymbol>) -> bool {
+        for other in shared {
+            if !Specializes(candidate, other) {
+                return false
+            }
+        }
+        return true
+    }
+}

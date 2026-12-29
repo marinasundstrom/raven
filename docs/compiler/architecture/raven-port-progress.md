@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port conditional access, element access, indexers and ranges (2026-12-29)
+
+Four more Raven block binder partials connect conditional chains, indexed
+reads, implicit indexers and ranges to their binding services. Both
+implementations reuse the conversion and diagnostic path for range
+operands and offsets. Nullable guards search directly for a struct
+union's own `HasValue` getter.
+
+The shared binder asks the runtime contract whether two distinct result
+errors can be combined. Only the neoCLR implementation with native
+metadata attempts [common error selection](../runtime-contracts.md#mixed-error-result-member-chains-neoclr-only).
+Six new C# cases cover the .NET default, native metadata, carrier
+identity, ambiguous interfaces and a unique specialization in either
+operand order.
+
+The temporary .NET 11 harness redirects 40 additional methods and
+getters, for 341 across 38 block binder partials. It passes the binder
+as an explicit receiver. It also runs the Raven implementation of
+`NeoClrResultErrors.Find`. Compilation and runtime contract dispatch
+still use C# in this harness. Both Raven assemblies passed IL verification.
+
+The C# reference, hybrid and rebuilt hybrid matched the baseline by name
+on 993 focused cases and 7,709 parity cases each. All three passed the
+same 68 runtime contract cases. These suites can overlap. Each build
+compiled the neoCLR mixed-error chain fixture. The interpreter and JIT
+both passed its success and failure checks, including the diagnostic
+cause and exit status.
+
 ## Port member access, constructors and object initializers (2026-12-29)
 
 Four Raven partials connect the block binder to member and receiver
