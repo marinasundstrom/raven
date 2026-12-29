@@ -20,6 +20,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run analyzer and code-fix behavior on the standalone Raven library (2026-12-29)
+
+Shared 47 more original test files covering initialization, unused members,
+return values, pattern exhaustiveness and source edits. All 337 named cases
+matched the original suite in the C# parity project and standalone Raven
+library at 6e8be086a on .NET 11. The original run also covered 12 unused-local
+cases. Qualify those separately because they load the standard macro plugin.
+
 ## Share optional analyzer diagnostics and edits (2026-12-29)
 
 Linked the original code-fix verifier and its test base alongside the analyzer

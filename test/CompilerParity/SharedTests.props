@@ -85,6 +85,53 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLetInsteadOfValCodeFixTests.cs" Link="Diagnostics/PreferLetInsteadOfValCodeFixTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferNewLineBetweenDeclarationsAnalyzerTests.cs" Link="Diagnostics/PreferNewLineBetweenDeclarationsAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferNewLineBetweenDeclarationsCodeFixTests.cs" Link="Diagnostics/PreferNewLineBetweenDeclarationsCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ConversionCastCodeFixTests.cs" Link="Diagnostics/ConversionCastCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/DisposableObjectAnalyzerTests.cs" Link="Diagnostics/DisposableObjectAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/EventDelegateMustBeNullableAnalyzerTests.cs" Link="Diagnostics/EventDelegateMustBeNullableAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ExpressionBodyToBlockBodyAnalyzerTests.cs" Link="Diagnostics/ExpressionBodyToBlockBodyAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ExpressionBodyToBlockBodyCodeFixTests.cs" Link="Diagnostics/ExpressionBodyToBlockBodyCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ImmutableCollectionOperationResultAnalyzerTests.cs" Link="Diagnostics/ImmutableCollectionOperationResultAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ImplementInterfaceMembersCodeFixTests.cs" Link="Diagnostics/ImplementInterfaceMembersCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MatchExhaustivenessCodeFixTests.cs" Link="Diagnostics/MatchExhaustivenessCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberCanBePrivateAnalyzerTests.cs" Link="Diagnostics/MemberCanBePrivateAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberCanBePrivateCodeFixTests.cs" Link="Diagnostics/MemberCanBePrivateCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberCanBeStaticAnalyzerTests.cs" Link="Diagnostics/MemberCanBeStaticAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberCanBeStaticCodeFixTests.cs" Link="Diagnostics/MemberCanBeStaticCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MergeStringLiteralConcatenationCodeFixTests.cs" Link="Diagnostics/MergeStringLiteralConcatenationCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MissingReturnTypeAnnotationAnalyzerTests.cs" Link="Diagnostics/MissingReturnTypeAnnotationAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MissingReturnTypeAnnotationCodeFixTests.cs" Link="Diagnostics/MissingReturnTypeAnnotationCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/NonNullDeclarationsAnalyzerTests.cs" Link="Diagnostics/NonNullDeclarationsAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/NonNullDeclarationsCodeFixTests.cs" Link="Diagnostics/NonNullDeclarationsCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PragmaWarningSuppressionCodeFixProviderTests.cs" Link="Diagnostics/PragmaWarningSuppressionCodeFixProviderTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferDuLinqExtensionsAnalyzerTests.cs" Link="Diagnostics/PreferDuLinqExtensionsAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferDuLinqExtensionsCodeFixTests.cs" Link="Diagnostics/PreferDuLinqExtensionsCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferIsNullOverEqualityCodeFixTests.cs" Link="Diagnostics/PreferIsNullOverEqualityCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferTargetTypedUnionCaseAnalyzerTests.cs" Link="Diagnostics/PreferTargetTypedUnionCaseAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferTargetTypedUnionCaseCodeFixTests.cs" Link="Diagnostics/PreferTargetTypedUnionCaseCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferTargetTypedUnionCaseInTargetTypedContextAnalyzerTests.cs" Link="Diagnostics/PreferTargetTypedUnionCaseInTargetTypedContextAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferTargetTypedUnionCaseInTargetTypedContextCodeFixTests.cs" Link="Diagnostics/PreferTargetTypedUnionCaseInTargetTypedContextCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/RedundantAccessorDeclarationAnalyzerTests.cs" Link="Diagnostics/RedundantAccessorDeclarationAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/RedundantAccessorDeclarationCodeFixTests.cs" Link="Diagnostics/RedundantAccessorDeclarationCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/RemoveRedundantImportCodeFixTests.cs" Link="Diagnostics/RemoveRedundantImportCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ReturnedValueHandlingAnalyzerTests.cs" Link="Diagnostics/ReturnedValueHandlingAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/SingleStatementBlockBodyAnalyzerTests.cs" Link="Diagnostics/SingleStatementBlockBodyAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/SingleStatementBlockBodyCodeFixTests.cs" Link="Diagnostics/SingleStatementBlockBodyCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/StringConcatenationAnalyzerTests.cs" Link="Diagnostics/StringConcatenationAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/StringConcatenationToInterpolatedStringCodeFixTests.cs" Link="Diagnostics/StringConcatenationToInterpolatedStringCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ThrowStatementUseResultAnalyzerTests.cs" Link="Diagnostics/ThrowStatementUseResultAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnawaitedTaskAnalyzerTests.cs" Link="Diagnostics/UnawaitedTaskAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UninitializedFieldAnalyzerTests.cs" Link="Diagnostics/UninitializedFieldAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UninitializedPropertyAnalyzerTests.cs" Link="Diagnostics/UninitializedPropertyAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnsafeUnwrapAnalyzerTests.cs" Link="Diagnostics/UnsafeUnwrapAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedExpressionResultAnalyzerTests.cs" Link="Diagnostics/UnusedExpressionResultAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedImportDirectiveAnalyzerTests.cs" Link="Diagnostics/UnusedImportDirectiveAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedMethodAnalyzerTests.cs" Link="Diagnostics/UnusedMethodAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedParameterAnalyzerTests.cs" Link="Diagnostics/UnusedParameterAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedPropertyAnalyzerTests.cs" Link="Diagnostics/UnusedPropertyAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedPropertyCodeFixTests.cs" Link="Diagnostics/UnusedPropertyCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedVariableAnalyzerTests.cs" Link="Diagnostics/UnusedVariableAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/VarCanBeLetAnalyzerTests.cs" Link="Diagnostics/VarCanBeLetAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/VarCanBeLetCodeFixTests.cs" Link="Diagnostics/VarCanBeLetCodeFixTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerTestBase.cs" Link="Testing/AnalyzerTestBase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerVerifier.cs" Link="Testing/AnalyzerVerifier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" Link="Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" />
