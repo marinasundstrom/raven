@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET type loading failure for records and unions when a class
+  shares the full name of the optional `IRavenStructuredDisplay` interface.
+
 - Fixed a stack overflow when a neoCLR source-defined `System.Object` declares
   a class base. The compiler now reports `RAVT003` and rejects emission.
 

@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Resolve the structured display marker in the Raven emitter (2026-12-29)
+
+TypeGenerator referenced a missing RavenRuntimeTypeNames helper. Both
+implementations prefer the metadata reference and fall back to compilation
+lookup for the source-defined marker. Only an interface can be emitted as
+the optional marker. With a class of the same name the unmodified C# compiler
+reported successful emission but loading the record threw TypeLoadException.
+
+The .NET 11 regression loads a record, a union and a case for both source
+shapes. Both cases passed on the fixed C# compiler and the hybrid calling
+the emitted Raven helper. The same 78 adjacent code generation tests passed
+before and after the change and on the hybrid. The probe passed IL verification.
+Both revised builds passed the same 7,709 parity tests. All 2,861 Raven
+inputs parsed. Direct document checks for TypeGenerator and RavenRuntimeTypeNames
+passed without the C# reference. Native neoCLR emission does not use this
+.NET marker lookup and was not executed.
+
+A stack sample during declaration checking showed ConformanceOwner walking
+interface ancestry for a .NET method match. Check whether the runtime Self
+contract can exclude that work on targets without native Self before
+repeating the whole-compilation diagnostic probe.
+
 ## Port the JavaScript interop generator (2026-12-29)
 
 All four SourceGeneration files now have Raven implementations. The C# and

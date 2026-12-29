@@ -1,3 +1,11 @@
+**Structured display (.NET only).** The .NET emitter adds the optional
+`Raven.Runtime.CompilerServices.IRavenStructuredDisplay` marker to records,
+unions and their case types. It looks in metadata references first and
+falls back to the compilation lookup so Raven.Core can define the marker
+in source. If the resolved type is missing or is not an interface, the
+emitter omits the marker. Adding a class to the interface list would
+produce a type the CLR cannot load.
+
 **Pattern type lookup.** A namespace can qualify a type in a pattern.
 When the final name resolves to a namespace, the binder reports the
 ordinary type lookup diagnostic (RAV0103) and continues with an error

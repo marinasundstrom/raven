@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal static class RavenRuntimeTypeNames {
+    const StructuredDisplayInterface: string = "Raven.Runtime.CompilerServices.IRavenStructuredDisplay"
+
+    static func GetStructuredDisplayInterface(compilation: Compilation) -> NamedTypeSymbol? {
+        let marker = compilation.TryGetMetadataReferenceTypeByMetadataName(StructuredDisplayInterface)
+            ?? compilation.GetTypeByMetadataName(StructuredDisplayInterface)
+        return if marker is { TypeKind: TypeKind.Interface } then marker else null
+    }
+}
