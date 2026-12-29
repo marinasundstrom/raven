@@ -29,6 +29,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void NoResultProjectionProducesInhabitedUnit()
     {
         var compilation = Create();
@@ -41,6 +42,7 @@ public sealed class NativeStructuralFunctionTests
     [Theory]
     [InlineData("class Forwarder<T> { func Invoke: T with args { return 1 } }")]
     [InlineData("class Forwarder<T> where T: func { func Invoke: T with args { return 1 } }")]
+    [Trait("Target", "NeoCLR")]
     public void FunctionMethodsRejectUnprovenSignaturesAndArbitraryOpenResults(string source)
     {
         var compilation = Create(source);
@@ -49,6 +51,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void FunctionMethodSyntaxIsGatedToNeoClr()
     {
         var compilation = Create("class Forwarder<T> where T: func { func Invoke: T with args { return default(ReturnType<T>) } }", TargetPlatform.DotNet);
@@ -57,6 +60,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void ReturnProjectionRemainsOpenAndSubstitutesWithFunctionArgument()
     {
         var compilation = Create("""
@@ -77,6 +81,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void FunctionMethodBindsNullableObjectArgumentsAndMaterializesParameters()
     {
         const string source = """
@@ -175,6 +180,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void NativeSignaturesHaveStructuralIdentityWithoutNominalDelegateAncestry()
     {
         var compilation = Create();
@@ -195,6 +201,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void NativeNoResultAndInhabitedUnitRemainDistinct()
     {
         var compilation = Create();
@@ -206,6 +213,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void CallbackOverloadsPreserveParameterAndResultShapesDuringLookup()
     {
         var compilation = Create("""
@@ -234,6 +242,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void DotNetKeepsNominalFunctionTransport()
     {
         var compilation = Create(target: TargetPlatform.DotNet);
@@ -244,6 +253,7 @@ public sealed class NativeStructuralFunctionTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void SubstitutionAndInferenceTraverseFunctionParametersAndResults()
     {
         var compilation = Create("""

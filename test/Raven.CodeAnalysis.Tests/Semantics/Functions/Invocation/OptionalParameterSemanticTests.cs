@@ -42,6 +42,7 @@ public sealed class OptionalParameterSemanticTests : CompilationTestBase, IDispo
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionArgument_UsesNoneCase()
     {
         const string source = """
@@ -84,6 +85,7 @@ let result = Identity()
     [Theory]
     [InlineData("Optional<int>", ".Some(1)")]
     [InlineData("Mailbox", ".Bounded(100)")]
+    [Trait("Target", "Shared")]
     public void UnionCaseDefaults_OtherThanOptionNone_AreRejected(string parameterType, string defaultValue)
     {
         var source = $$"""
@@ -108,6 +110,7 @@ class Processor {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void OptionNoneDefault_RoundTripsThroughMetadata()
     {
         var producerTree = SyntaxTree.ParseText(
@@ -168,6 +171,7 @@ public class Provider {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionalArgument_UsesDefaultValue()
     {
         const string source = """
@@ -205,6 +209,7 @@ class Calculator {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionalArgument_UsesDefaultLiteralValue()
     {
         const string source = """
@@ -242,6 +247,7 @@ class Calculator {
     [Theory]
     [InlineData("byte", (byte)0)]
     [InlineData("long", 0L)]
+    [Trait("Target", "Shared")]
     public void EnumDefaultLiteralUsesUnderlyingStorage(string storage, object zero)
     {
         var source = $$"""
@@ -266,6 +272,7 @@ class Calculator {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void Invocation_OmitsOptionalArgument_UsesTargetTypedEnumDefault()
     {
         const string source = """
@@ -310,6 +317,7 @@ class Calculator {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_FromMetadata()
     {
         const string source = """
@@ -364,6 +372,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_WithNamedArguments()
     {
         const string source = """
@@ -405,6 +414,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_InOverloadResolution()
     {
         const string source = """
@@ -448,6 +458,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_WithEnum()
     {
         const string source = """
@@ -496,6 +507,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesOptionalAttribute_DefaultsToTypeDefault()
     {
         const string source = """
@@ -533,6 +545,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesOptionalAttribute_DefaultStructUsesDefaultLiteral()
     {
         const string source = """
@@ -572,6 +585,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesOptionalAttribute_DefaultReferenceUsesNullLiteral()
     {
         const string source = """
@@ -611,6 +625,7 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void Invocation_UsesDefaultParameterValueAttribute_NotConvertible_ReportsDiagnostic()
     {
         const string source = """

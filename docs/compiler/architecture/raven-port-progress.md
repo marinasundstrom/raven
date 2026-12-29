@@ -20,6 +20,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run diagnostic verification and inference tests against both compilers (2026-12-29)
+
+Shared the C# diagnostic verifier, matcher, base class and verifier tests
+as source. Each parity project resolves these helpers against its own
+compiler. Fourteen original test files add 377 cases covering overload
+selection, inference, optional arguments, structural functions, propagation,
+patterns, aliases, nullable diagnostics, symbol display and standard unions.
+The verifier itself contributes six tests. No expected diagnostics changed.
+
+On .NET 11, all 377 original tests passed in the original project and all
+383 matched by name in C# parity and the Raven component harness. The 45
+optional-parameter and structural-function cases also passed on Raven
+after the target trait updates. The harness linked the Never component
+into the earlier Raven library. Target selection tests do not imply
+native execution.
+
+Before these additions the full C# parity run at dbed13767 passed 9,586
+tests, retaining every name from the previous 9,116-case run. The whole
+Raven build at 6e8be086a uses its own earlier input and test snapshot.
+
 ## Share target-sensitive semantic regression tests (2026-12-29)
 
 Linked six original C# test files into both parity projects. The 100 cases
