@@ -7,11 +7,11 @@ internal partial class BoundLiteralExpression : BoundExpression {
         ConvertedType = convertedType
     }
 
-    val Kind: BoundLiteralExpressionKind { get; }
-
     val Value: object? { get; }
 
     val ConvertedType: TypeSymbol? { get; }
+
+    val Kind: BoundLiteralExpressionKind { get; }
 
     override func GetConvertedType() -> TypeSymbol? => ConvertedType
 }

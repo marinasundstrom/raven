@@ -513,6 +513,20 @@
     <Using Include="Xunit" />
     <Using Include="Xunit.Abstractions" />
     <Using Include="Shouldly" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/GlobalUsings.cs" Link="GlobalUsings.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LocationTests.cs" Link="Text/LocationTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundTreePrinterTests.cs" Link="BoundTree/BoundTreePrinterTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BinderTreePrinterTests.cs" Link="BoundTree/BinderTreePrinterTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerOperationEnumeratorTests.cs" Link="Diagnostics/AnalyzerOperationEnumeratorTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerSymbolEnumeratorTests.cs" Link="Diagnostics/AnalyzerSymbolEnumeratorTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/CompilerDiagnosticsLookupTests.cs" Link="Diagnostics/CompilerDiagnosticsLookupTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/DiagnosticPropertiesTests.cs" Link="Diagnostics/DiagnosticPropertiesTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/SourceGeneration/GeneratorDriverContractTests.cs" Link="SourceGeneration/GeneratorDriverContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/SourceGeneration/GeneratorDriverTests.cs" Link="SourceGeneration/GeneratorDriverTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/SourceGeneration/JavaScriptInteropContractTests.cs" Link="SourceGeneration/JavaScriptInteropContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/SourceGeneration/JavaScriptInteropGeneratorTests.cs" Link="SourceGeneration/JavaScriptInteropGeneratorTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionServiceMacroTests.cs" Link="Completion/CompletionServiceMacroTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionServiceMemberAccessTests.cs" Link="Completion/CompletionServiceMemberAccessTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/TextSpanTests.cs" Link="TextSpanTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LinePositionTests.cs" Link="LinePositionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/TextCoordinateContractTests.cs" Link="TextCoordinateContractTests.cs" />

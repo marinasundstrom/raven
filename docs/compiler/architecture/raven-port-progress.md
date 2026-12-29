@@ -22,6 +22,20 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Match literal details in the bound-tree printer (2026-12-30)
+
+Linked original completion, generator, diagnostic, location and printer
+tests and the original global text import. Both C# runs passed the same
+136 cases. The standalone Raven library at 6e8be086a passed 135. Its
+BoundLiteralExpression declared Kind before Value, so the reflection-based
+printer displayed Kind between Type and Value. Kept the original assertion
+and matched the [documented order](../development/debugging.md) by aligning
+Raven property declarations with C#.
+
+Compiled the corrected Raven file on .NET 11 with a minimal base class.
+Its property metadata now matches C# (Value, ConvertedType, Kind). The
+full 136-case rerun requires the updated 3,038-source Raven build.
+
 ## Verify emitted programs in both .NET parity hosts (2026-12-30)
 
 Linked driver verification and dependency helpers from source. Stack samples
