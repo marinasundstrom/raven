@@ -5175,6 +5175,10 @@ Version 1 contains `libraries` entries (`assemblyName`, `sources`, `types`) and 
 existing runtime contracts; null/omitted means the profile does not supply them. Source
 paths are used by acceptance tooling, not automatically compiled by the driver. The
 iteration interface names must have the same declared owner as the contract assembly.
+A `disposal` contract must also name an interface owned by its declared assembly.
+An omitted or null `interfaceTypeName` fails manifest validation with
+`InvalidDataException` before the host configures the compiler. This check is
+independent of how either target represents cleanup.
 Unknown JSON members/versions, duplicate owners, missing declarations and conflicting
 core/source declarations fail before publishing output.
 

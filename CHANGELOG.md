@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Bootstrap ownership manifests with missing or null disposal interface names
+  now report invalid manifest data instead of a dictionary argument error.
+
 - Document analysis now respects `ConcurrentAnalysis = false` and propagates
   cancellation even when no analyzers are registered.
 

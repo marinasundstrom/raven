@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port bootstrap ownership validation (2026-12-29)
+
+Both readers reject a missing or null disposal interface as invalid manifest
+data before dictionary lookup. Both reuse serializer options, partition source
+and imported primitives in one pass and decide once per type whether it can
+replace a bootstrap declaration. The native primitive mapping stays in the
+bootstrap host. This does not select a BCL shim or change default .NET output.
+
+The .NET 11 component passed ILVerify. Nineteen shared C# cases exercised both
+readers, including the four existing erased-value ownership cases. Six adjacent
+C# cases passed before and after the change. The two disposal-owner cases also
+passed against the Raven component. All 8,246 C# cases matched the Raven run
+with 64 extra cases. These checks cover neoCLR configuration on .NET without
+executing native code.
+
 ## Port document analyzer execution (2026-12-29)
 
 The document driver takes the immutable ProjectInfo snapshot. The C# Workspace
