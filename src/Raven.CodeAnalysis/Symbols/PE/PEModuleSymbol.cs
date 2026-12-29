@@ -62,7 +62,9 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
 
     public TypeSymbol? GetType(Type type)
     {
-        if (type.IsPointer || type.IsByRef)
+        // A constructed type is a use of a declaration. Registering it as a
+        // definition would add a second member to its namespace or declaring type.
+        if (type.IsPointer || type.IsByRef || type.IsConstructedGenericType)
             return _reflectionTypeLoader.ResolveType(type);
 
         if (_typeSymbolTypeInfoMapping.TryGetValue(type, out var typeSymbol))

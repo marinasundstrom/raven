@@ -677,6 +677,15 @@ because the bottom type converts to every type.
 
 # Runtime Contracts
 
+## Imported constructed types (.NET only)
+
+When a PE module encounters a constructed generic type, resolve it through
+the reflection loader. The loader applies type arguments at each level of
+the declaring type chain. Only the generic definition belongs in the member
+list. For example, discovering an extension on `ImmutableArray<int>.Builder`
+must preserve the `int` argument without making `ImmutableArray<string>.Builder`
+ambiguous. Native neoCLR metadata does not use this PE module path.
+
 ## Constructed generic member lookup (.NET only)
 
 Reflection lookup on a constructed type uses the substituted parameter type

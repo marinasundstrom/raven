@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep constructed generic imports out of PE declaration lists (2026-12-29)
+
+The ordinary .NET project path reported 210 errors, including 147 ambiguous
+`Builder` references. A reduced C# regression proved that discovering the
+receiver of an extension on `ImmutableArray<int>.Builder` registered another
+nested declaration. Both PE module implementations now delegate constructed
+types to the reflection loader. The test checks the closed receiver, the
+single nested definition and an independent string construction.
+
+The .NET 11 driver built the Raven library in 2,183 seconds. The C# and
+Raven projects passed all 7,744 shared cases by name, including the later
+span constructor and union allocation regressions. All 64 additional Raven
+checks passed too. Native neoCLR was not run.
+
+The normal driver reported 4,190 warnings, including 3,168 RAV0403 warnings.
+ILVerify reported three unverifiable stack allocations and 15 stack mismatches
+at runtime-async returns. The .NET 11 runtime executed the async tests.
+Track verifier support and compare portable state machine emission separately.
+The standalone host checks its own inputs independently of the driver's
+implicit compiler and macro references.
+
+Performance follow-up: measure repeated PE namespace misses and reflection
+lookups during import and diagnostic binding. Preserve provider selection,
+type forwarding and retries after partial setup. Profile workspace analyzer
+cost separately, particularly unused imports and operation traversal.
+
 ## Remove the seed from the Raven library dependency graph (2026-12-29)
 
 The Raven project now declares Mono.Cecil directly. MSBuild ResolveReferences

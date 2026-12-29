@@ -1,14 +1,42 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.Symbols;
 
 [Trait("Target", "DotNet")]
 public sealed class PEModuleContractTests
 {
+    [Fact]
+    public void DotNet_ClosedExtensionReceiverDoesNotRegisterAnotherNestedDefinition()
+    {
+        var framework = TargetFrameworkResolver.ResolveVersion("net11.0");
+        var references = TargetFrameworkResolver.GetReferenceAssemblies(framework)
+            .Append(typeof(BuilderReceiverFixture).Assembly.Location)
+            .Select(MetadataReference.CreateFromFile).ToArray();
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Immutable.*
+
+            class Probe {
+                func Create() -> ImmutableArray<string>.Builder => ImmutableArray.CreateBuilder<string>()
+            }
+            """);
+        var compilation = Compilation.Create("BuilderConsumer", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var extensions = Assert.IsType<PENamedTypeSymbol>(
+            compilation.GetTypeByMetadataName(typeof(BuilderReceiverFixture).FullName!));
+        var receiver = extensions.GetExtensionReceiverType();
+        Assert.NotNull(receiver);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(receiver!.ContainingType!.TypeArguments).SpecialType);
+        var owner = compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableArray`1")!;
+        Assert.Single(owner.GetMembers("Builder").OfType<NamedTypeSymbol>());
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void NamespacePathsAreInternedWithinTheModule()
     {
@@ -182,4 +210,9 @@ public sealed class PEModuleContractTests
         assembly.AddModules(module);
         return (assembly, module);
     }
+}
+
+internal static class BuilderReceiverFixture
+{
+    public static int Size(this ImmutableArray<int>.Builder builder) => builder.Count;
 }
