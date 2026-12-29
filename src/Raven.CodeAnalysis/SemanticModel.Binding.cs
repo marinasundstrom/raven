@@ -4364,7 +4364,7 @@ public partial class SemanticModel
                 if (candidate.ExplicitInterfaceImplementations.Any(implementation =>
                         SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
                     && (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod)
-                        || MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!))))
+                        || MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceMethod))))
                 {
                     return true;
                 }
@@ -4379,7 +4379,7 @@ public partial class SemanticModel
                 if (candidate is SourceMethodSymbol { IsSignatureSkeleton: true })
                     return true;
 
-                if (MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!)))
+                if (MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceMethod)))
                 {
                     return true;
                 }
@@ -4418,7 +4418,7 @@ public partial class SemanticModel
                     continue;
                 }
 
-                if (PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceProperty.ContainingType!)))
+                if (PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceProperty)))
                 {
                     return true;
                 }

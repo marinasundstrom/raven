@@ -2472,6 +2472,14 @@ used by neoCLR, with no new native metadata encoding.
 
 ## Native Self adapter services (2026-11-14)
 
+Interface method and property matching consults the target's
+`HasNativeSelfContract` capability before looking up the owner for
+`Self` substitution. With the capability disabled, the check skips
+the interface ancestry walk and does not inspect signatures or type
+arguments for a marker. Ordinary signature matching still runs. When
+enabled, inherited conformance uses the declaring base type until a
+derived type explicitly redeclares the conformance.
+
 NativeSelfMethodSymbol and NativeSelfPropertySymbol now consume
 RuntimeSelfTypeServices directly in both source implementations. They preserve
 substitution capability gating, projected parameter metadata, accessor caches and

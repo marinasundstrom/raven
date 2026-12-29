@@ -52,6 +52,19 @@ public sealed class RuntimeSelfTypesContractTests
     }
 
     [Fact]
+    public void DisabledCapabilitySkipsSignatureAndTypeArgumentLookup()
+    {
+        var services = new Services { HasNativeSelfContract = false };
+        // These symbols throw if the compiler requests their unbound members.
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Call");
+        var type = Make<NamedTypeSymbol>(SymbolKind.Type, "Unbound");
+        Assert.Same(type, RuntimeSelfTypes.SignatureOwner(services, type, method));
+        Assert.False(RuntimeSelfTypes.Contains(services, method));
+        Assert.False(RuntimeSelfTypes.Contains(services, type));
+        Assert.Same(type, RuntimeSelfTypes.Substitute(services, type, type));
+    }
+
+    [Fact]
     public void NamedGenericSubstitutionRebuildsArgumentsUsingItsDefinition()
     {
         var marker = Marker();
@@ -59,14 +72,18 @@ public sealed class RuntimeSelfTypesContractTests
         var constructed = Type("Box");
         var implementing = Type("Implementation");
         var expected = Type("Rebuilt");
-        Set(constructed, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(marker));
+        var unchanged = Type("Other");
+        Set(constructed, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(unchanged, marker));
         Set(constructed, "get_ConstructedFrom", definition);
         Set(definition, "Construct", new Func<object?[]?, object?>(arguments =>
         {
-            Assert.Same(implementing, Assert.Single((TypeSymbol[])arguments![0]!));
+            Assert.Collection((TypeSymbol[])arguments![0]!,
+                first => Assert.Same(unchanged, first),
+                second => Assert.Same(implementing, second));
             return expected;
         }));
         Assert.Same(expected, RuntimeSelfTypes.Substitute(new Services(), constructed, implementing));
+        Assert.Same(marker, constructed.TypeArguments[1]);
         Assert.Same(implementing, RuntimeSelfTypes.Substitute(new Services(), implementing, implementing));
     }
 
@@ -89,6 +106,8 @@ public sealed class RuntimeSelfTypesContractTests
         Set(derived, "get_AllInterfaces", ImmutableArray.Create(contract));
         if (redeclares) Set(derived, "get_Interfaces", ImmutableArray.Create(contract));
         var services = new Services { HasNativeSelfContract = enabled };
+        Set(property, "get_ContainingType", contract);
+        Assert.Same(!enabled || redeclares ? derived : parent, RuntimeSelfTypes.SignatureOwner(services, derived, property));
         Assert.Same(redeclares ? derived : parent, RuntimeSelfTypes.ConformanceOwner(derived, contract));
         Assert.Equal(enabled, RuntimeSelfTypes.HasSelfContract(services, contract));
         Assert.Equal(expected, RuntimeSelfTypes.SatisfiesConstraint(services, derived, contract));

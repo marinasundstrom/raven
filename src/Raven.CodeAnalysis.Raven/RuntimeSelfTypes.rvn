@@ -33,6 +33,14 @@ internal static class RuntimeSelfTypes {
     internal static func RequiresStructReceiver(contract: NamedTypeSymbol) -> bool =>
         DeclaresStructReceiver(contract) || contract.AllInterfaces.Any(DeclaresStructReceiver)
 
+    internal static func SignatureOwner(compilation: RuntimeSelfTypeServices, type: NamedTypeSymbol, requirement: Symbol) -> NamedTypeSymbol {
+        return if compilation.HasNativeSelfContract {
+            ConformanceOwner(type, requirement.ContainingType!)
+        } else {
+            type
+        }
+    }
+
     internal static func ConformanceOwner(type: NamedTypeSymbol, contract: NamedTypeSymbol) -> NamedTypeSymbol {
         var current: NamedTypeSymbol? = type
         while let owner: NamedTypeSymbol = current {
@@ -100,13 +108,55 @@ internal static class RuntimeSelfTypes {
         if let array: ArrayTypeSymbol = type {
             return compilation.CreateArrayTypeSymbol(Substitute(compilation, array.ElementType, implementingType), array.Rank, array.FixedLength)
         }
-        if type is NamedTypeSymbol named && !named.TypeArguments.IsDefaultOrEmpty {
-            return ((NamedTypeSymbol)named.ConstructedFrom!).Construct(named.TypeArguments.Select(func(t) => Substitute(compilation, t, implementingType)).ToArray())
+        if let named: NamedTypeSymbol = type {
+            let arguments = named.TypeArguments
+            if arguments.IsDefaultOrEmpty {
+                return type
+            }
+
+            let substituted = TypeSymbol[](arguments.Length)
+            for i in 0..arguments.Length {
+                substituted[i] = Substitute(compilation, arguments[i], implementingType)
+            }
+            return ((NamedTypeSymbol)named.ConstructedFrom!).Construct(substituted)
         }
+
         return type
     }
 
-    internal static func Contains(compilation: RuntimeSelfTypeServices, type: TypeSymbol) -> bool => IsSelf(compilation, type) || type is ArrayTypeSymbol array && Contains(compilation, array.ElementType) || type is NamedTypeSymbol named && named.TypeArguments.Any(func(t) => Contains(compilation, t))
+    internal static func Contains(compilation: RuntimeSelfTypeServices, type: TypeSymbol) -> bool {
+        if !compilation.HasNativeSelfContract {
+            return false
+        }
+        if IsSelf(compilation, type) {
+            return true
+        }
+        if let array: ArrayTypeSymbol = type {
+            return Contains(compilation, array.ElementType)
+        }
+        if let named: NamedTypeSymbol = type {
+            for argument in named.TypeArguments {
+                if Contains(compilation, argument) {
+                    return true
+                }
+            }
+        }
 
-    internal static func Contains(compilation: RuntimeSelfTypeServices, method: MethodSymbol) -> bool => Contains(compilation, method.ReturnType) || method.Parameters.Any(func(p) => Contains(compilation, p.Type))
+        return false
+    }
+
+    internal static func Contains(compilation: RuntimeSelfTypeServices, method: MethodSymbol) -> bool {
+        if !compilation.HasNativeSelfContract {
+            return false
+        }
+        if Contains(compilation, method.ReturnType) {
+            return true
+        }
+        for parameter in method.Parameters {
+            if Contains(compilation, parameter.Type) {
+                return true
+            }
+        }
+        return false
+    }
 }

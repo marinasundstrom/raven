@@ -16,6 +16,40 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Skip native Self inspection when the target disables it (2026-12-29)
+
+The .NET declaration pass inspected every interface on the implementing
+type to find an owner it never used. Both semantic models now request the
+signature owner through RuntimeSelfTypes. For targets with native Self the
+owner is still the nearest declaration of conformance, including through
+inherited interfaces. Ordinary interface checks and constraint satisfaction
+are unchanged. With the capability disabled, marker detection returns
+without inspecting unbound signatures or descending through type arguments.
+The new shared regression previously threw on the return type lookup.
+
+Both implementations now scan arguments and parameters without capturing
+predicates. Generic substitution fills a fresh array in declaration order.
+A shared test checks mixed ordinary and Self arguments and verifies that the
+original type retains the marker.
+
+A .NET 11 allocation probe used the imported List<T> implementation of
+IEnumerable<T>.GetEnumerator. One check resolved the signature owner,
+tested the method for Self and substituted the return type. After 1,000
+warmups, 10,000 checks averaged 5,824 bytes apiece on the previous C#
+implementation, 32 with the capability checks and zero on both final paths
+after removing the captured substitution callback. This is a measurement
+of that lookup sequence only.
+
+On .NET 11 the C# build and a hybrid with six Raven methods for owner
+selection, marker detection and substitution passed the same 13 updated
+contract tests, 223 focused tests and 7,709 parity tests. The 223 also
+passed before the change. IL verification passed. This includes host-side
+neoCLR target checks for inherited and redeclared Self and struct receivers.
+The hybrid uses C# semantic model callers and does not run the native VM.
+All 2,861 inputs parsed without errors. Direct semantic checks without
+the C# reference passed for RuntimeSelfTypes, SemanticModel.Implementations,
+Compilation.NativeSelf and TypeGenerator.
+
 ## Resolve the structured display marker in the Raven emitter (2026-12-29)
 
 TypeGenerator referenced a missing RavenRuntimeTypeNames helper. Both

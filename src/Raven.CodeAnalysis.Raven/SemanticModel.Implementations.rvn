@@ -247,7 +247,7 @@ public open partial class SemanticModel {
                 }
                 if candidate.ExplicitInterfaceImplementations.Any(func(impl) => SymbolEqualityComparer.Default.Equals(impl, interfaceMethod)) &&
                     (!RuntimeSelfTypes.Contains(Compilation, interfaceMethod) ||
-                        MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!))) {
+                        MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceMethod))) {
                     return true
                 }
                 if interfaceMethod.DeclaredAccessibility != Accessibility.Public ||
@@ -258,7 +258,7 @@ public open partial class SemanticModel {
                 if candidate is SourceMethodSymbol { IsSignatureSkeleton: true } {
                     return true
                 }
-                if MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceMethod.ContainingType!)) {
+                if MethodSignaturesMatch(candidate, interfaceMethod, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceMethod)) {
                     return true
                 }
             }
@@ -294,7 +294,7 @@ public open partial class SemanticModel {
                 if candidate.Name != interfaceProperty.Name && !(candidate.IsIndexer && interfaceProperty.IsIndexer) {
                     continue
                 }
-                if PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.ConformanceOwner(typeSymbol, interfaceProperty.ContainingType!)) {
+                if PropertySignaturesMatch(candidate, interfaceProperty, RuntimeSelfTypes.SignatureOwner(Compilation, typeSymbol, interfaceProperty)) {
                     return true
                 }
             }
