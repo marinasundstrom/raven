@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Infer neoCLR string maps using checked construction (2026-12-29)
+
+Removing the explicit map annotation from the native collection fixture
+exposed RAV1503. Both binders now offer the inferred interface to the
+target's checked map constructor before falling back to ordinary provider
+construction. They reuse the resolved definition. .NET still defaults to
+mutable `Dictionary<K, V>`. Non-string keys require a suitable provider.
+
+The .NET 11 C# reference and both Raven hybrids passed identical sets of
+883 focused tests, 7,709 broader parity tests and 14 separately run map
+tests. Both Raven assemblies passed IL verification. The semantic-model
+fixture checks both query orders, library ownership and unsupported keys.
+Both query orders returned an error type before the fix.
+
+For each compiler configuration the neoCLR interpreter and JIT returned
+42 for single-entry and multi-entry maps. Duplicate keys produced a fault
+after evaluating each key and value once in order. These checks cover
+component parity and native output. Full self-hosting remains unverified.
+
 ## Port collections, comprehensions, allocations and address binding (2026-12-29)
 
 Five partials connect the block binder to collection builders, default

@@ -25623,6 +25623,21 @@ case. The separate aggregate Raven compiler-source build was stopped during
 binding after focused qualification. Whole-port integration remains unqualified
 by this slice.
 
+### Inferred string map literals (2026-12-29)
+
+The neoCLR target exposes `Map<string, V>` for inferred string entries.
+After inferring key and value types, both binders ask the target for
+the same checked construction used by an explicit map. This avoids
+requiring a parameterless `HashMap` constructor and a two-argument
+`Add` when the selected iteration library supplies a checked constructor.
+The existing CLI and native representations need no new encoding.
+Non-string keys still require an applicable construction provider.
+
+The neoCLR interpreter and JIT each printed 42 for inferred single-entry
+and multi-entry programs compiled by the C# reference and both Raven
+hybrids. Each engine rejected duplicate keys after evaluating both pairs
+once in source order.
+
 ### Target-typed string map literals (2026-12-20)
 
 When the target is neoCLR's read-only or mutable string map interface, the

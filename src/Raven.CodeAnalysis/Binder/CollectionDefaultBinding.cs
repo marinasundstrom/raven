@@ -20,8 +20,12 @@ internal static class CollectionDefaultBinding
 {
     internal static CollectionProvider? Resolve(CollectionDefaultServices services, SyntaxNode syntax,
         (string Exposed, string Implementation) names, TypeSymbol[] arguments)
+        => ResolveProvider(services, syntax, names, arguments, services.LookupProvider(names.Exposed), null);
+
+    internal static CollectionProvider? ResolveProvider(CollectionDefaultServices services, SyntaxNode syntax,
+        (string Exposed, string Implementation) names, TypeSymbol[] arguments, NamedTypeSymbol? contract, NamedTypeSymbol? exposed)
     {
-        if (services.LookupProvider(names.Exposed) is not { } contract)
+        if (contract is null)
         {
             services.ReportInvalidProvider(syntax, names.Exposed);
             return null;
@@ -41,7 +45,7 @@ internal static class CollectionDefaultBinding
             return null;
         }
 
-        var exposed = ReferenceEquals(contract, definition) ? provider : (NamedTypeSymbol)contract.Construct(arguments);
+        exposed ??= ReferenceEquals(contract, definition) ? provider : (NamedTypeSymbol)contract.Construct(arguments);
         return new CollectionProvider(provider, exposed, add);
     }
 

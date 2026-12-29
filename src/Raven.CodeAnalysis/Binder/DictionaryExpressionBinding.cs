@@ -43,8 +43,22 @@ internal static class DictionaryExpressionBinding
             return BindTarget(services, diagnostics, syntax, elements, named);
         }
 
-        if (DictionaryElementInference.Infer(services, diagnostics, elements) is not { } types ||
-            CollectionDefaultBinding.Resolve(services, syntax, services.KeyedDefaults, [types.Key, types.Value]) is not { } resolved)
+        if (DictionaryElementInference.Infer(services, diagnostics, elements) is not { } types)
+            return services.InvalidDictionary(syntax, null);
+
+        var names = services.KeyedDefaults;
+        TypeSymbol[] inferredArguments = [types.Key, types.Value];
+        var exposedDefinition = services.LookupProvider(names.Exposed);
+        NamedTypeSymbol? exposed = null;
+        // A target can build its map in bulk without a default constructor or Add.
+        if (names.Exposed != names.Implementation && exposedDefinition is not null && services is CollectionExpressionServices maps)
+        {
+            exposed = (NamedTypeSymbol)exposedDefinition.Construct(inferredArguments);
+            if (maps.ResolveMapLiteral(exposed) is { } binding)
+                return RuntimeMapBinding.Bind(maps, syntax, elements, exposed, binding);
+        }
+
+        if (CollectionDefaultBinding.ResolveProvider(services, syntax, names, inferredArguments, exposedDefinition, exposed) is not { } resolved)
             return services.InvalidDictionary(syntax, null);
 
         var dictionary = BindTarget(services, diagnostics, syntax, elements, resolved.Implementation, resolved.Add);

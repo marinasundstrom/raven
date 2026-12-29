@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis
 
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
 
 internal interface DictionaryExpressionServices : DictionaryElementServices, CollectionDefaultServices {
     func InterfaceProvider(key: TypeSymbol, value: TypeSymbol) -> NamedTypeSymbol?
@@ -47,7 +48,22 @@ internal static class DictionaryExpressionBinding {
         let types: DictionaryElementTypes = DictionaryElementInference.Infer(services, diagnostics, elements) else {
             return services.InvalidDictionary(syntax, null)
         }
-        let resolved: CollectionProvider = CollectionDefaultBinding.Resolve(services, syntax, services.KeyedDefaults, [types.Key, types.Value]) else {
+
+        let names = services.KeyedDefaults
+        let inferredArguments: TypeSymbol[] = [types.Key, types.Value]
+        let exposedDefinition = services.LookupProvider(names.Exposed)
+        var exposed: NamedTypeSymbol? = null
+        // A target can build its map in bulk without a default constructor or Add.
+        if names.Exposed != names.Implementation && exposedDefinition is NamedTypeSymbol definition &&
+            services is CollectionExpressionServices maps {
+            let targetMap = (NamedTypeSymbol)definition.Construct(inferredArguments)
+            if let binding: MapLiteralBinding = maps.ResolveMapLiteral(targetMap) {
+                return RuntimeMapBinding.Bind(maps, syntax, elements, targetMap, binding)
+            }
+            exposed = targetMap
+        }
+
+        let resolved: CollectionProvider = CollectionDefaultBinding.ResolveProvider(services, syntax, names, inferredArguments, exposedDefinition, exposed) else {
             return services.InvalidDictionary(syntax, null)
         }
 

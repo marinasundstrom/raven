@@ -60,6 +60,7 @@ equality/hash callbacks at construction and supplies `Set` rather than the .NET
 `Dictionary.Add` construction contract. Native literal construction therefore
 needs an explicit runtime policy; changing metadata names alone is insufficient.
 
-These are implementation gaps, not reasons to promise immutability or change
-.NET defaults. Track their resolution and validation in the native integration
-documentation as that work lands.
+The [collection expression specification](../spec/collection-expressions.md)
+now describes checked construction for both inferred and target-typed
+neoCLR string maps. Other key types still need a compatible provider.
+Read-only access implies no guarantee of immutable backing storage.

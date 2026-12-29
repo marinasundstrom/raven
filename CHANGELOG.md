@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed RAV1503 for inferred neoCLR string maps when the runtime supplies
+  a checked `HashMap` constructor. The inferred type is `Map<string, V>`.
+
 - Fixed neoCLR emission and import of static extension operators with
   a matching receiver operand, including receivers on the right of a
   binary operator.

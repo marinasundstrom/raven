@@ -23,8 +23,13 @@ internal readonly record struct CollectionProvider(Implementation: NamedTypeSymb
 
 internal static class CollectionDefaultBinding {
     internal static func Resolve(services: CollectionDefaultServices, syntax: SyntaxNode,
-        names: (Exposed: string, Implementation: string), arguments: TypeSymbol[]) -> CollectionProvider? {
-        let contract: NamedTypeSymbol = services.LookupProvider(names.Exposed) else {
+        names: (Exposed: string, Implementation: string), arguments: TypeSymbol[]) -> CollectionProvider? =>
+        ResolveProvider(services, syntax, names, arguments, services.LookupProvider(names.Exposed), null)
+
+    internal static func ResolveProvider(services: CollectionDefaultServices, syntax: SyntaxNode,
+        names: (Exposed: string, Implementation: string), arguments: TypeSymbol[], exposedDefinition: NamedTypeSymbol?,
+        exposed: NamedTypeSymbol?) -> CollectionProvider? {
+        let contract: NamedTypeSymbol = exposedDefinition else {
             services.ReportInvalidProvider(syntax, names.Exposed)
             return null
         }
@@ -41,8 +46,12 @@ internal static class CollectionDefaultBinding {
             return null
         }
 
-        let exposed = if object.ReferenceEquals(contract, definition) then provider else (NamedTypeSymbol)contract.Construct(arguments)
-        return CollectionProvider(provider, exposed, add)
+        let result = exposed ?? (if object.ReferenceEquals(contract, definition) {
+            provider
+        } else {
+            (NamedTypeSymbol)contract.Construct(arguments)
+        })
+        return CollectionProvider(provider, result, add)
     }
 
     internal static func FindInsertion(services: CollectionDefaultServices, target: NamedTypeSymbol, parameterCount: int) -> MethodSymbol? {

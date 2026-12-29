@@ -26,6 +26,48 @@ public sealed class NeoClrProfileTests
             }
             """;
 
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NeoClrStringMapLiteralInfersReadOnlyMapWithCheckedConstructor(bool diagnosticsFirst)
+    {
+        var (model, literal) = CreateInferredMap("MapFixture", """["first": 10, "second": 11]""");
+        if (diagnosticsFirst)
+            _ = model.GetDiagnostics();
+
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(literal).Type);
+        Assert.Equal("System.Collections.Map`2", type.OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal(SpecialType.System_String, type.TypeArguments[0].SpecialType);
+        Assert.Equal(SpecialType.System_Int32, type.TypeArguments[1].SpecialType);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData("OtherLibrary", "[\"first\": 10]")]
+    [InlineData("MapFixture", "[1: 10]")]
+    public void NeoClrInferredMapLiteralRequiresMatchingOwnerAndComparer(string owner, string entries)
+    {
+        var (model, literal) = CreateInferredMap(owner, entries);
+        Assert.Contains(model.GetDiagnostics(), d => d.Id == "RAV1503" && d.Location.SourceSpan == literal.Span);
+    }
+
+    private static (SemanticModel Model, CollectionExpressionSyntax Literal) CreateInferredMap(string owner, string entries)
+    {
+        var source = SyntaxTree.ParseText($$"""
+            class Example {
+                func Read() {
+                    let entries = {{entries}}
+                }
+            }
+            """);
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            runtimeIterationContract: new RuntimeIterationContract(owner, "System.Collections.Iterable`1", "System.Collections.Iterator`1"))
+            .WithTargetPlatform(TargetPlatform.NeoCLR);
+        var compilation = Compilation.Create("MapFixture", [SyntaxTree.ParseText(MapSource), source], TestMetadataReferences.Default, options);
+        var literal = source.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+        return (compilation.GetSemanticModel(source), literal);
+    }
+
     [Theory]
     [InlineData(TargetPlatform.NeoCLR, "MapFixture", true)]
     [InlineData(TargetPlatform.NeoCLR, "OtherLibrary", false)]

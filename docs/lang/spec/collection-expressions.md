@@ -79,16 +79,24 @@ The neoCLR target selects the readonly `System.Collections.List<T>` and
 `HashMap<K,V>` construction providers. Readonly access does not imply immutable
 backing storage; existing mutable implementations may provide storage.
 
-For literals without an expected type, the default construction path requires
-an accessible parameterless constructor and an accessible instance `Add`.
-The current neoCLR `HashMap` requires a comparer, so this path can fail for
-inferred maps. Raven reports a diagnostic at the literal if the provider or
-its construction contract is missing. It never substitutes a .NET collection.
+For example, neoCLR infers `Map<string, int>` for this literal.
 
-With an explicit [string map target](#target-typing), Raven uses the checked
-`HashMap` constructor with ordinal string comparison. This path supports empty
-literals and individual entries. Whole-map spreads and comprehensions remain
-unsupported on this path.
+```raven
+let scores = ["Ada": 10, "Lin": 12]
+```
+
+With a compatible neoCLR library, inferred string maps use the same checked
+`HashMap` constructor as an explicit `Map<string, V>` or `MutableMap<string, V>`
+target. Keys use ordinal string comparison. Each key and value is evaluated
+once in source order before construction rejects any duplicate keys.
+This path supports individual entries and single-entry spreads. Whole-map
+spreads and comprehensions remain unsupported. Empty `[]` needs a target.
+
+Other inferred collections require an accessible parameterless constructor
+and an accessible instance `Add`. In particular, maps with non-string keys
+can still fail when the provider requires an explicit comparer. Raven
+reports a diagnostic at the literal if the required construction contract
+is missing. It never substitutes a .NET collection.
 
 ## Collection-builder factories
 

@@ -1903,13 +1903,19 @@ mutability properties have been removed from both maintained syntax APIs.
 
 For inferred literals, `CollectionDefaultBinding` resolves the exposed type
 before the implementation. A single definition serves both roles on .NET
-and is constructed once. The current construction path requires a concrete
+and is constructed once. The ordinary insertion path requires a concrete
 provider, an accessible parameterless instance constructor and an accessible
 instance `Add` with one parameter for items or two for key/value entries.
 The binder retains the selected method on the bound expression. A missing
 or unusable provider produces a conversion diagnostic at the literal.
 
-For a target-typed neoCLR `Map<string, V>` or `MutableMap<string, V>`,
+When the exposed and implementation names differ, dictionary binding
+asks the target about bulk construction using the inferred interface.
+The insertion path reuses the lookup and constructed interface if the
+target supplies no bulk binding. This keeps comparer selection in the
+runtime contract.
+
+For an inferred or explicit neoCLR `Map<string, V>` or an explicit `MutableMap<string, V>`,
 `ResolveMapLiteral` looks up the checked bulk construction path in the
 selected iteration assembly. It selects a public `KeyValuePair<string, V>`
 constructor and a parameterless list constructor, then an instance
