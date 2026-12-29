@@ -1,0 +1,230 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Text.Json.*
+import Raven.CodeAnalysis.Macros.*
+
+internal static partial class NuGetPackageResolver {
+    internal static func ResolveReferencesFromAssets(
+        assetsPath: string,
+        globalPackagesFolder: string,
+        targetFramework: string) -> PackageResolutionResult {
+        let resolution = ParseResolutionFromAssets(assetsPath, globalPackagesFolder, targetFramework)
+        return CreatePackageResolution(
+            resolution.PackageReferencePaths.Concat(resolution.FrameworkPackReferencePaths),
+            resolution.MacroReferencePaths,
+            resolution.MacroDependencyPaths,
+            resolution.AnalyzerReferencePaths)
+    }
+
+    private static func CreatePackageResolution(
+        resolvedPaths: IEnumerable<string>,
+        resolvedMacroPaths: IEnumerable<string>,
+        resolvedMacroDependencyPaths: IEnumerable<string>,
+        resolvedAnalyzerPaths: IEnumerable<string>) -> PackageResolutionResult {
+        let metadataReferences = resolvedPaths
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(static func(path) => (MetadataReference)MetadataReference.CreateFromFile(path))
+            .ToImmutableArray()
+        let macroDependencyPaths = resolvedMacroDependencyPaths
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray()
+        let macroReferences = resolvedMacroPaths
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(func(path) => MacroReference.CreateFromFile(
+                path,
+                sourceProjectFilePath: null,
+                dependencyAssemblyPaths: macroDependencyPaths))
+            .ToImmutableArray()
+        let analyzerReferencePaths = resolvedAnalyzerPaths
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray()
+
+        return PackageResolutionResult(metadataReferences, macroReferences, analyzerReferencePaths)
+    }
+
+    private static func ParseResolutionFromAssets(
+        assetsPath: string, globalPackagesFolder: string, targetFramework: string) -> RestoreResolutionResult {
+        use stream = File.OpenRead(assetsPath)
+        use document = JsonDocument.Parse(stream)
+        let root = document.RootElement
+
+        if !root.TryGetProperty("targets", out var targets) || targets.ValueKind != JsonValueKind.Object {
+            throw InvalidDataException("'${assetsPath}' is missing targets.")
+        }
+
+        if !root.TryGetProperty("libraries", out var libraries) || libraries.ValueKind != JsonValueKind.Object {
+            throw InvalidDataException("'${assetsPath}' is missing libraries.")
+        }
+
+        let target = FindTarget(targets, targetFramework)
+        if target.ValueKind != JsonValueKind.Object {
+            throw InvalidDataException("Could not find target '${targetFramework}' in '${assetsPath}'.")
+        }
+
+        let directPackageIds = GetDirectPackageIds(root, targetFramework)
+        let resolvedPackagePaths = ImmutableArray.CreateBuilder<string>()
+        let resolvedMacroPaths = ImmutableArray.CreateBuilder<string>()
+        let resolvedMacroDependencyPaths = ImmutableArray.CreateBuilder<string>()
+        let resolvedAnalyzerPaths = ImmutableArray.CreateBuilder<string>()
+        for libraryTarget in target.EnumerateObject() {
+            let libraryName = libraryTarget.Name
+            let libraryPayload = libraryTarget.Value
+            if !libraries.TryGetProperty(libraryName, out var libraryInfo) {
+                continue
+            }
+
+            if !libraryInfo.TryGetProperty("path", out var libraryPathElement) {
+                continue
+            }
+
+            let packagePath: string = libraryPathElement.GetString() else {
+                continue
+            }
+
+            if string.IsNullOrWhiteSpace(packagePath) {
+                continue
+            }
+
+            let packageRoot = Path.Combine(globalPackagesFolder, packagePath.Replace('/', Path.DirectorySeparatorChar))
+            let separator = libraryName.IndexOf('/')
+            let packageId = if separator < 0 { libraryName } else { libraryName.Substring(0, separator) }
+            if directPackageIds.Contains(packageId) &&
+                libraryInfo.TryGetProperty("files", out var packageFiles) &&
+                packageFiles.ValueKind == JsonValueKind.Array {
+                for packageFile in packageFiles.EnumerateArray() {
+                    let assetPath: string = packageFile.GetString() else {
+                        continue
+                    }
+
+                    if !assetPath.StartsWith("analyzers/dotnet/", StringComparison.OrdinalIgnoreCase) ||
+                        !assetPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) {
+                        continue
+                    }
+
+                    let fullPath = Path.Combine(packageRoot, assetPath.Replace('/', Path.DirectorySeparatorChar))
+                    if File.Exists(fullPath) {
+                        resolvedAnalyzerPaths.Add(fullPath)
+                    }
+                }
+            }
+
+            if libraryPayload.TryGetProperty("compile", out var compileAssets) &&
+                compileAssets.ValueKind == JsonValueKind.Object {
+                for compileAsset in compileAssets.EnumerateObject() {
+                    let name = compileAsset.Name
+                    if !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) {
+                        continue
+                    }
+
+                    let fullPath = Path.Combine(packageRoot, name.Replace('/', Path.DirectorySeparatorChar))
+                    if File.Exists(fullPath) {
+                        resolvedPackagePaths.Add(fullPath)
+                    }
+                }
+            }
+
+            if libraryPayload.TryGetProperty("runtime", out var runtimeAssets) &&
+                runtimeAssets.ValueKind == JsonValueKind.Object {
+                for runtimeAsset in runtimeAssets.EnumerateObject() {
+                    let name = runtimeAsset.Name
+                    if !name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) {
+                        continue
+                    }
+
+                    let fullPath = Path.Combine(packageRoot, name.Replace('/', Path.DirectorySeparatorChar))
+                    if !File.Exists(fullPath) {
+                        continue
+                    }
+
+                    resolvedMacroDependencyPaths.Add(fullPath)
+                    if MacroAssemblyMetadata.HasCompilerPluginMarker(fullPath) {
+                        resolvedMacroPaths.Add(fullPath)
+                    }
+                }
+            }
+        }
+
+        let frameworkPacks = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots())
+        return RestoreResolutionResult(
+            resolvedPackagePaths.ToImmutable(),
+            resolvedMacroPaths.ToImmutable(),
+            resolvedMacroDependencyPaths.ToImmutable(),
+            resolvedAnalyzerPaths.ToImmutable(),
+            frameworkPacks)
+    }
+
+    private static func GetDirectPackageIds(root: JsonElement, targetFramework: string) -> ImmutableHashSet<string> {
+        if !root.TryGetProperty("project", out var project) || project.ValueKind != JsonValueKind.Object ||
+            !project.TryGetProperty("frameworks", out var frameworks) || frameworks.ValueKind != JsonValueKind.Object {
+            return ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase)
+        }
+
+        let frameworkNode = FindTarget(frameworks, targetFramework)
+        if frameworkNode.ValueKind != JsonValueKind.Object ||
+            !frameworkNode.TryGetProperty("dependencies", out var dependencies) ||
+            dependencies.ValueKind != JsonValueKind.Object {
+            return ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase)
+        }
+
+        return dependencies.EnumerateObject()
+            .Select(static func(dependency) => dependency.Name)
+            .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+    }
+
+    internal static func FindTarget(targets: JsonElement, targetFramework: string) -> JsonElement {
+        if targets.TryGetProperty(targetFramework, out var exact) {
+            return exact
+        }
+
+        let canonical = if TargetFrameworkMoniker.TryParse(targetFramework, out let parsed) {
+            parsed?.ToFrameworkString()
+        } else {
+            null
+        }
+        let prefix = targetFramework + "/"
+        let canonicalPrefix = if canonical is null { null } else { canonical + "/" }
+        var fallback = default(JsonElement)
+        for target in targets.EnumerateObject() {
+            let name = target.Name
+            if string.Equals(name, targetFramework, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, canonical, StringComparison.OrdinalIgnoreCase) {
+                return target.Value
+            }
+
+            if fallback.ValueKind != JsonValueKind.Undefined {
+                continue
+            }
+
+            if name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) {
+                fallback = target.Value
+            } else if let fullPrefix: string = canonicalPrefix {
+                if name.StartsWith(fullPrefix, StringComparison.OrdinalIgnoreCase) {
+                    fallback = target.Value
+                }
+            }
+        }
+
+        return fallback
+    }
+
+    private record class RestoreResolutionResult(
+        PackageReferencePaths: ImmutableArray<string>,
+        MacroReferencePaths: ImmutableArray<string>,
+        MacroDependencyPaths: ImmutableArray<string>,
+        AnalyzerReferencePaths: ImmutableArray<string>,
+        FrameworkPackReferencePaths: ImmutableArray<string>) {
+        static val Empty: RestoreResolutionResult { get; } = RestoreResolutionResult([], [], [], [], [])
+    }
+
+    internal record class PackageResolutionResult(
+        MetadataReferences: ImmutableArray<MetadataReference>,
+        MacroReferences: ImmutableArray<MacroReference>,
+        AnalyzerReferencePaths: ImmutableArray<string>) {
+        static val Empty: PackageResolutionResult { get; } = PackageResolutionResult([], [], [])
+    }
+}

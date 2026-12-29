@@ -160,6 +160,20 @@ SHA-256 bytes directly preserves detection of same-length edits with unchanged
 timestamps and avoids allocating hexadecimal strings. This check still reads
 the files. It cannot discover new files matched by a glob until reevaluation.
 
+### NuGet assets on the .NET host
+
+When the workspace requests a target framework without a runtime identifier,
+it prefers the portable target in `project.assets.json` regardless of JSON
+property order. Matching accepts both short and canonical framework names.
+If only runtime-specific targets match, the first matching entry is used.
+The same rule applies to framework packs and direct package dependencies.
+
+Compile DLLs become metadata references. Runtime DLLs marked as compiler
+plugins become macro references, with their runtime dependencies available
+to the plugin loader. A runtime dependency alone does not grant the consuming
+project a compile reference. Analyzer DLLs under `analyzers/dotnet/` are
+selected from direct packages.
+
 ### NuGet framework references on the .NET host
 
 The project loader reads reference pack requests from the selected framework

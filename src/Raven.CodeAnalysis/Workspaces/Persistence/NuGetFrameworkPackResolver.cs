@@ -17,14 +17,10 @@ internal static class NuGetFrameworkPackResolver
         if (!projectElement.TryGetProperty("frameworks", out var frameworksElement) || frameworksElement.ValueKind != JsonValueKind.Object)
             return ImmutableArray<string>.Empty;
 
-        var frameworkKey = frameworksElement.EnumerateObject()
-            .Select(static x => x.Name)
-            .FirstOrDefault(name => string.Equals(name, targetFramework, StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith(targetFramework + "/", StringComparison.OrdinalIgnoreCase));
-        if (frameworkKey is null)
+        var frameworkNode = NuGetPackageResolver.FindTarget(frameworksElement, targetFramework);
+        if (frameworkNode.ValueKind != JsonValueKind.Object)
             return ImmutableArray<string>.Empty;
 
-        var frameworkNode = frameworksElement.GetProperty(frameworkKey);
         var requestedPackIds = new List<(string PackId, string SharedFrameworkName, string? Version)>();
         var resolved = ImmutableArray.CreateBuilder<string>();
 

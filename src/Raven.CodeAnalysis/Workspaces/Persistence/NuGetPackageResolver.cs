@@ -5,14 +5,13 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.Json;
 using System.Xml.Linq;
 
 using Raven.CodeAnalysis.Macros;
 
 namespace Raven.CodeAnalysis;
 
-internal static class NuGetPackageResolver
+internal static partial class NuGetPackageResolver
 {
     private static readonly ImmutableHashSet<string> s_platformAssemblyNames =
         GetPlatformAssemblyNames();
@@ -98,51 +97,6 @@ internal static class NuGetPackageResolver
 
         resolution = ParseResolutionFromAssets(assetsPath, globalPackagesFolder, targetFramework);
         return true;
-    }
-
-    internal static PackageResolutionResult ResolveReferencesFromAssets(
-        string assetsPath,
-        string globalPackagesFolder,
-        string targetFramework)
-    {
-        var resolution = ParseResolutionFromAssets(
-            assetsPath,
-            globalPackagesFolder,
-            targetFramework);
-        return CreatePackageResolution(
-            resolution.PackageReferencePaths.Concat(resolution.FrameworkPackReferencePaths),
-            resolution.MacroReferencePaths,
-            resolution.MacroDependencyPaths,
-            resolution.AnalyzerReferencePaths);
-    }
-
-    private static PackageResolutionResult CreatePackageResolution(
-        IEnumerable<string> resolvedPaths,
-        IEnumerable<string> resolvedMacroPaths,
-        IEnumerable<string> resolvedMacroDependencyPaths,
-        IEnumerable<string> resolvedAnalyzerPaths)
-    {
-        var metadataReferences = resolvedPaths
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(MetadataReference.CreateFromFile)
-            .Select(static x => (MetadataReference)x)
-            .ToImmutableArray();
-        var macroDependencyPaths = resolvedMacroDependencyPaths
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToImmutableArray();
-        var macroReferences = resolvedMacroPaths
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(path => MacroReference.CreateFromFile(
-                path,
-                sourceProjectFilePath: null,
-                dependencyAssemblyPaths: macroDependencyPaths))
-            .ToImmutableArray();
-
-        var analyzerReferencePaths = resolvedAnalyzerPaths
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToImmutableArray();
-
-        return new PackageResolutionResult(metadataReferences, macroReferences, analyzerReferencePaths);
     }
 
     private static bool TryResolveDirectlyFromGlobalCache(
@@ -399,147 +353,6 @@ internal static class NuGetPackageResolver
         startInfo.Environment.Remove("DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER");
     }
 
-    private static RestoreResolutionResult ParseResolutionFromAssets(string assetsPath, string globalPackagesFolder, string targetFramework)
-    {
-        using var stream = File.OpenRead(assetsPath);
-        using var document = JsonDocument.Parse(stream);
-        var root = document.RootElement;
-
-        if (!root.TryGetProperty("targets", out var targets) || targets.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException($"'{assetsPath}' is missing targets.");
-        if (!root.TryGetProperty("libraries", out var libraries) || libraries.ValueKind != JsonValueKind.Object)
-            throw new InvalidDataException($"'{assetsPath}' is missing libraries.");
-
-        var fullTargetFramework = TargetFrameworkMoniker.TryParse(targetFramework, out var parsedTargetFramework)
-            ? parsedTargetFramework!.ToFrameworkString()
-            : null;
-        var directPackageIds = GetDirectPackageIds(root, targetFramework);
-        var targetKey = targets.EnumerateObject()
-            .Select(static x => x.Name)
-            .FirstOrDefault(name => string.Equals(name, targetFramework, StringComparison.OrdinalIgnoreCase)
-                || name.StartsWith(targetFramework + "/", StringComparison.OrdinalIgnoreCase)
-                || fullTargetFramework is not null &&
-                (string.Equals(name, fullTargetFramework, StringComparison.OrdinalIgnoreCase)
-                    || name.StartsWith(fullTargetFramework + "/", StringComparison.OrdinalIgnoreCase)));
-
-        if (targetKey is null)
-            throw new InvalidDataException($"Could not find target '{targetFramework}' in '{assetsPath}'.");
-
-        var resolvedPackagePaths = ImmutableArray.CreateBuilder<string>();
-        var resolvedMacroPaths = ImmutableArray.CreateBuilder<string>();
-        var resolvedMacroDependencyPaths = ImmutableArray.CreateBuilder<string>();
-        var resolvedAnalyzerPaths = ImmutableArray.CreateBuilder<string>();
-        foreach (var libraryTarget in targets.GetProperty(targetKey).EnumerateObject())
-        {
-            var libraryName = libraryTarget.Name;
-            var libraryPayload = libraryTarget.Value;
-            if (!libraries.TryGetProperty(libraryName, out var libraryInfo))
-                continue;
-            if (!libraryInfo.TryGetProperty("path", out var libraryPathElement))
-                continue;
-
-            var packagePath = libraryPathElement.GetString();
-            if (string.IsNullOrWhiteSpace(packagePath))
-                continue;
-
-            var packageId = libraryName.Split('/')[0];
-            if (directPackageIds.Contains(packageId) &&
-                libraryInfo.TryGetProperty("files", out var packageFiles) &&
-                packageFiles.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var packageFile in packageFiles.EnumerateArray())
-                {
-                    var assetPath = packageFile.GetString();
-                    if (string.IsNullOrWhiteSpace(assetPath) ||
-                        !assetPath.StartsWith("analyzers/dotnet/", StringComparison.OrdinalIgnoreCase) ||
-                        !assetPath.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
-                    var fullPath = Path.Combine(
-                        globalPackagesFolder,
-                        packagePath.Replace('/', Path.DirectorySeparatorChar),
-                        assetPath.Replace('/', Path.DirectorySeparatorChar));
-                    if (File.Exists(fullPath))
-                        resolvedAnalyzerPaths.Add(fullPath);
-                }
-            }
-
-            if (libraryPayload.TryGetProperty("compile", out var compileAssets) &&
-                compileAssets.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var compileAsset in compileAssets.EnumerateObject())
-                {
-                    if (!compileAsset.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    var fullPath = Path.Combine(
-                        globalPackagesFolder,
-                        packagePath.Replace('/', Path.DirectorySeparatorChar),
-                        compileAsset.Name.Replace('/', Path.DirectorySeparatorChar));
-                    if (File.Exists(fullPath))
-                        resolvedPackagePaths.Add(fullPath);
-                }
-            }
-
-            if (libraryPayload.TryGetProperty("runtime", out var runtimeAssets) &&
-                runtimeAssets.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var runtimeAsset in runtimeAssets.EnumerateObject())
-                {
-                    if (!runtimeAsset.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    var fullPath = Path.Combine(
-                        globalPackagesFolder,
-                        packagePath.Replace('/', Path.DirectorySeparatorChar),
-                        runtimeAsset.Name.Replace('/', Path.DirectorySeparatorChar));
-                    if (!File.Exists(fullPath))
-                        continue;
-
-                    resolvedMacroDependencyPaths.Add(fullPath);
-                    if (MacroAssemblyMetadata.HasCompilerPluginMarker(fullPath))
-                        resolvedMacroPaths.Add(fullPath);
-                }
-            }
-        }
-
-        var resolvedFrameworkPackPaths = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots());
-
-        return new RestoreResolutionResult(
-            resolvedPackagePaths.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedMacroPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedMacroDependencyPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedAnalyzerPaths.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedFrameworkPackPaths);
-    }
-
-    private static ImmutableHashSet<string> GetDirectPackageIds(JsonElement root, string targetFramework)
-    {
-        if (!root.TryGetProperty("project", out var projectElement) ||
-            projectElement.ValueKind != JsonValueKind.Object ||
-            !projectElement.TryGetProperty("frameworks", out var frameworksElement) ||
-            frameworksElement.ValueKind != JsonValueKind.Object)
-        {
-            return ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase);
-        }
-
-        var frameworkNode = frameworksElement.EnumerateObject()
-            .FirstOrDefault(framework =>
-                string.Equals(framework.Name, targetFramework, StringComparison.OrdinalIgnoreCase) ||
-                framework.Name.StartsWith(targetFramework + "/", StringComparison.OrdinalIgnoreCase));
-        if (frameworkNode.Value.ValueKind != JsonValueKind.Object ||
-            !frameworkNode.Value.TryGetProperty("dependencies", out var dependencies) ||
-            dependencies.ValueKind != JsonValueKind.Object)
-        {
-            return ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase);
-        }
-
-        return dependencies.EnumerateObject()
-            .Select(static dependency => dependency.Name)
-            .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
-    }
-
     private static ImmutableArray<string> ResolvePackageAssemblies(string packageRoot, string targetFramework)
     {
         if (!Directory.Exists(packageRoot))
@@ -586,31 +399,5 @@ internal static class NuGetPackageResolver
         if (string.IsNullOrWhiteSpace(home))
             throw new InvalidOperationException("Unable to determine user profile for the NuGet global package cache.");
         return Path.Combine(home, ".nuget", "packages");
-    }
-
-    private sealed record RestoreResolutionResult(
-        ImmutableArray<string> PackageReferencePaths,
-        ImmutableArray<string> MacroReferencePaths,
-        ImmutableArray<string> MacroDependencyPaths,
-        ImmutableArray<string> AnalyzerReferencePaths,
-        ImmutableArray<string> FrameworkPackReferencePaths)
-    {
-        public static RestoreResolutionResult Empty { get; } = new(
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty);
-    }
-
-    internal sealed record PackageResolutionResult(
-        ImmutableArray<MetadataReference> MetadataReferences,
-        ImmutableArray<MacroReference> MacroReferences,
-        ImmutableArray<string> AnalyzerReferencePaths)
-    {
-        public static PackageResolutionResult Empty { get; } = new(
-            ImmutableArray<MetadataReference>.Empty,
-            ImmutableArray<MacroReference>.Empty,
-            ImmutableArray<string>.Empty);
     }
 }

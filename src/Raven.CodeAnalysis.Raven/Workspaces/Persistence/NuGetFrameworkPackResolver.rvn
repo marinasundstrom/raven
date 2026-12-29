@@ -20,14 +20,11 @@ internal static class NuGetFrameworkPackResolver {
             return ImmutableArray<string>.Empty
         }
 
-        let frameworkKey: string = frameworks.EnumerateObject()
-            .Select(static func(item) => item.Name)
-            .FirstOrDefault(func(name) => string.Equals(name, targetFramework, StringComparison.OrdinalIgnoreCase) ||
-                name.StartsWith(targetFramework + "/", StringComparison.OrdinalIgnoreCase)) else {
+        let frameworkNode = NuGetPackageResolver.FindTarget(frameworks, targetFramework)
+        if frameworkNode.ValueKind != JsonValueKind.Object {
             return ImmutableArray<string>.Empty
         }
 
-        let frameworkNode = frameworks.GetProperty(frameworkKey)
         let requested = List<Pack>()
         let resolved = ImmutableArray.CreateBuilder<string>()
 

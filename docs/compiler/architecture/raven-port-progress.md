@@ -20,6 +20,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port NuGet asset parsing and reference construction (2026-12-29)
+
+Shared three existing C# asset tests, including the test that emits a macro
+and its private runtime dependency. A new fixture reproduced a missing
+compile reference when a runtime-specific target preceded the requested
+portable target in JSON. Both implementations now use the same matching
+rule for the target, analyzer dependencies and framework packs. Four more
+cases check short, canonical and case-insensitive matches and runtime
+fallback. See [NuGet assets](../workspace-snapshots.md#nuget-assets-on-the-net-host).
+Both versions normalize the package root once and deduplicate paths at
+reference construction. These changes have not been benchmarked.
+
+A reduced probe on both compilers confirmed RAV1501 when passing a nullable
+prefix to StartsWith after an inline null check in a boolean expression.
+Raven uses an explicit if-let binding as specified by the
+[nullability rules](../../lang/nullability.md#opt-in-compatibility-narrowing).
+
+On .NET 11, all eight shared asset cases passed. The nine C# integration
+cases passed before and after the change, and the installed ASP.NET Core
+check passed. All 8,417 C# parity cases matched by name in the Raven run,
+which also passed 64 additional cases. The 57-source Raven component passed
+IL verification against the earlier self-built library. This did not rebuild
+the whole library or run native neoCLR. Direct global-cache resolution and
+package restore remain to be ported.
+
 ## Port NuGet framework pack selection (2026-12-29)
 
 Separated [framework pack lookup](../workspace-snapshots.md#nuget-framework-references-on-the-net-host)

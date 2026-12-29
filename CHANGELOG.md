@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- When a NuGet assets file lists a runtime-specific target before a matching
+  portable target, the .NET project loader now uses the portable entry for
+  framework-only requests. This prevents missing compile references.
+
 - NuGet framework references now search the user's `~/.dotnet` installation
   after the configured .NET roots. When the target supplies no version,
   the project loader selects the latest installed pack and skips malformed
