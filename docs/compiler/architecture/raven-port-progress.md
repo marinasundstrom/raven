@@ -20,6 +20,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port CompletionService and share the reference pack fixture (2026-12-29)
+
+The Raven service implements both synchronous and asynchronous overloads,
+including import lookup, macro dispatch, request cancellation, fallback
+and timing information. The temporary model is nullable in Raven because
+a local requires an initializer. The successful lookup supplies the model
+and both exception paths exit before provider dispatch.
+
+Ten existing C# test files now run unchanged in both parity projects.
+The reference pack resolver and its lazy cache live in a separate part
+of TestMetadataReferences so these tests need no extension fixture,
+Raven.Core or macro assembly. All 611 focused cases matched by name
+and passed in both implementations on .NET 11, including 100 newly
+shared cases. They cover detached trees, canceled requests, async
+pattern completion, import edits and filtering in non-code positions.
+The wider C# run retained all 640 cases.
+
+ILVerify passed on the 76-input component compiled by the Raven host.
+The host and tests used the temporary hybrid library described in the
+CompletionProvider entry below. Full macro integration, the Compilation
+and SemanticModel entry points, a whole-library rebuild and native neoCLR
+execution need separate validation.
+
 ## Port CompletionProvider and share label lookup (2026-12-29)
 
 The Raven provider now dispatches completion requests, including macro

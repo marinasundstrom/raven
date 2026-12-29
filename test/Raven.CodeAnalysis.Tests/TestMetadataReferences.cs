@@ -5,22 +5,11 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 
 using Raven.CodeAnalysis;
-using Raven.CodeAnalysis.Testing;
 
 namespace Raven.CodeAnalysis.Tests;
 
-internal static class TestMetadataReferences
+internal static partial class TestMetadataReferences
 {
-    private static readonly Lazy<(string tfm, MetadataReference[] refs)> s_default = new(() =>
-    {
-        var version = TargetFrameworkResolver.ResolveVersion(TestTargetFramework.Default);
-        var refs = TargetFrameworkResolver.GetReferenceAssemblies(version)
-            .Where(File.Exists)
-            .Select(MetadataReference.CreateFromFile)
-            .ToArray();
-        return (TestTargetFramework.Default, refs);
-    });
-
     private static readonly Lazy<MetadataReference[]> s_defaultWithoutSystemLinq = new(() =>
         Default.Where(reference => !IsSystemLinq(reference)).ToArray());
 
@@ -60,8 +49,6 @@ internal static class TestMetadataReferences
     private static readonly Lazy<MetadataReference[]> s_defaultWithRavenMacros = new(() =>
         [.. Default, RavenMacros]);
 
-    public static string TargetFramework => s_default.Value.tfm;
-    public static MetadataReference[] Default => s_default.Value.refs;
     public static MetadataReference ExtensionMethodsFixture => s_extensionMethodsFixture.Value;
     public static MetadataReference RavenCore => s_ravenCore.Value;
     public static MetadataReference RavenMacros => s_ravenMacros.Value;
