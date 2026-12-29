@@ -32,8 +32,15 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
                         DefineOnce(method, emitted)
                     }
                     PropertySymbol { IsExtensionProperty: true } property => {
-                        DefineOnce(property.GetMethod, emitted)
-                        DefineOnce(property.SetMethod, emitted)
+                        let descriptor = group.DefineProperty(property.MetadataName, PropertyAttributes.None,
+                            host.ResolveClrType(property.Type), PropertyMetadataEmission.IndexParameterTypes(host, property))
+                        descriptor.SetCustomAttribute(marker)
+                        if let getter: MethodBuilder = DefineOnce(property.GetMethod, emitted) {
+                            descriptor.SetGetMethod(getter)
+                        }
+                        if let setter: MethodBuilder = DefineOnce(property.SetMethod, emitted) {
+                            descriptor.SetSetMethod(setter)
+                        }
                     }
                     _ => {}
                 }
@@ -45,17 +52,17 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
         }
     }
 
-    private func DefineOnce(candidate: MethodSymbol?, emitted: HashSet<MethodSymbol>) {
+    private func DefineOnce(candidate: MethodSymbol?, emitted: HashSet<MethodSymbol>) -> MethodBuilder? {
         let method: MethodSymbol = candidate else {
-            return
+            return null
         }
         if method.MethodKind is MethodKind.Constructor or MethodKind.LambdaMethod || !emitted.Add(method) {
-            return
+            return null
         }
 
         let name = MethodDefinitionEmission.MethodName(method)
         if string.IsNullOrWhiteSpace(name) {
-            return
+            return null
         }
 
         var attributes = MethodAttributes.Public | MethodAttributes.HideBySig
@@ -78,7 +85,7 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
         try {
             if own.IsEmpty {
                 DefineSignature(method, builder)
-                return
+                return builder
             }
 
             let names = string[](own.Length)
@@ -97,6 +104,7 @@ internal class ExtensionMemberEmission(host: TypeGenerator, group: TypeBuilder,
                 host.CodeGen.UnregisterGenericParameters(lifted)
             }
         }
+        return builder
     }
 
     private func DefineSignature(method: MethodSymbol, builder: MethodBuilder) {

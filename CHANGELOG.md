@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed C# discovery of Raven instance extension properties on .NET. Raven
+  emits `ExtensionMarkerAttribute` and still reads older Raven markers.
+
 - Generated Raven syntax factories now match C# when a list slot is optional.
   The full `SyntaxFactory.TypeParameter` overload takes a non-nullable
   `SeparatedSyntaxList<TypeParameterConstraintSyntax>` value.

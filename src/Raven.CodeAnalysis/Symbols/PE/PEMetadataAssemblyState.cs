@@ -510,7 +510,7 @@ internal sealed class PEMetadataAssemblyState
 
     private static bool IsExtensionMarkerAttributeName(string namespaceName, string typeName)
         => string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-           typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute";
+           typeName is nameof(ExtensionAttribute) or "ExtensionMarkerAttribute" or "ExtensionMarkerNameAttribute";
 
     private static bool IsConversionOperatorName(string name)
         => name is "op_Implicit" or "op_Explicit";
@@ -670,7 +670,7 @@ internal sealed class PEMetadataAssemblyState
             {
                 if (attribute.AttributeType.FullName is
                     "System.Runtime.CompilerServices.ExtensionAttribute" or
-                    "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
+                    "System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
                 {
                     return true;
                 }

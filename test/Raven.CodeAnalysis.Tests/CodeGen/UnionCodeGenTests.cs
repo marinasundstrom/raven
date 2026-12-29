@@ -3270,7 +3270,6 @@ extension WidgetExtensions for Widget {
         using var loaded = TestAssemblyLoader.LoadFromStream(peStream, TestMetadataReferences.Default);
         var assembly = loaded.Assembly;
 
-        var extensionMarkerAttribute = assembly.GetType("System.Runtime.CompilerServices.ExtensionMarkerNameAttribute", throwOnError: true)!;
         var extensionContainer = assembly.GetType("WidgetExtensions", throwOnError: true)!;
         var markerType = assembly
             .GetTypes()
@@ -3286,16 +3285,18 @@ extension WidgetExtensions for Widget {
         var buildMethod = extensionContainer.GetMethod("Build", BindingFlags.Public | BindingFlags.Static);
         Assert.NotNull(buildMethod);
         var buildMarkerNames = buildMethod!
-            .GetCustomAttributes(extensionMarkerAttribute, inherit: false)
-            .Select(attr => (string)extensionMarkerAttribute.GetProperty("Name")!.GetValue(attr)!)
+            .GetCustomAttributesData()
+            .Where(attr => attr.AttributeType.FullName == "System.Runtime.CompilerServices.ExtensionMarkerAttribute")
+            .Select(attr => (string)Assert.Single(attr.ConstructorArguments).Value!)
             .ToArray();
         Assert.Contains(markerType.Name, buildMarkerNames);
 
         var describeMethod = extensionContainer.GetMethod("Describe", BindingFlags.Public | BindingFlags.Static);
         Assert.NotNull(describeMethod);
         var describeMarkerNames = describeMethod!
-            .GetCustomAttributes(extensionMarkerAttribute, inherit: false)
-            .Select(attr => (string)extensionMarkerAttribute.GetProperty("Name")!.GetValue(attr)!)
+            .GetCustomAttributesData()
+            .Where(attr => attr.AttributeType.FullName == "System.Runtime.CompilerServices.ExtensionMarkerAttribute")
+            .Select(attr => (string)Assert.Single(attr.ConstructorArguments).Value!)
             .ToArray();
         Assert.Contains(markerType.Name, describeMarkerNames);
     }

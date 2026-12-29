@@ -214,7 +214,7 @@ internal partial open class PEPropertySymbol : PESymbol, PropertySymbol {
         }
         try {
             for attribute in _propertyInfo.GetCustomAttributesData() {
-                if attribute.AttributeType.FullName != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+                if attribute.AttributeType.FullName is not ("System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute") {
                     continue
                 }
                 if let [{ Value: string name }] = attribute.ConstructorArguments {

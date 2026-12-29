@@ -16,10 +16,26 @@ public sealed class ExplicitExtensionMetadataTests : CompilationTestBase
         using var loaded = EmitExtensions();
         var container = loaded.Assembly.GetType("ListHelpers", throwOnError: true)!;
         var method = container.GetMethod(methodName)!;
-        var marker = Assert.Single(method.CustomAttributes, a => a.AttributeType.Name == "ExtensionMarkerNameAttribute");
+        var marker = Assert.Single(method.CustomAttributes, a => a.AttributeType.Name == "ExtensionMarkerAttribute");
         var markerName = Assert.IsType<string>(Assert.Single(marker.ConstructorArguments).Value);
         var group = Assert.Single(container.GetNestedTypes());
         Assert.NotNull(group.GetNestedType(markerName));
+    }
+
+    [Fact]
+    public void DotNet_ExtensionGroupExposesPropertyAndReceiverMarker()
+    {
+        using var loaded = EmitExtensions();
+        var container = loaded.Assembly.GetType("ListHelpers", throwOnError: true)!;
+        Assert.Null(container.GetProperty("Size"));
+        var group = Assert.Single(container.GetNestedTypes());
+        var property = Assert.IsAssignableFrom<PropertyInfo>(group.GetProperty("Size"));
+        Assert.Equal(typeof(int), property.PropertyType);
+        Assert.Equal(group.GetMethod("get_Size"), property.GetMethod);
+        Assert.Null(property.SetMethod);
+        var marker = Assert.Single(property.CustomAttributes, a =>
+            a.AttributeType.FullName == "System.Runtime.CompilerServices.ExtensionMarkerAttribute");
+        Assert.Equal(Assert.Single(group.GetNestedTypes()).Name, Assert.Single(marker.ConstructorArguments).Value);
     }
 
     [Fact]

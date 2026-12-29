@@ -59,14 +59,19 @@ Computed instance extension properties declared inside an `extension` body lower
 to accessor methods that follow the same pattern. The compiler synthesizes
 `get_` and `set_` methods, inserts the receiver as the leading parameter, and
 marks each accessor with `ExtensionAttribute`. Reflection exposes the accessors
-as methods on the container. There is no corresponding CLR property for an
-instance extension property.
+as methods on the container. The container itself has no corresponding CLR property.
 
 For C# 14 extension discovery, Raven emits a nested grouping type. Its nested
 marker type has a name beginning with `<>__RavenExtensionMarker_` and a
 `<Extension>$` method whose parameter encodes the receiver type. Each
 implementation method, including a property accessor, carries one
-`System.Runtime.CompilerServices.ExtensionMarkerNameAttribute` naming that marker.
+`System.Runtime.CompilerServices.ExtensionMarkerAttribute` naming that marker.
+Raven embeds the attribute when the target lacks it. The reader also recognizes
+`ExtensionMarkerNameAttribute` in older Raven assemblies.
+
+The grouping type exposes a property with the same marker and links its
+accessors to the discovery methods. This lets C# resolve the property and call
+the static implementation with the receiver as its first argument.
 
 The grouping type describes instance members without the leading receiver
 parameter. Its discovery methods retain the explicit parameters, optional

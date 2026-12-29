@@ -787,6 +787,13 @@ the group's generic parameters because a nested CLI type has its own generic
 scope. Resolve the receiver against the marker's parameters, then restore
 the enclosing scope before defining discovery methods. These methods are
 metadata stubs.
+
+The grouping type also owns the property metadata that connects each pair
+of discovery accessors. Use `ExtensionMarkerAttribute` for discovery and
+implementation members. PE import still accepts the previous Raven spelling
+`ExtensionMarkerNameAttribute`. Native neoCLR discovery is separate from this
+CLI encoding.
+
 See [extension members](../lang/spec/dotnet-implementation.md#extension-members).
 
 ## Extension conversion discovery (2026-12-15)

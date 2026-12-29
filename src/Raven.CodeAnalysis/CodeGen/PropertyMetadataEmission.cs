@@ -44,7 +44,7 @@ internal static class PropertyMetadataEmission
         codeGen.AddMemberBuilder((SourceSymbol)symbol, builder);
     }
 
-    private static Type[]? IndexParameterTypes(TypeGenerator host, PropertySymbol symbol)
+    internal static Type[]? IndexParameterTypes(TypeGenerator host, PropertySymbol symbol)
     {
         if (!symbol.IsIndexer)
             return null;

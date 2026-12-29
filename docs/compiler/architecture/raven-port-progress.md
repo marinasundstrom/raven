@@ -20,6 +20,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Restore by-reference extension properties for C# consumers (2026-12-29)
+
+The Raven port exposes `RefKind.IsByRef` and `ParameterSymbol.IsByRefParameter`
+through separate extension containers in the same namespace. Both delegate
+to the existing classification. Source-level access matches C# while the
+container names differ for reflection. The shared parameter suite now exercises
+both public properties directly.
+
+Before the fix C# rejected both properties with CS1061 even though the
+accessors passed IL verification. Both .NET emitters now link the property
+to its discovery accessors and emit the standard marker. The PE readers
+recognize both marker names. The receiver and group names did not need to
+change. Native neoCLR metadata is outside this CLI change.
+
+On .NET 11 the C# regression run passed 130 cases (128 before). The Raven
+emitter component passed IL verification and emitted a fresh assembly consumed
+by the 38 parameter tests. The isolated PE component mixed distinct copies
+of PENamedTypeSymbol in its Create method. After linking the changed methods
+into one Raven host, ILVerify passed the 16 selected methods including Create.
+The same 104 PE cases passed by name against C# and that Raven host. This
+component run precedes a new whole-library build with these changes.
+
 ## Align optional syntax list factory signatures (2026-12-29)
 
 Both node generators now produce Raven factory overloads with the same list

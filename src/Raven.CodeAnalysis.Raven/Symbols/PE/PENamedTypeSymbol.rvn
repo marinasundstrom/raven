@@ -1095,7 +1095,7 @@ internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliR
     private static func TryGetExtensionMarkerName(attributes: IEnumerable<CustomAttributeData>, out markerName: string) -> bool {
         markerName = string.Empty
         for attribute in attributes {
-            if GetAttributeTypeName(attribute) != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+            if GetAttributeTypeName(attribute) is not ("System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute") {
                 continue
             }
             if attribute.ConstructorArguments is [{ Value: string name }] {

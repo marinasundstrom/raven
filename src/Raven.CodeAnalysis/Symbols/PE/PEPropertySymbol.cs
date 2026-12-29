@@ -245,7 +245,7 @@ internal partial class PEPropertySymbol : PESymbol, PropertySymbol
         {
             foreach (var attribute in _propertyInfo.GetCustomAttributesData())
             {
-                if (attribute.AttributeType.FullName != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
+                if (attribute.AttributeType.FullName is not ("System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute"))
                     continue;
 
                 if (attribute.ConstructorArguments is [{ Value: string name }])

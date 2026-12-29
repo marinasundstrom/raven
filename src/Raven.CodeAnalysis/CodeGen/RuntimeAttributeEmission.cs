@@ -36,7 +36,7 @@ internal sealed partial class RuntimeAttributeEmission(CodeGenerator generator)
     internal void BindRuntimeTypes()
     {
         var runtime = Compilation.DotNetHostRuntime;
-        ExtensionMarkerNameAttributeType ??= runtime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionMarkerNameAttribute");
+        ExtensionMarkerNameAttributeType ??= runtime.ResolveRuntimeType("System.Runtime.CompilerServices.ExtensionMarkerAttribute");
         _extensionMarkerNameCtor ??= ExtensionMarkerNameAttributeType?.GetConstructor([typeof(string)]);
         FixedLengthArrayAttributeType ??= runtime.ResolveRuntimeType("System.Runtime.CompilerServices.FixedLengthArrayAttribute")
             ?? runtime.ResolveRuntimeType("System.Runtime.CompilerServices.FixedSizeArrayAttribute");

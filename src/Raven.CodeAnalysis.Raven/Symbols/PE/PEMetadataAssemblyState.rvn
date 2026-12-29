@@ -357,7 +357,7 @@ internal class PEMetadataAssemblyState {
 
     private static func IsExtensionMarkerAttributeName(namespaceName: string, typeName: string) -> bool =>
     string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-    typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute"
+    typeName is nameof(ExtensionAttribute) or "ExtensionMarkerAttribute" or "ExtensionMarkerNameAttribute"
 
     private static func IsConversionOperatorName(name: string) -> bool => name is "op_Implicit" or "op_Explicit"
 
@@ -461,7 +461,7 @@ internal class PEMetadataAssemblyState {
     private static func HasExtensionMarkerAttributeSafe(method: MethodInfo) -> bool {
         try {
             for attribute in method.GetCustomAttributesData() {
-                if attribute.AttributeType.FullName is "System.Runtime.CompilerServices.ExtensionAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+                if attribute.AttributeType.FullName is "System.Runtime.CompilerServices.ExtensionAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
                     return true
                 }
             }

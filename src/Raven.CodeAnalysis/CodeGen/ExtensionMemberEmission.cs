@@ -35,8 +35,13 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
                         DefineOnce(method, emitted);
                         break;
                     case PropertySymbol { IsExtensionProperty: true } property:
-                        DefineOnce(property.GetMethod, emitted);
-                        DefineOnce(property.SetMethod, emitted);
+                        var descriptor = group.DefineProperty(property.MetadataName, PropertyAttributes.None,
+                            host.ResolveClrType(property.Type), PropertyMetadataEmission.IndexParameterTypes(host, property));
+                        descriptor.SetCustomAttribute(marker);
+                        if (DefineOnce(property.GetMethod, emitted) is { } getter)
+                            descriptor.SetGetMethod(getter);
+                        if (DefineOnce(property.SetMethod, emitted) is { } setter)
+                            descriptor.SetSetMethod(setter);
                         break;
                 }
             }
@@ -48,14 +53,14 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
         }
     }
 
-    private void DefineOnce(MethodSymbol? method, HashSet<MethodSymbol> emitted)
+    private MethodBuilder? DefineOnce(MethodSymbol? method, HashSet<MethodSymbol> emitted)
     {
         if (method is null || method.MethodKind is MethodKind.Constructor or MethodKind.LambdaMethod || !emitted.Add(method))
-            return;
+            return null;
 
         var name = MethodDefinitionEmission.MethodName(method);
         if (string.IsNullOrWhiteSpace(name))
-            return;
+            return null;
 
         var attributes = MethodAttributes.Public | MethodAttributes.HideBySig;
         if (method.IsStatic && !method.IsExtensionMethod)
@@ -76,7 +81,7 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
             if (own.IsEmpty)
             {
                 DefineSignature(method, builder);
-                return;
+                return builder;
             }
 
             var names = new string[own.Length];
@@ -98,6 +103,7 @@ internal sealed class ExtensionMemberEmission(TypeGenerator host, TypeBuilder gr
             if (!lifted.IsEmpty)
                 host.CodeGen.UnregisterGenericParameters(lifted);
         }
+        return builder;
     }
 
     private void DefineSignature(MethodSymbol method, MethodBuilder builder)

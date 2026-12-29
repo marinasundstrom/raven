@@ -148,13 +148,15 @@ public sealed class PEPropertyContractTests
         Assert.Equal(1, provider.AttributeReads);
     }
 
-    [Fact]
-    public void ExtensionMarkerReadsSingleStringConstructorArgumentAndCachesIt()
+    [Theory]
+    [InlineData("System.Runtime.CompilerServices.ExtensionMarkerAttribute")]
+    [InlineData("System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")]
+    public void ExtensionMarkerReadsSingleStringConstructorArgumentAndCachesIt(string attributeName)
     {
         // Define the metadata attribute without relying on compiler-reserved attribute usage.
         var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("PropertyMarker_" + Guid.NewGuid().ToString("N")), AssemblyBuilderAccess.RunAndCollect);
         var module = assembly.DefineDynamicModule("Fixture");
-        var attribute = module.DefineType("System.Runtime.CompilerServices.ExtensionMarkerNameAttribute", TypeAttributes.Public, typeof(Attribute));
+        var attribute = module.DefineType(attributeName, TypeAttributes.Public, typeof(Attribute));
         var constructor = attribute.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, [typeof(string)]);
         var il = constructor.GetILGenerator();
         il.Emit(OpCodes.Ldarg_0);

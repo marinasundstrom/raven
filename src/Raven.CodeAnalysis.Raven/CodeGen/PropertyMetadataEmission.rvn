@@ -50,7 +50,7 @@ internal static class PropertyMetadataEmission {
         codeGen.AddMemberBuilder((SourceSymbol)symbol, builder)
     }
 
-    private static func IndexParameterTypes(host: TypeGenerator, symbol: PropertySymbol) -> Type[]? {
+    internal static func IndexParameterTypes(host: TypeGenerator, symbol: PropertySymbol) -> Type[]? {
         if !symbol.IsIndexer {
             return null
         }

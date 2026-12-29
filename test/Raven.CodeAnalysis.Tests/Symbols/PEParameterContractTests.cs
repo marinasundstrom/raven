@@ -36,6 +36,7 @@ public sealed class PEParameterContractTests
     {
         var symbol = Create(nameof(Fixture.References), ordinal, new Provider());
         Assert.Equal(kind, symbol.RefKind);
+        Assert.Equal(ordinal != 0, symbol.IsByRefParameter);
         Assert.Equal(mutable, symbol.IsMutable);
         Assert.Equal(scope, symbol.ScopedKind);
     }
@@ -114,7 +115,10 @@ public sealed class PEParameterContractTests
     [InlineData(RefKind.RefReadOnly, true)]
     [InlineData(RefKind.RefReadOnlyParameter, true)]
     public void ReferenceKindFactsIncludeReadonlyForms(RefKind kind, bool expected)
-        => Assert.Equal(expected, RefKindFacts.IsByRef(kind));
+    {
+        Assert.Equal(expected, RefKindFacts.IsByRef(kind));
+        Assert.Equal(expected, kind.IsByRef);
+    }
 
     [Fact]
     public void ReferenceTransportUnwrapsTheElementType()

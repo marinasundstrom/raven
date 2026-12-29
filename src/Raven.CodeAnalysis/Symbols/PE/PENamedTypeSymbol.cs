@@ -1461,7 +1461,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
 
         foreach (var attribute in attributes)
         {
-            if (GetAttributeTypeName(attribute) != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute")
+            if (GetAttributeTypeName(attribute) is not ("System.Runtime.CompilerServices.ExtensionMarkerAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute"))
                 continue;
 
             if (attribute.ConstructorArguments is [{ Value: string name }])

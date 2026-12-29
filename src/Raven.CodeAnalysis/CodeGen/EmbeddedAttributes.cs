@@ -76,7 +76,7 @@ internal static class EmbeddedAttributes
             [RuntimeType(generator, SpecialType.System_Type).MakeArrayType()], ["PermittedTypes"]);
 
     internal static EmbeddedAttribute ExtensionMarker(ModuleBuilder module)
-        => Define(module, "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute", typeof(Attribute),
+        => Define(module, "System.Runtime.CompilerServices.ExtensionMarkerAttribute", typeof(Attribute),
             [typeof(string)], ["Name"], AttributeTargets.Class | AttributeTargets.Struct | AttributeTargets.Enum |
             AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Event |
             AttributeTargets.Interface | AttributeTargets.Delegate);
