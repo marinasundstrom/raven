@@ -103,6 +103,12 @@ C# and Raven implementations aligned while both are maintained.
   resolution, with about 37% at reflection assembly-qualified type-name loading.
   The source-namespace named lookup above accounts for about 1% in this interval.
   Positive type results are cached; misses still reach `Assembly.GetType`.
+  The module now uses a pair of existing strings for the assembly identity
+  and metadata name. On .NET 11, 100,000 warmed probes for a missing
+  `System.Collections.Generic.RavenAbsent` in the System.Runtime reference
+  assembly allocated 784 bytes per lookup, down from 1,048. Reflection
+  alone allocated the remaining 784 bytes. This measures a single name,
+  not overall bootstrap time.
   Investigate repeated misses and forwarded-type resolution before introducing
   negative caching. A missing result must not hide a later dynamic type,
   recoverable metadata load, provider update, or newly resolvable forwarder.

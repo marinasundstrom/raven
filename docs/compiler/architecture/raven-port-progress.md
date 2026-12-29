@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Avoid joining PE module identity strings (2026-12-29)
+
+Repeated .NET bootstrap stack samples reached reflection through
+`PEModuleSymbol.ResolveTypeFromAssembly`. Both modules now key the identity
+map by the assembly full name and metadata name as a tuple. This retains
+closed generic arguments and the assembly version without creating a
+combined string. Lookup order, namespace fallback and retries after a
+miss are unchanged. Native neoCLR metadata uses its own identity rules.
+
+On .NET 11 a warmed missing-type lookup allocated 784 bytes instead of
+1,048 in each of three 100,000-lookup runs per revised host. A cached
+System.String hit still allocated zero. Elapsed times varied. See the
+[measurement and remaining reflection work](post-port-raven-idioms.md).
+The original build, revised C# build and hybrid using both Raven key
+builders passed 46 reflection and 45 adjacent module and provider cases.
+The two revised hosts passed the same 7,724 parity cases. The emitted
+Raven key builders passed IL verification.
+The Raven module passed direct binding without a seed library reference.
+
 ## Stabilize source selection for shared bound errors (2026-12-29)
 
 A failed receiver can also represent its member access and invocation.

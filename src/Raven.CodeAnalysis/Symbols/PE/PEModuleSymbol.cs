@@ -9,7 +9,7 @@ namespace Raven.CodeAnalysis.Symbols;
 internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamespaceModule
 {
     readonly ConcurrentDictionary<Type, TypeSymbol> _typeSymbolTypeInfoMapping = new();
-    readonly ConcurrentDictionary<string, NamedTypeSymbol> _metadataIdentityTypeMapping = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<(string AssemblyName, string MetadataName), NamedTypeSymbol> _metadataIdentityTypeMapping = new();
     readonly ConcurrentDictionary<string, NamedTypeSymbol> _resolvedMetadataTypes = new(StringComparer.Ordinal);
     readonly ConcurrentDictionary<string, NamespaceSymbol> _namespaceSymbolByMetadataName = new(StringComparer.Ordinal);
     private readonly object _typeCreationGate = new();
@@ -276,14 +276,14 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         }
     }
 
-    private static string BuildMetadataIdentity(Type type)
+    private static (string AssemblyName, string MetadataName) BuildMetadataIdentity(Type type)
     {
         var metadataName = type.FullName ?? type.Name;
         return BuildMetadataIdentity(type.Assembly, metadataName);
     }
 
-    private static string BuildMetadataIdentity(Assembly assembly, string metadataName)
-        => ReflectionMetadataCacheKey.Create(assembly, metadataName);
+    private static (string AssemblyName, string MetadataName) BuildMetadataIdentity(Assembly assembly, string metadataName)
+        => (assembly.FullName ?? assembly.GetName().FullName, metadataName);
 
     public NamespaceSymbol GetOrCreateNamespaceSymbol(string? ns)
     {

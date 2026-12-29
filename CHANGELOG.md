@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reduced allocations during reflection metadata lookup by keeping assembly
+  and type names separate in the module cache.
+
 - Bound-tree views now show the narrowest source span and its binder when
   a failed expression also represents an enclosing call.
 

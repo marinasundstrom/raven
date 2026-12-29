@@ -18,7 +18,7 @@ import System.Threading.*
 internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamespaceModule {
     private readonly field _typeSymbolTypeInfoMapping: ConcurrentDictionary<Type, TypeSymbol> = ConcurrentDictionary<Type, TypeSymbol>()
 
-    private readonly field _metadataIdentityTypeMapping: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
+    private readonly field _metadataIdentityTypeMapping: ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol> = ConcurrentDictionary<(AssemblyName: string, MetadataName: string), NamedTypeSymbol>()
 
     private readonly field _resolvedMetadataTypes: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
 
@@ -269,13 +269,13 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
         }
     }
 
-    private static func BuildMetadataIdentity(type: Type) -> string {
+    private static func BuildMetadataIdentity(type: Type) -> (AssemblyName: string, MetadataName: string) {
         let metadataName = type.FullName ?? type.Name
         return BuildMetadataIdentity(type.Assembly, metadataName)
     }
 
-    private static func BuildMetadataIdentity(assembly: Assembly, metadataName: string) -> string {
-        return ReflectionMetadataCacheKey.Create(assembly, metadataName)
+    private static func BuildMetadataIdentity(assembly: Assembly, metadataName: string) -> (AssemblyName: string, MetadataName: string) {
+        return (assembly.FullName ?? assembly.GetName().FullName, metadataName)
     }
 
     func GetOrCreateNamespaceSymbol(ns: string?) -> NamespaceSymbol {
