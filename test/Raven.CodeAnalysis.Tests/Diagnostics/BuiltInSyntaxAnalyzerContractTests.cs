@@ -7,6 +7,24 @@ namespace Raven.CodeAnalysis.Tests.Diagnostics;
 public sealed class BuiltInSyntaxAnalyzerContractTests
 {
     [Theory]
+    [InlineData("func Test() { return 1 }", "int")]
+    [InlineData("func Test() => 1", "int")]
+    [InlineData("class C { func Test() => 1 }", "int")]
+    [InlineData("class C { func Test() { return 1 } }", "int")]
+    [InlineData("class C { func Test(flag: bool) { if flag { return 1 } else { return true } } }", "ValueType")]
+    [InlineData("class C { func Test(flag: bool) { if flag { return 1 } else { return \"x\" } } }", "object")]
+    [InlineData("func Test() -> int { return 1 }", null)]
+    [InlineData("class C { func Test() -> int => 1 }", null)]
+    [InlineData("class C { func Test() { return () } }", null)]
+    [InlineData("class C { var count: int = 0\n func Test() { count = 1 } }", null)]
+    [InlineData("class C { val count: int = 0\n func Test() { count = 1 } }", null)]
+    [InlineData("abstract class C { abstract func Test() }", null)]
+    [InlineData("abstract class Base { abstract func Test() -> unit }\nclass C : Base { override func Test() { 1 } }", null)]
+    public void ReturnTypeSuggestions(string source, string? inferred) =>
+        Check(new MissingReturnTypeAnnotationAnalyzer(), source, "RAV9001", inferred is null ? null : "Test",
+            DiagnosticSeverity.Info, "Test", inferred);
+
+    [Theory]
     [InlineData("func Test() { throw Exception(\"boom\") }", "throw Exception(\"boom\")")]
     [InlineData("func Test(name: string?) -> string {\n let value = name ?? {\n throw Exception(\"missing\")\n }\n value\n}", "throw Exception(\"missing\")")]
     [InlineData("func Test() -> int { return 42 }", null)]
@@ -30,7 +48,7 @@ public sealed class BuiltInSyntaxAnalyzerContractTests
     [InlineData("Missing", null)]
     public void EventDelegate(string type, string? expected) =>
         Check(new EventDelegateMustBeNullableAnalyzer(), "class C {\n    event Clicked: " + type + ";\n}",
-            "RAV9003", expected, "Clicked", "() -> ()", "() -> ()?");
+            "RAV9003", expected, DiagnosticSeverity.Warning, "Clicked", "() -> ()", "() -> ()?");
 
     [Fact]
     public void EventTypeExtensionsAreCallableFromCSharp()
@@ -45,7 +63,7 @@ public sealed class BuiltInSyntaxAnalyzerContractTests
     }
 
     private static void Check(DiagnosticAnalyzer analyzer, string source, string id, string? expected,
-        params object?[] arguments)
+        DiagnosticSeverity severity = DiagnosticSeverity.Warning, params object?[] arguments)
     {
         var tree = SyntaxTree.ParseText(source);
         var compilation = Compilation.Create("SyntaxAnalyzer", [tree],
@@ -62,7 +80,7 @@ public sealed class BuiltInSyntaxAnalyzerContractTests
         var diagnostic = Assert.Single(result.Diagnostics);
         Assert.Equal(id, diagnostic.Id);
         Assert.Equal(arguments, diagnostic.GetMessageArgs());
-        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Equal(severity, diagnostic.Severity);
         Assert.True(diagnostic.Descriptor.IsEnabledByDefault);
         Assert.Same(tree, diagnostic.Location.SourceTree);
         var span = diagnostic.Location.SourceSpan;

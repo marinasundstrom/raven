@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port inferred return annotation suggestions (2026-12-29)
+
+Ported RAV9001 for methods and function statements. Both implementations
+check the return annotation before accessing the body and reuse the method's
+return type. Thirteen direct tests cover block and expression bodies,
+inference across branches and suppression for annotations, unit, overrides,
+bodyless declarations and assignment statements.
+
+All 7,834 shared .NET 11 cases matched and the Raven component run passed
+64 additional cases. The ten C# analyzer tests and one code fix matched
+baseline. ILVerify passed for the analyzer component emitted by the
+Raven-built compiler. This check is separate from the whole-library build.
+
 ## Port member initialization analysis (2026-12-29)
 
 Ported field and stored-property checks (RAV9032 and RAV9006), including
