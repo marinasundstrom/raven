@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the source generator driver and contexts (2026-12-29)
+
+Ported ISourceGenerator, initialization and execution contexts, GeneratorDriver
+and the three result records. Both implementations create the configured
+driver directly, compute the generator type once, skip empty source work,
+build the output directory once per nonempty generator and transfer the
+exact-size source and result buffers. The JavaScript interop generator
+itself remains C#.
+
+On .NET 11, 14 existing generator and interop tests and 7,709 parity tests
+passed on the updated C# assembly and a hybrid redirecting nine driver and
+context methods to Raven. The 14 also passed before the change. Four new
+shared C# tests cover ordered output and snapshot independence, duplicate
+normalized hints, requested cancellation and unsolicited cancellation.
+All four passed with the previous and updated C# drivers, the hybrid and
+the separately emitted Raven API under a distinct namespace using the C#
+compilation and syntax types. The probe passed IL verification. All 2,859
+Raven inputs parsed cleanly and direct document diagnostics found no errors
+in the three new files. These checks do not qualify a self-hosted compiler
+or native neoCLR execution.
+
+A separate whole-compilation diagnostic probe on the earlier 19b67cfa6
+snapshot parsed 2,856 inputs without syntax errors. GetDiagnostics reached
+the probe's 15-minute cancellation limit before returning a diagnostic set.
+Stack samples included extension scope discovery and reflection-based
+metadata type lookup. Profile these paths before drawing conclusions about
+their cost. This run predates the namespace allocation changes in
+6e7c6979b and gives no whole-compilation verdict for the current sources.
+
 ## Reduce metadata namespace lookup allocations (2026-12-29)
 
 Sampling the whole-project diagnostic pass showed repeated metadata

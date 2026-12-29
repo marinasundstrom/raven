@@ -98,11 +98,18 @@ callbacks, and named exports while a future macro design is evaluated.
 
 `GeneratorDriver` can also be used directly by compiler hosts. Its run result
 contains each generated source, generator diagnostic, and generator exception.
-An unhandled generator exception is converted to `RVNGEN001` and does not crash
-the workspace.
+An unhandled generator exception produces `RVNGEN001`. Sources added before
+the failure remain available. If the driver token has been canceled, an
+`OperationCanceledException` propagates to the caller. Otherwise the driver
+treats that exception like any other generator failure.
 
-Hint names are relative paths. The `.rvn` extension is supplied when omitted,
-and duplicate hint names from the same generator are rejected.
+Hint names are relative paths. The driver converts backslashes to forward
+slashes, supplies the `.rvn` extension when omitted and rejects duplicate
+names within a generator using a case-insensitive ordinal comparison.
+Results follow generator registration order. Within each generator, sources
+are sorted by normalized hint name using case-sensitive ordinal order.
+Read the new snapshot from the driver returned by
+`RunGeneratorsAndUpdateCompilation`. The original driver retains its results.
 
 Generated trees are in memory by default, as with C# source generators. To also
 write them during a build, set `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>`.

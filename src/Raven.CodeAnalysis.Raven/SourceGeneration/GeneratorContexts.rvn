@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public readonly struct GeneratorInitializationContext {
+    internal init(cancellationToken: CancellationToken) {
+        CancellationToken = cancellationToken
+    }
+
+    val CancellationToken: CancellationToken { get; }
+}
+
+public class GeneratorExecutionContext {
+    private readonly field _sources = Dictionary<string, SourceText>(StringComparer.OrdinalIgnoreCase)
+
+    private readonly field _diagnostics = List<Diagnostic>()
+
+    internal init(compilation: Compilation, cancellationToken: CancellationToken) {
+        Compilation = compilation
+        CancellationToken = cancellationToken
+    }
+
+    val Compilation: Compilation { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func AddSource(hintName: string, source: string) {
+        ArgumentNullException.ThrowIfNull(source, nameof(source))
+        AddSource(hintName, SourceText.From(source, Encoding.UTF8))
+    }
+
+    func AddSource(hintName: string, sourceText: SourceText) {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hintName, nameof(hintName))
+        ArgumentNullException.ThrowIfNull(sourceText, nameof(sourceText))
+        if Path.IsPathRooted(hintName) {
+            throw ArgumentException("The hint name must be a relative path.", nameof(hintName))
+        }
+
+        let normalizedHintName = NormalizeHintName(hintName)
+        if !_sources.TryAdd(normalizedHintName, sourceText) {
+            throw ArgumentException("A source named '${hintName}' has already been added.", nameof(hintName))
+        }
+    }
+
+    func ReportDiagnostic(diagnostic: Diagnostic) {
+        ArgumentNullException.ThrowIfNull(diagnostic, nameof(diagnostic))
+        _diagnostics.Add(diagnostic)
+    }
+
+    internal func GetGeneratedSources(generatorName: string, outputPath: string? = null) -> ImmutableArray<GeneratedSourceResult> {
+        if _sources.Count == 0 {
+            return []
+        }
+
+        let directory = Path.Combine(outputPath ?? "generated", SanitizePathSegment(generatorName))
+        let sources = ImmutableArray.CreateBuilder<GeneratedSourceResult>(_sources.Count)
+        for item in _sources.OrderBy(static func(entry) => entry.Key, StringComparer.Ordinal) {
+            let tree = SyntaxTree.ParseGeneratedText(item.Value, path: Path.Combine(directory, item.Key))
+            sources.Add(GeneratedSourceResult(item.Key, item.Value, tree))
+        }
+        return sources.MoveToImmutable()
+    }
+
+    internal func GetDiagnostics() -> ImmutableArray<Diagnostic> => _diagnostics.ToImmutableArray()
+
+    private static func NormalizeHintName(hintName: string) -> string {
+        let normalized = hintName.Replace('\\', '/')
+        if normalized.Split('/').Any(static func(segment) => segment is "" or "." or "..") {
+            throw ArgumentException("The hint name must not contain empty, '.' or '..' path segments.", nameof(hintName))
+        }
+
+        return if normalized.EndsWith(".rvn", StringComparison.OrdinalIgnoreCase) then normalized else normalized + ".rvn"
+    }
+
+    private static func SanitizePathSegment(value: string) -> string {
+        let invalidCharacters = Path.GetInvalidFileNameChars()
+        let characters = value.Select(func(character) => if invalidCharacters.Contains(character) then '_' else character).ToArray()
+        return String(characters)
+    }
+}

@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis
+
+/// Produces additional Raven source files from a compilation.
+public interface ISourceGenerator {
+    func Initialize(context: GeneratorInitializationContext)
+
+    func Execute(context: GeneratorExecutionContext)
+}
