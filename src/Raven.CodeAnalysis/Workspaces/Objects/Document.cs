@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
@@ -84,7 +82,7 @@ public sealed class Document
 
     /// <summary>Asynchronously gets the semantic model for this document, if supported.</summary>
     public Task<SemanticModel?> GetSemanticModelAsync(CancellationToken cancellationToken = default)
-        => GetSemanticModelCoreAsync(position: null);
+        => Task.FromResult(GetSemanticModelCore(null, cancellationToken));
 
     /// <summary>
     /// Asynchronously gets the semantic model that owns an authored position in
@@ -105,118 +103,34 @@ public sealed class Document
         if ((uint)position > (uint)Text.Length)
             throw new ArgumentOutOfRangeException(nameof(position));
 
-        return GetSemanticModelCoreAsync(position);
-    }
-
-    private Task<SemanticModel?> GetSemanticModelCoreAsync(int? position)
-    {
-        if (!SupportsSemanticModel)
-            return Task.FromResult<SemanticModel?>(null);
-
-        var tree = SyntaxTree;
-        if (tree is null)
-            return Task.FromResult<SemanticModel?>(null);
-
-        var compilation = CreateCompilation();
-        if (position is { } authoredPosition)
-        {
-            var currentDocument = Solution.Workspace?.CurrentSolution.GetDocument(Id);
-            var authoredTree = currentDocument?.SyntaxTree ?? tree;
-            return Task.FromResult<SemanticModel?>(
-                compilation.GetSemanticModel(authoredTree, authoredPosition));
-        }
-
-        tree = GetCompilationSyntaxTree(compilation, tree);
-        if (tree is null)
-            return Task.FromResult<SemanticModel?>(null);
-
-        var model = compilation.GetSemanticModel(tree);
-        return Task.FromResult<SemanticModel?>(model);
+        return Task.FromResult(GetSemanticModelCore(position, cancellationToken));
     }
 
     /// <summary>Asynchronously gets the expanded syntax root for this document, if supported.</summary>
     public Task<CompilationUnitSyntax?> GetExpandedSyntaxRootAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult(GetSemanticModelCore(null, cancellationToken)?.GetExpandedRoot(cancellationToken));
+
+    private SemanticModel? GetSemanticModelCore(int? position, CancellationToken cancellationToken)
     {
-        if (!SupportsSemanticModel)
-            return Task.FromResult<CompilationUnitSyntax?>(null);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        var tree = SyntaxTree;
-        if (tree is null)
-            return Task.FromResult<CompilationUnitSyntax?>(null);
-
-        var compilation = CreateCompilation();
-        tree = GetCompilationSyntaxTree(compilation, tree);
-        if (tree is null)
-            return Task.FromResult<CompilationUnitSyntax?>(null);
-
-        var model = compilation.GetSemanticModel(tree);
-        return Task.FromResult(model?.GetExpandedRoot(cancellationToken));
-    }
-
-    private Compilation CreateCompilation()
-    {
+        // Resolve the tree and the project from the same snapshot, even for a stale facade.
         var workspace = Solution.Workspace;
-        if (workspace is not null)
-            return workspace.GetCompilation(Project.Id);
+        var document = workspace is null ? this : workspace.CurrentSolution.GetDocument(Id);
+        if (document is null || !document.SupportsSemanticModel || document.SyntaxTree is not { } tree)
+            return null;
 
-        var trees = Project.Documents
-            .Select(d => d.SyntaxTree)
-            .Where(t => t is not null)
-            .Cast<SyntaxTree>()
-            .ToArray();
+        var compilation = (workspace ?? new AdhocWorkspace(Solution.Services)).GetCompilation(document.Project);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (position is { } authoredPosition)
+            return compilation.GetSemanticModel(tree, authoredPosition);
 
-        return Compilation.Create(
-                Project.Name,
-                syntaxTrees: [],
-                [.. Project.MetadataReferences],
-                [.. Project.MacroReferences])
-            .AddSyntaxTreesWithLocalMacros(trees);
-    }
+        if (compilation.TryGetSemanticModel(tree, out var model))
+            return model;
 
-    private SyntaxTree? GetCompilationSyntaxTree(Compilation compilation, SyntaxTree tree)
-    {
-        if (compilation.SyntaxTrees.Contains(tree) || compilation.MacroSyntaxTrees.Contains(tree))
-            return tree;
-
-        var currentDocument = Solution.Workspace?.CurrentSolution.GetDocument(Id);
-        var currentTree = currentDocument?.SyntaxTree;
-        if (currentTree is not null &&
-            (compilation.SyntaxTrees.Contains(currentTree) || compilation.MacroSyntaxTrees.Contains(currentTree)))
-        {
-            return currentTree;
-        }
-        var authoredTree = currentTree ?? tree;
-
-        if (!string.IsNullOrWhiteSpace(FilePath))
-        {
-            var match = FindTreeByPath(compilation.SyntaxTrees, FilePath);
-            match ??= FindTreeByPath(compilation.MacroSyntaxTrees, FilePath);
-            if (match is not null)
-                return match;
-        }
-
-        var consumerProjection = LocalMacroSyntaxClassifier.Partition(authoredTree).ConsumerTree;
-        var consumerText = consumerProjection?.GetText()?.ToString();
-        if (consumerText is not null)
-        {
-            var match = compilation.SyntaxTrees.FirstOrDefault(compilationTree =>
-                string.Equals(
-                    compilationTree.GetText()?.ToString(),
-                    consumerText,
-                    StringComparison.Ordinal));
-            if (match is not null)
-                return match;
-        }
-
-        return compilation.SyntaxTrees
-            .Concat(compilation.MacroSyntaxTrees)
-            .FirstOrDefault(compilationTree =>
-                string.Equals(compilationTree.GetText()?.ToString(), Text.ToString(), StringComparison.Ordinal));
-
-        static SyntaxTree? FindTreeByPath(IEnumerable<SyntaxTree> trees, string filePath)
-            => trees.FirstOrDefault(compilationTree =>
-                !string.IsNullOrWhiteSpace(compilationTree.FilePath) &&
-                string.Equals(compilationTree.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
+        // A mixed document defaults to the consumer projection, just as in diagnostics.
+        var projections = compilation.GetDocumentSemanticTrees(tree);
+        return projections.IsEmpty ? null : compilation.GetSemanticModel(projections[0]);
     }
 
     /// <summary>Creates a new document with updated text using the owning solution.</summary>

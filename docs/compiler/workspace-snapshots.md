@@ -28,3 +28,16 @@ dependency snapshots that produced it. If rebuilding fails, the next request
 compares edits with the last successful build. Removing a project drops both
 cached compilations. Metadata reuse remains subject to the selected target
 and runtime contracts.
+
+## Document semantic queries
+
+`GetSemanticModelAsync` and `GetExpandedSyntaxRootAsync` resolve a workspace
+document by ID in the current solution. The syntax tree and project come
+from that same snapshot. A removed document returns null even when another
+file has identical content. Detached solutions use their own project settings,
+references and generators. Cancellation is checked before compilation and
+again before acquiring the model.
+
+For mixed local macro files, the default model uses the consumer projection.
+Pass an authored position to select the model for a macro declaration. Use
+nodes from the resulting model's syntax tree for symbol queries.

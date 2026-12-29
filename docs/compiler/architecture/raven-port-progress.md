@@ -17,6 +17,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port document semantic models and expanded roots (2026-12-29)
+
+Both implementations resolve the current document once, reuse project
+compilation for detached solutions and share the compiler's projection lookup.
+Three C# regressions covered cancellation, binding a removed document to an
+unrelated tree, and losing detached project configuration. See
+[workspace snapshots](../workspace-snapshots.md).
+
+On .NET 11, all six focused tests passed on both implementations. The 113
+adjacent C# tests passed before and after. The self-built compiler from
+0b8c9fe37 compiled 43 inputs including the workspace caches, refactorings
+and fixes together. A temporary compile-time reference moved superseded
+workspace type names aside. Tests ran against the original unmodified
+self-built library and the new component, which passed ILVerify. All 8,322
+shared cases matched and 64 additional Raven cases passed. This component
+run does not replace the next whole-library self-build.
+
 ## Port the null-comparison code fix (2026-12-29)
 
 Both providers use the document tree and walk directly to the nearest infix

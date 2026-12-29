@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Detached document semantic queries now respect assembly names, project
+  options and references. Removed documents return no model or expanded root.
+  Pre-canceled queries stop before compilation.
+
 - The null-comparison code fix skips edits that would discard a comment or
   directive. Comments inside the retained operand stay in place.
 
