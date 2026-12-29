@@ -106,9 +106,9 @@ internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesc
             return methodGroup
         }
 
-        if let signature: NamedTypeSymbol = Compilation!.GetNominalCallableTarget(named) {
+        if let signature: NamedTypeSymbol = Compilation.GetNominalCallableTarget(named) {
             let function = ConvertMethodGroupToDelegate(methodGroup, signature, syntax)
-            return ApplyConversion(function, named, Compilation!.ClassifyConversion(signature, named), syntax)
+            return ApplyConversion(function, named, Compilation.ClassifyConversion(signature, named), syntax)
         }
 
         return if named.TypeKind == TypeKind.Delegate {
@@ -125,7 +125,7 @@ internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesc
         } else {
             target
         }
-        return if type is TypeSymbol { TypeKind: not TypeKind.Error } valid then valid else Compilation!.UnitTypeSymbol
+        return if type is TypeSymbol { TypeKind: not TypeKind.Error } valid then valid else Compilation.UnitTypeSymbol
     }
 
     private func BindPropagateExpression(expression: PropagateExpressionSyntax) -> BoundExpression {
@@ -134,20 +134,20 @@ internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesc
         return CarrierOperatorBinding.Propagate(self, _diagnostics, operand, expression.QuestionToken)
     }
 
-    val CarrierOperatorServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val CarrierOperatorServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
-    val CarrierOperatorServices.UnitType: TypeSymbol => Compilation!.UnitTypeSymbol
+    val CarrierOperatorServices.UnitType: TypeSymbol => Compilation.UnitTypeSymbol
 
     val CarrierOperatorServices.EnclosingCarrier: NamedTypeSymbol? => CarrierOperatorBinding.EnclosingCarrier(self)
 
     func CarrierOperatorServices.Resolve(carrier: NamedTypeSymbol) -> PropagationInfo? =>
-        PropagationBinding.Resolve(carrier, Compilation!.Options.RuntimePropagationContract)
+        PropagationBinding.Resolve(carrier, Compilation.Options.RuntimePropagationContract)
 
     func CarrierOperatorServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
-        Compilation!.ClassifyConversion(source, target)
+        Compilation.ClassifyConversion(source, target)
 
     func CarrierOperatorServices.Temp(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
         CreateTempLocal(name, type, syntax)
 
-    func CarrierOperatorServices.UnwrapFailure() -> BoundExpression => CarrierOperatorBinding.UnwrapFailure(Compilation!)
+    func CarrierOperatorServices.UnwrapFailure() -> BoundExpression => CarrierOperatorBinding.UnwrapFailure(Compilation)
 }

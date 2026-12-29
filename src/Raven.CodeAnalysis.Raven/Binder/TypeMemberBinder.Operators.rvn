@@ -136,7 +136,7 @@ internal open partial class TypeMemberBinder {
                 DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(_diagnostics, parameterName, identifier.GetLocation())
                 BindingRuntime.ErrorTypeSymbol
             }
-            let type = VariadicParameters.Normalize(Compilation!, parameter, declared, parameterName, _diagnostics, out let isVarParams)
+            let type = VariadicParameters.Normalize(Compilation, parameter, declared, parameterName, _diagnostics, out let isVarParams)
             let keyword = parameter.BindingKeyword
             if keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {
                 DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(_diagnostics, keyword.Text, parameterName, keyword.GetLocation())

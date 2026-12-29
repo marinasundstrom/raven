@@ -7,7 +7,7 @@ internal open partial class BlockBinder {
     protected override func BindMacroStatement(syntax: FreestandingMacroExpressionSyntax) -> BoundStatement =>
         FreestandingMacroBinding.Statement(self, syntax)
 
-    protected override val HasLockMethods: bool => Compilation!.GetLockMethods() is not null
+    protected override val HasLockMethods: bool => Compilation.GetLockMethods() is not null
 
     protected override func ResolveLocalFunction(function: FunctionStatementSyntax) -> MethodSymbol? =>
         if let binder: FunctionBinder = SemanticModel!.GetBinder(function, self) {
@@ -56,5 +56,5 @@ internal open partial class BlockBinder {
         return BindForLoop(statement, loopBinder)
     }
 
-    protected override val AttributeServices: AttributeValidationServices => Compilation!
+    protected override val AttributeServices: AttributeValidationServices => Compilation
 }

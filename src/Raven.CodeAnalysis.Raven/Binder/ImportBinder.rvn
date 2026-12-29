@@ -48,7 +48,7 @@ internal open class ImportBinder : Binder, ImportMemberServices, UnionCaseImport
             return ImmutableArray<Symbol>.Empty
         }
 
-        return Compilation!.LookupNamespaceMembers(runtime.NamespaceLookup, scope, name, includeNamespaceMemberImports: true)
+        return Compilation.LookupNamespaceMembers(runtime.NamespaceLookup, scope, name, includeNamespaceMemberImports: true)
     }
 
     internal static func IsImportableTypeScopeMember(member: Symbol) -> bool =>

@@ -5,7 +5,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder {
     protected func IsAssignable(targetType: TypeSymbol, sourceExpression: BoundExpression, out conversion: Conversion) -> bool {
-        conversion = BoundExpressionConversions.Classify(Compilation!, sourceExpression, targetType, self)
+        conversion = BoundExpressionConversions.Classify(Compilation, sourceExpression, targetType, self)
         return conversion.Exists && conversion.IsImplicit
     }
 

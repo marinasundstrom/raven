@@ -69,9 +69,9 @@ internal class TopLevelBinder(
         return false
     }
 
-    val TopLevelStatementServices.IsSubmission: bool => Compilation!.IsSubmission
+    val TopLevelStatementServices.IsSubmission: bool => Compilation.IsSubmission
 
-    val TopLevelStatementServices.UnitType: TypeSymbol => Compilation!.UnitTypeSymbol
+    val TopLevelStatementServices.UnitType: TypeSymbol => Compilation.UnitTypeSymbol
 
     func TopLevelStatementServices.GetDeclaredLocal(declarator: VariableDeclaratorSyntax) -> LocalSymbol? =>
         SemanticModel.GetDeclaredSymbol(declarator) as LocalSymbol
@@ -92,7 +92,7 @@ internal class TopLevelBinder(
         }
 
         if ScriptMethod.IsAsync {
-            let compilation = Compilation!
+            let compilation = Compilation
             ScriptMethod.SetReturnType(AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, inferredResultType))
             EntryPointMethod.SetReturnType(EntryPointSignature.ResolveBridgeReturnType(compilation, ScriptMethod.ReturnType))
             return
@@ -101,10 +101,10 @@ internal class TopLevelBinder(
         ScriptMethod.SetReturnType(inferredResultType)
     }
 
-    func TopLevelResultServices.GetSpecialType(type: SpecialType) -> TypeSymbol => Compilation!.GetSpecialType(type)
+    func TopLevelResultServices.GetSpecialType(type: SpecialType) -> TypeSymbol => Compilation.GetSpecialType(type)
 
     func TopLevelResultServices.GetTypeByMetadataName(name: string) -> NamedTypeSymbol? =>
-        Compilation!.GetTypeByMetadataName(name) as NamedTypeSymbol
+        Compilation.GetTypeByMetadataName(name) as NamedTypeSymbol
 
     func TopLevelResultServices.BindPayload(expression: ExpressionSyntax) -> TypeSymbol? =>
         BindExpression(expression, allowReturn: false).Type

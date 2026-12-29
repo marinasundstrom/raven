@@ -34,7 +34,7 @@ internal open partial class BlockBinder : InterpolationHandlerServices {
         ConvertArguments(method.Parameters, arguments, syntax)
 
     private func ResolveBinaryStringMethod(left: BoundExpression, right: BoundExpression, name: string = "Concat") -> MethodSymbol? {
-        let compilation = Compilation!
+        let compilation = Compilation
         let stringType = compilation.GetSpecialType(SpecialType.System_String)
         let provider = EnsureSourceMemberSignatureDeclaredForExactLookup(stringType, name)
         var candidates = provider.GetMembers(name).OfType<MethodSymbol>()

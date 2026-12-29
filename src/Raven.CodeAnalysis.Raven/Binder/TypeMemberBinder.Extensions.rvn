@@ -19,7 +19,7 @@ internal open partial class TypeMemberBinder {
             _extensionReceiverTypeComputed = true
         }
 
-        return _extensionReceiverType ?? Compilation!.ErrorTypeSymbol
+        return _extensionReceiverType ?? Compilation.ErrorTypeSymbol
     }
 
     private func ResolveExtensionReceiverTypeForMember(binder: Binder,
@@ -29,7 +29,7 @@ internal open partial class TypeMemberBinder {
         }
 
         let syntax: TypeSyntax = _extensionReceiverTypeSyntax else {
-            return Compilation!.ErrorTypeSymbol
+            return Compilation.ErrorTypeSymbol
         }
 
         return ResolveTypeSyntaxForSignature(binder, syntax, RefKind.None, options)

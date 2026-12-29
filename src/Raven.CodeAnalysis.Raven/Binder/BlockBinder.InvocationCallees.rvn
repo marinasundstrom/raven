@@ -86,7 +86,7 @@ internal open partial class BlockBinder : InvocationCalleeServices, UnionInvocat
 
         if receiver?.Type is TypeSymbol { IsNullable: true } nullableType &&
             !(invocation is BoundInvocationExpression call && MemberReceiverBinding.AcceptsNullableExtensionReceiver(call.Method)) &&
-            Compilation!.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null {
+            Compilation.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null {
             ReportNullableValueMemberAccess(receiver, memberAccess.Expression)
         }
         return invocation

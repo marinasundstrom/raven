@@ -6,7 +6,7 @@ internal open partial class BlockBinder : CheckedBindingServices {
     internal static func IsCheckedContext(syntax: SyntaxNode?, defaultValue: bool = false) -> bool =>
         CheckedBinding.IsCheckedContext(syntax, defaultValue)
 
-    val CheckedBindingServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val CheckedBindingServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func CheckedBindingServices.SyntaxFor(expression: BoundExpression) -> SyntaxNode? => SemanticModel!.GetSyntax(expression)
 

@@ -32,9 +32,9 @@ internal open partial class TypeMemberBinder {
                 ResolveParameterTypeSyntaxForSignature(self, input, refKind)
             } else {
                 DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(_diagnostics, parameterName, identifier.GetLocation())
-                Compilation!.ErrorTypeSymbol
+                Compilation.ErrorTypeSymbol
             }
-            let type = VariadicParameters.Normalize(Compilation!, parameter, declared, parameterName, _diagnostics, out let isVarParams)
+            let type = VariadicParameters.Normalize(Compilation, parameter, declared, parameterName, _diagnostics, out let isVarParams)
             variadic[i] = isVarParams
             let keyword = parameter.BindingKeyword
             if refKind == RefKind.None && keyword.Kind is SyntaxKind.ValKeyword or SyntaxKind.VarKeyword {

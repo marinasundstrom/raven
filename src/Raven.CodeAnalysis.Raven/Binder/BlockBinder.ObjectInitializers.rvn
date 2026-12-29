@@ -32,7 +32,7 @@ internal open partial class BlockBinder : ObjectInitializerServices {
         GuardNullCoalescingAssignment(store, syntax)
 
     private func GetNearestTypeMembers(type: NamedTypeSymbol, name: string) -> ImmutableArray<Symbol> {
-        Compilation!.EnsureSourceTypeDeclarationsDeclared()
+        Compilation.EnsureSourceTypeDeclarationsDeclared()
 
         // Stop at the nearest declaration. Preparing every remaining base at each step is quadratic.
         var current: NamedTypeSymbol? = type

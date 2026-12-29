@@ -4,9 +4,9 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : UnionCasePatternServices {
-    val UnionCasePatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val UnionCasePatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
-    val UnionCasePatternServices.UnitType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Unit)
+    val UnionCasePatternServices.UnitType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Unit)
 
     func UnionCasePatternServices.BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern =>
         BindPattern(syntax, expected)

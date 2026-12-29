@@ -15,9 +15,9 @@ internal open partial class BlockBinder : LambdaReturnServices, LambdaBindingSer
 
     func InitialLambdaServices.Forget(syntax: SyntaxNode) => RemoveCachedBoundNode(syntax)
 
-    val InitialLambdaServices.Conversions: FunctionExpressionServices => Compilation!
+    val InitialLambdaServices.Conversions: FunctionExpressionServices => Compilation
 
-    val InitialLambdaServices.Attributes: AttributeValidationServices => Compilation!
+    val InitialLambdaServices.Attributes: AttributeValidationServices => Compilation
 
     private field _lambdaTargets: LambdaTargets?
 
@@ -54,10 +54,10 @@ internal open partial class BlockBinder : LambdaReturnServices, LambdaBindingSer
     func InitialLambdaServices.HasBodyErrors(body: BoundExpression) -> bool => HasExpressionErrors(body)
 
     func InitialLambdaServices.NaturalDelegate(symbol: SourceLambdaSymbol) -> TypeSymbol =>
-        Compilation!.GetMethodReferenceDelegate(symbol)
+        Compilation.GetMethodReferenceDelegate(symbol)
 
     private func ReportSelectedLambdaReturnDiagnostics(lambda: BoundFunctionExpression, targetType: TypeSymbol) =>
-        LambdaReturnAnalysis.ReportDiagnostics(Compilation!, self, _diagnostics, lambda, targetType)
+        LambdaReturnAnalysis.ReportDiagnostics(Compilation, self, _diagnostics, lambda, targetType)
 
     func LambdaReturnServices.RequiresDiagnostic(expression: BoundExpression, targetType: TypeSymbol) -> bool =>
         ShouldAttemptConversion(expression) && !IsAssignable(targetType, expression, out _)
@@ -76,7 +76,7 @@ internal open partial class BlockBinder : LambdaReturnServices, LambdaBindingSer
     }
 
     func LambdaCandidateServices.NominalTarget(type: NamedTypeSymbol) -> NamedTypeSymbol? =>
-        Compilation!.GetNominalCallableTarget(type)
+        Compilation.GetNominalCallableTarget(type)
 
     private field _lambdas: LambdaBinding?
 
@@ -94,9 +94,9 @@ internal open partial class BlockBinder : LambdaReturnServices, LambdaBindingSer
     private func EnsureLambdaCompatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool =>
         Lambdas.Accepts(parameter, lambda)
 
-    val LambdaBindingServices.Functions: FunctionExpressionServices => Compilation!
+    val LambdaBindingServices.Functions: FunctionExpressionServices => Compilation
 
-    val LambdaBindingServices.Counters: LambdaReplayInstrumentation => Compilation!.PerformanceInstrumentation.LambdaReplay
+    val LambdaBindingServices.Counters: LambdaReplayInstrumentation => Compilation.PerformanceInstrumentation.LambdaReplay
 
     func LambdaBindingServices.HasErrors(lambda: BoundFunctionExpression) -> bool => HasExpressionErrors(lambda)
 
@@ -107,7 +107,7 @@ internal open partial class BlockBinder : LambdaReturnServices, LambdaBindingSer
 
     val LambdaBodyServices.Owner: Symbol => _containingSymbol
 
-    val LambdaBodyServices.Returns: AsyncReturnTypeServices => Compilation!
+    val LambdaBodyServices.Returns: AsyncReturnTypeServices => Compilation
 
     func LambdaBodyServices.References(syntax: SyntaxNode) -> SyntaxReference[] => GetDeclaringSyntaxReferences(syntax)
 

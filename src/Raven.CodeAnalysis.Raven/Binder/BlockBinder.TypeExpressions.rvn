@@ -16,7 +16,7 @@ internal open partial class BlockBinder : TypeQueryServices, TypeExpressionServi
     func TypeQueryServices.BindName(syntax: ExpressionSyntax) -> BoundExpression => BindExpression(syntax, allowReturn: false)
 
     func TypeQueryServices.RememberMacro(syntax: ExpressionSyntax, macro: MacroSymbol) =>
-        CacheBoundNode(syntax, BoundErrorExpression(Compilation!.ErrorTypeSymbol, macro, BoundExpressionReason.None))
+        CacheBoundNode(syntax, BoundErrorExpression(Compilation.ErrorTypeSymbol, macro, BoundExpressionReason.None))
 
     func TypeQueryServices.Member(receiver: BoundExpression, name: SyntaxToken, final: bool) -> BoundExpression =>
         BindMemberAccessOnReceiver(receiver, SyntaxFactory.IdentifierName(name), preferMethods: final,

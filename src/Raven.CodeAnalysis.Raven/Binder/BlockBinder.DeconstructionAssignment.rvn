@@ -3,7 +3,7 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : DeconstructionAssignmentServices {
-    val DeconstructionAssignmentServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val DeconstructionAssignmentServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func DeconstructionAssignmentServices.CreateTemporary(name: string, type: TypeSymbol,
         syntax: ExpressionSyntax) -> LocalSymbol => CreateTempLocal(name, type, syntax)

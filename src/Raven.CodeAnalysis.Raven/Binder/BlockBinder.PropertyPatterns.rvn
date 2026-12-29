@@ -6,11 +6,11 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : PropertyPatternServices {
     val PropertyPatternServices.ObjectType: TypeSymbol =>
-        Compilation!.GetSpecialType(SpecialType.System_Object)
+        Compilation.GetSpecialType(SpecialType.System_Object)
 
-    val PropertyPatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val PropertyPatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
-    val PropertyPatternServices.ErrorSymbol: Symbol => Compilation!.ErrorSymbol
+    val PropertyPatternServices.ErrorSymbol: Symbol => Compilation.ErrorSymbol
 
     func PropertyPatternServices.CanMatch(input: TypeSymbol, target: TypeSymbol) -> bool =>
         CanPatternMatchInputType(input, target)

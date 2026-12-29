@@ -5,10 +5,10 @@ import Raven.CodeAnalysis.Syntax.*
 internal open partial class BlockBinder : AllocationServices {
     func AllocationServices.BindAllocationType(syntax: TypeSyntax) -> TypeSymbol => BindTypeSyntaxAndReport(syntax)
 
-    val AllocationServices.CountType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Int32)
+    val AllocationServices.CountType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Int32)
 
     func AllocationServices.CountConversion(source: TypeSymbol, target: TypeSymbol, includeUserDefined: bool) -> Conversion =>
-        Compilation!.ClassifyConversion(source, target, includeUserDefined: includeUserDefined)
+        Compilation.ClassifyConversion(source, target, includeUserDefined: includeUserDefined)
 
     func AllocationServices.ConvertLength(length: BoundExpression, target: TypeSymbol, conversion: Conversion,
         syntax: ExpressionSyntax) -> BoundExpression => ApplyConversion(length, target, conversion, syntax)
@@ -17,15 +17,15 @@ internal open partial class BlockBinder : AllocationServices {
         ReportCannotConvertFromTypeToType(source, target, syntax.GetLocation())
 
     func AllocationServices.SizedArray(element: TypeSymbol, length: int) -> ArrayTypeSymbol =>
-        (ArrayTypeSymbol)Compilation!.CreateArrayTypeSymbol(element, fixedLength: length)
+        (ArrayTypeSymbol)Compilation.CreateArrayTypeSymbol(element, fixedLength: length)
 
     func AllocationServices.AllocationTarget(syntax: StackAllocExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
 
-    func AllocationServices.SpanElement(target: TypeSymbol?) -> TypeSymbol? => Compilation!.SpanElement(target)
+    func AllocationServices.SpanElement(target: TypeSymbol?) -> TypeSymbol? => Compilation.SpanElement(target)
 
-    func AllocationServices.StackSpan(element: TypeSymbol) -> TypeSymbol? => Compilation!.StackSpan(element)
+    func AllocationServices.StackSpan(element: TypeSymbol) -> TypeSymbol? => Compilation.StackSpan(element)
 
-    func AllocationServices.Pointer(element: TypeSymbol) -> TypeSymbol => Compilation!.CreatePointerTypeForTarget(element)
+    func AllocationServices.Pointer(element: TypeSymbol) -> TypeSymbol => Compilation.CreatePointerTypeForTarget(element)
 
     val AllocationServices.UnsafeAllowed: bool => IsUnsafeEnabled
 

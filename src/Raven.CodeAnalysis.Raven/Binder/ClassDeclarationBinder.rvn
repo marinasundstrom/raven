@@ -12,7 +12,7 @@ internal class ClassDeclarationBinder(parent: Binder, containingType: NamedTypeS
             if !DeclaresConstructor(type, isStatic: false) {
                 SynthesizeConstructor(isStatic: false)
             } else if type.TypeKind == TypeKind.Struct {
-                SynthesizedDefaultValueTypeConstructorSymbol(type, Compilation!)
+                SynthesizedDefaultValueTypeConstructorSymbol(type, Compilation)
             }
         }
 

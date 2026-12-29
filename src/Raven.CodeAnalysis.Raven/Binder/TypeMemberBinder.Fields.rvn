@@ -118,7 +118,7 @@ internal open partial class TypeMemberBinder {
 
         let type = fieldType ?? BindingRuntime.GetSpecialType(SpecialType.System_Object)
         if isExternalConstant {
-            if Compilation!.Options.ExternalConstantValues.TryGetValue(name, out let externalValue) {
+            if Compilation.Options.ExternalConstantValues.TryGetValue(name, out let externalValue) {
                 if ConstantValueEvaluator.TryParseExternal(type, externalValue, out let parsedValue) {
                     constantValue = parsedValue
                     constantValueComputed = true

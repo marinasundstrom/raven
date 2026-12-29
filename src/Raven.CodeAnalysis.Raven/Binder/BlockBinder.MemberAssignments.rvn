@@ -63,5 +63,5 @@ internal open partial class BlockBinder : IncrementServices {
     func IncrementServices.Unary(kind: SyntaxKind, value: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression? =>
         UserDefinedOperatorBinding.Bind(self, kind, value, null, syntax.GetLocation(), syntax, null, syntax)
 
-    val IncrementServices.Int32Type: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Int32)
+    val IncrementServices.Int32Type: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Int32)
 }

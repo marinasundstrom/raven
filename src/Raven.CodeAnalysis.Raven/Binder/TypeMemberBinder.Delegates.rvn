@@ -70,7 +70,7 @@ internal open partial class TypeMemberBinder {
         }
 
         reused = false
-        let compilation = binder.Compilation!
+        let compilation = binder.Compilation
         let unitType = compilation.GetSpecialType(SpecialType.System_Unit)
         let ns = owner.ContainingNamespace
         let location = declaration.GetLocation()

@@ -174,7 +174,7 @@ internal open partial class TypeMemberBinder {
 
         var overriddenMethod: MethodSymbol? = null
         let methodKind = if explicitInterfaceType is not null then MethodKind.ExplicitInterfaceImplementation else MethodKind.Ordinary
-        let defaultReturnType = Compilation!.GetSpecialType(if isAsync then SpecialType.System_Threading_Tasks_Task else SpecialType.System_Unit)
+        let defaultReturnType = Compilation.GetSpecialType(if isAsync then SpecialType.System_Threading_Tasks_Task else SpecialType.System_Unit)
 
         func CreateMethod() -> SourceMethodSymbol =>
             SourceMethodSymbol(metadataName, defaultReturnType, ImmutableArray<SourceParameterSymbol>.Empty,
@@ -222,7 +222,7 @@ internal open partial class TypeMemberBinder {
         var functionOperand: TypeSymbol? = null
         if let annotation: TypeAnnotationClauseSyntax = methodDecl.FunctionType {
             let operand = ResolveTypeSyntaxForSignature(methodBinder, annotation.Type, RefKind.None, options)
-            if !Compilation!.SupportsFunctionTypeMethods ||
+            if !Compilation.SupportsFunctionTypeMethods ||
                 operand is not TypeParameterSymbol { ConstraintKind: TypeParameterConstraintKind.FunctionType } ||
                 isAsync || isVirtual || isOverride || isExtern || isExtensionMember || methodSymbol.TypeParameters.Length != 0 {
                 DiagnosticBagExtensions.ReportInvalidFunctionMethod(_diagnostics,
@@ -230,7 +230,7 @@ internal open partial class TypeMemberBinder {
             } else {
                 functionOperand = operand
                 methodSymbol.SetDeclaredFunctionType(operand)
-                returnType = FunctionReturnTypeSymbolImplementation(operand, Compilation!.GetSpecialType(SpecialType.System_Unit))
+                returnType = FunctionReturnTypeSymbolImplementation(operand, Compilation.GetSpecialType(SpecialType.System_Unit))
                 if methodDecl.ArgumentsBinding is null && !isAbstract {
                     DiagnosticBagExtensions.ReportInvalidFunctionMethod(_diagnostics,
                         "an implementation requires a with arguments binding", annotation.GetLocation())
@@ -240,9 +240,9 @@ internal open partial class TypeMemberBinder {
 
         if isAsync && methodDecl.ReturnType is ArrowTypeClauseSyntax annotatedReturn && !IsValidAsyncReturnType(returnType) {
             let display = returnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
-            let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation!, returnType)
+            let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, returnType)
             DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_diagnostics, display, suggestion, annotatedReturn.Type.GetLocation())
-            returnType = Compilation!.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+            returnType = Compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
             hasInvalidAsyncReturnType = true
         }
 
@@ -258,9 +258,9 @@ internal open partial class TypeMemberBinder {
             let declared: TypeSymbol = if let input: TypeSyntax = ParameterSyntaxUtilities.GetDeclaredTypeSyntax(syntax) {
                 ResolveParameterTypeSyntaxForSignature(methodBinder, input, refKind, options)
             } else {
-                Compilation!.ErrorTypeSymbol
+                Compilation.ErrorTypeSymbol
             }
-            let type = VariadicParameters.Normalize(Compilation!, syntax, declared, paramName, _diagnostics, out let variadic)
+            let type = VariadicParameters.Normalize(Compilation, syntax, declared, paramName, _diagnostics, out let variadic)
             signatureArray[i + offset] = (type, refKind)
             details[i] = (paramName, variadic)
         }
@@ -351,8 +351,8 @@ internal open partial class TypeMemberBinder {
         }
 
         if let binding: FunctionArgumentsClauseSyntax = argumentsBinding {
-            let nullableObject = NullableTypeSymbol(Compilation!.GetSpecialType(SpecialType.System_Object), null, null, null, [])
-            parameters.Add(SourceParameterSymbol(binding.Identifier.ValueText, Compilation!.CreateArrayTypeSymbol(nullableObject),
+            let nullableObject = NullableTypeSymbol(Compilation.GetSpecialType(SpecialType.System_Object), null, null, null, [])
+            parameters.Add(SourceParameterSymbol(binding.Identifier.ValueText, Compilation.CreateArrayTypeSymbol(nullableObject),
                 methodSymbol, _containingType, CurrentNamespace, [binding.Identifier.GetLocation()], [binding.GetReference()]))
         }
 

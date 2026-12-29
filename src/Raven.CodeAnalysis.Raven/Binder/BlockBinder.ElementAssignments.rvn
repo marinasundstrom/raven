@@ -8,7 +8,7 @@ internal open partial class BlockBinder : ElementAssignmentServices {
     func ReferenceAssignmentServices.ReferenceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
         CreateTempLocal("reference", type, syntax)
 
-    val ElementAssignmentServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val ElementAssignmentServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func ElementAssignmentServices.InstanceAssignment(access: BoundArrayAccessExpression,
         right: ExpressionSyntax, syntax: ElementAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression? =>

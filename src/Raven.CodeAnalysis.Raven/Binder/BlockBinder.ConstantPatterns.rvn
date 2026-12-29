@@ -4,10 +4,10 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : ConstantPatternServices {
-    val ConstantPatternServices.NullType: TypeSymbol => Compilation!.NullTypeSymbol
+    val ConstantPatternServices.NullType: TypeSymbol => Compilation.NullTypeSymbol
 
     func ConstantPatternServices.HasConversion(source: TypeSymbol, target: TypeSymbol) -> bool =>
-        Compilation!.ClassifyConversion(source, target).Exists
+        Compilation.ClassifyConversion(source, target).Exists
 
     func ConstantPatternServices.ResolveQualifier(syntax: TypeSyntax) -> TypeSymbol =>
         BindTypeSyntaxAndReport(syntax)

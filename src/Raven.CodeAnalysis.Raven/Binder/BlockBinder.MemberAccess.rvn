@@ -9,7 +9,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal open partial class BlockBinder : MemberAccessServices {
     func MemberReceiverServices.ReceiverMethods(name: string, receiverType: TypeSymbol, location: Location,
         isStatic: bool) -> ImmutableArray<MethodSymbol> {
-        let compilation = Compilation!
+        let compilation = Compilation
         if compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
             FrameworkProjectionCatalog.TryGetStandard(receiverType, name, out _) {
             let resolution = FrameworkProjectionCatalog.ResolveStandardMethods(compilation, receiverType, name)
@@ -30,15 +30,15 @@ internal open partial class BlockBinder : MemberAccessServices {
         let named: NamedTypeSymbol = receiverType else {
             return receiverType
         }
-        if !Compilation!.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
-            Compilation!.EnsureSourceTypeDeclarationsDeclared()
+        if !Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            Compilation.EnsureSourceTypeDeclarationsDeclared()
         }
         return PrepareSourceMember(named, memberName, includeBaseTypes: true)
     }
 
     private func PrepareSourceMember(receiver: NamedTypeSymbol, memberName: string, includeBaseTypes: bool) -> TypeSymbol {
-        let selected: NamedTypeSymbol = Compilation!.GetSourceMemberLookupType(receiver) else {
-            return Compilation!.ErrorTypeSymbol
+        let selected: NamedTypeSymbol = Compilation.GetSourceMemberLookupType(receiver) else {
+            return Compilation.ErrorTypeSymbol
         }
         let model: SemanticModel = SemanticModel else {
             return selected
@@ -118,7 +118,7 @@ internal open partial class BlockBinder : MemberAccessServices {
     func MemberAccessServices.InvokeGetter(getter: MethodSymbol, receiver: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
         let arguments = Array.Empty<BoundArgument>()
         let chosen = OverloadResolver.ApplyTypeArgumentInference(getter, receiver, arguments,
-            Compilation!, self, ImmutableArray<TypeSymbol>.Empty) ?? getter
+            Compilation, self, ImmutableArray<TypeSymbol>.Empty) ?? getter
         let converted = ConvertInvocationArguments(chosen, arguments, receiver, syntax, syntax, out let extensionReceiver)
         ReportMemberUseDiagnostics(chosen, syntax.GetLocation())
         return BoundInvocationExpression(chosen, converted, null, extensionReceiver)

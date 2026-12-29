@@ -3,9 +3,9 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : MutationBindingServices {
-    val MutationBindingServices.NullType: TypeSymbol => Compilation!.NullTypeSymbol
+    val MutationBindingServices.NullType: TypeSymbol => Compilation.NullTypeSymbol
 
-    val MutationBindingServices.BooleanType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Boolean)
+    val MutationBindingServices.BooleanType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Boolean)
 
     func MutationBindingServices.CreateLocation(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
         CreateTempLocal("mutationLocation", type, syntax)

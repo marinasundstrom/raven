@@ -13,7 +13,7 @@ internal abstract partial class Binder {
             return null
         }
 
-        let compilation = Compilation!
+        let compilation = Compilation
         for argument in typeArguments {
             if object.ReferenceEquals(argument, compilation.ErrorTypeSymbol) {
                 return compilation.ErrorTypeSymbol

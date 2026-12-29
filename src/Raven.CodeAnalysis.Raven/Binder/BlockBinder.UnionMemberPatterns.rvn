@@ -10,7 +10,7 @@ internal open partial class BlockBinder : NominalPatternDispatchServices {
     val NominalPatternDispatchServices.ContainingSymbol: Symbol? => _containingSymbol
 
     val NominalPatternDispatchServices.ObjectType: TypeSymbol =>
-        Compilation!.GetSpecialType(SpecialType.System_Object)
+        Compilation.GetSpecialType(SpecialType.System_Object)
 
     func NominalPatternDispatchServices.BindType(syntax: TypeSyntax) -> BoundExpression =>
         BindTypeSyntaxAsExpression(syntax)

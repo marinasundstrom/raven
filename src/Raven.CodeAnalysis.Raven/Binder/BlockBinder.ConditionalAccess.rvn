@@ -11,7 +11,7 @@ internal open partial class BlockBinder : ConditionalChainServices {
     }
 
     func ConditionalAccessServices.CommonResultError(carrier: NamedTypeSymbol, left: TypeSymbol, right: TypeSymbol) -> NamedTypeSymbol? =>
-        Compilation!.CommonResultError(carrier, left, right)
+        Compilation.CommonResultError(carrier, left, right)
 
     func ConditionalAccessServices.BindContinuation(syntax: ExpressionSyntax, receiver: BoundExpression, lookup: TypeSymbol?) -> BoundExpression =>
         ConditionalChainBinding.Bind(self, _diagnostics, syntax, receiver, lookup)
@@ -64,7 +64,7 @@ internal open partial class BlockBinder : ConditionalChainServices {
         }
 
         let nullLiteral = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, nullableType)
-        if !BoundBinaryOperator.TryLookup(Compilation!, SyntaxKind.NotEqualsToken, nullableType, nullableType, out let notEquals) {
+        if !BoundBinaryOperator.TryLookup(Compilation, SyntaxKind.NotEqualsToken, nullableType, nullableType, out let notEquals) {
             return ErrorExpression(reason: BoundExpressionReason.NotFound)
         }
         return BoundBinaryExpression(nullableOperand, notEquals, nullLiteral)

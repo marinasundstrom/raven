@@ -14,7 +14,7 @@ internal open partial class BlockBinder : ObjectInitializerServices {
         binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression =>
         CompoundOperatorBinding.Bind(self, _diagnostics, left, right, target, binary, syntax)
 
-    val RightOperandServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val RightOperandServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func CompoundOperatorServices.Checked(syntax: SyntaxNode?) -> bool => IsCheckedContext(syntax)
 
@@ -26,7 +26,7 @@ internal open partial class BlockBinder : ObjectInitializerServices {
         BinaryExpressionBinding.Resolve(self, kind, left, right, syntax.GetLocation(), null, null, syntax.Parent)
 
     func CompoundOperatorServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
-        Compilation!.ClassifyConversion(source, target)
+        Compilation.ClassifyConversion(source, target)
 
     func CompoundOperatorServices.ConvertResult(value: BoundExpression, target: TypeSymbol,
         syntax: ExpressionSyntax) -> BoundExpression => ConvertValueForAssignment(value, target, syntax)

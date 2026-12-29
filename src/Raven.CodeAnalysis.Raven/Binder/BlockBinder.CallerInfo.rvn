@@ -1,7 +1,7 @@
 namespace Raven.CodeAnalysis
 
 internal open partial class BlockBinder : CallerInfoBindingServices {
-    val CallerInfoBindingServices.Types: CallerInfoValidationServices => Compilation!
+    val CallerInfoBindingServices.Types: CallerInfoValidationServices => Compilation
 
     val CallerInfoBindingServices.Caller: Symbol? => ContainingSymbol
 

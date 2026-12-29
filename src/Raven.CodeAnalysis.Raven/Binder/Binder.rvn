@@ -19,9 +19,14 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, U
 
     virtual val ContainingSymbol: Symbol? => null
 
-    virtual val Compilation: Compilation? => ParentBinder?.Compilation
+    virtual val Compilation: Compilation =>
+        ParentBinder?.Compilation ?? throw System.InvalidOperationException("The root binder must supply a compilation.")
 
-    protected val BoundFactory: BoundNodeFactory => Compilation!.BoundNodeFactory
+    protected func IsValidAsyncReturnType(type: TypeSymbol?) -> bool =>
+        AsyncReturnTypeUtilities.IsValidAsyncReturnType(type) ||
+            AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, type, out _, out _)
+
+    protected val BoundFactory: BoundNodeFactory => Compilation.BoundNodeFactory
 
     virtual val SemanticModel: SemanticModel? => ParentBinder?.SemanticModel
 

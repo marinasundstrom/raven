@@ -20,7 +20,7 @@ internal open partial class BlockBinder : InvocationDispatchServices {
         GetAccessibleMethods(methods, location)
 
     func InvocationDispatchServices.NamespaceMethods(owner: NamespaceSymbol, name: string) -> ImmutableArray<MethodSymbol> {
-        let compilation = Compilation!
+        let compilation = Compilation
         return MethodCandidates.Distinct(compilation.GetNamespaceMembers(owner, name, compilation.Options.AllowNamespaceMemberImports)
             .OfType<MethodSymbol>().ToImmutableArray())
     }

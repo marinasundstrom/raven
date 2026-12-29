@@ -24,7 +24,7 @@ internal class MacroBodyBinder(macro: MacroDeclarationSymbol, parent: Binder) : 
         }
 
         let operand = base.BindExpression(contribution.Expression)
-        let unitType = Compilation!.UnitTypeSymbol
+        let unitType = Compilation.UnitTypeSymbol
         let bound: BoundExpression = if contribution.Keyword.ValueText == "expand" {
             BoundReturnExpression(operand, unitType)
         } else {

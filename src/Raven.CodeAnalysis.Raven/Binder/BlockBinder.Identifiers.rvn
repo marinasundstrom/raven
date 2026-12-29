@@ -47,7 +47,7 @@ internal open partial class BlockBinder : IdentifierServices {
     }
 
     func IdentifierServices.Narrow(access: BoundExpression, symbol: Symbol) -> BoundExpression {
-        if !Compilation!.Options.EnableIsNotNullNarrowing || !_isNotNullNarrowedSymbols.Contains(symbol) {
+        if !Compilation.Options.EnableIsNotNullNarrowing || !_isNotNullNarrowedSymbols.Contains(symbol) {
             return access
         }
 

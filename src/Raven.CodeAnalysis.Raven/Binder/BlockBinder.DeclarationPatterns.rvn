@@ -6,9 +6,9 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : DeclarationPatternServices {
     val DeclarationPatternServices.ObjectType: TypeSymbol =>
-        Compilation!.GetSpecialType(SpecialType.System_Object)
+        Compilation.GetSpecialType(SpecialType.System_Object)
 
-    val DeclarationPatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val DeclarationPatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func DeclarationPatternServices.Candidates(name: string) -> IEnumerable<NamedTypeSymbol> =>
         LookupNamedTypeCandidates(name)

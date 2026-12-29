@@ -29,7 +29,7 @@ internal open partial class TypeMemberBinder {
         }
         let sourceNamespace = NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace)
         let method = SourceMethodSymbol((if getter then "get_" else "set_") + owner.Name,
-            if getter then propertyType else Compilation!.GetSpecialType(SpecialType.System_Unit),
+            if getter then propertyType else Compilation.GetSpecialType(SpecialType.System_Unit),
             ImmutableArray<SourceParameterSymbol>.Empty, owner, _containingType, sourceNamespace, locations, references,
             isStatic: owner.IsStatic, methodKind: kind, isVirtual: isVirtual || contract is not null,
             isOverride: inherited is not null, isSealed: isSealed && contract is null,

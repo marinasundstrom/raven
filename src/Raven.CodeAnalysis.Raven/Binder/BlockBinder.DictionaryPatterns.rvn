@@ -4,13 +4,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : DictionaryPatternServices {
-    val DictionaryPatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val DictionaryPatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func DictionaryPatternServices.ResolveReceiver(type: TypeSymbol, matching: bool) -> NamedTypeSymbol? {
         let named: NamedTypeSymbol = type else {
             return null
         }
-        let collection = if matching then Compilation!.PatternCollection(named, keyed: true) else null
+        let collection = if matching then Compilation.PatternCollection(named, keyed: true) else null
         return collection ?? DictionaryExpressionBinding.Receiver(named)
     }
 

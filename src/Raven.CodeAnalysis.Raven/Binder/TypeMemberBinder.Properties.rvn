@@ -50,7 +50,7 @@ internal open partial class TypeMemberBinder {
         } else {
             DiagnosticBagExtensions.ReportPropertyTypeAnnotationRequired(_diagnostics,
                 propertyDecl.Identifier.ValueText, propertyDecl.Identifier.GetLocation())
-            Compilation!.ErrorTypeSymbol
+            Compilation.ErrorTypeSymbol
         }
 
         ReportOpenMemberModifier(modifiers, "property", propertyDecl.Identifier.ValueText)
@@ -94,7 +94,7 @@ internal open partial class TypeMemberBinder {
         }
 
         // The extension marker has no generic parameters. Its accessors own the real signature.
-        var propertyType: TypeSymbol = if isExtensionMember then Compilation!.GetSpecialType(SpecialType.System_Object) else declaredPropertyType
+        var propertyType: TypeSymbol = if isExtensionMember then Compilation.GetSpecialType(SpecialType.System_Object) else declaredPropertyType
         if isExtensionContainer {
             isAbstract = false
             isVirtual = false
@@ -329,7 +329,7 @@ internal open partial class TypeMemberBinder {
             if isGet && isAsync && (!IsValidAsyncReturnType(declaredPropertyType) || declaredPropertyType.TypeKind == TypeKind.Error) {
                 let display = if declaredPropertyType.TypeKind == TypeKind.Error then typeSyntax.ToString() else
                     declaredPropertyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
-                let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation!, declaredPropertyType)
+                let suggestion = AsyncReturnTypeUtilities.GetSuggestedAsyncReturnTypeDisplay(Compilation, declaredPropertyType)
                 DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_diagnostics, display, suggestion, typeSyntax.GetLocation())
             }
 
@@ -337,7 +337,7 @@ internal open partial class TypeMemberBinder {
                 DiagnosticBagExtensions.ReportAbstractMemberCannotHaveBody(_diagnostics, if accessor is null then propertyName else name, location)
             }
 
-            let returnType: TypeSymbol = if isGet then declaredPropertyType else Compilation!.GetSpecialType(SpecialType.System_Unit)
+            let returnType: TypeSymbol = if isGet then declaredPropertyType else Compilation.GetSpecialType(SpecialType.System_Unit)
             let methodKind = if isGet then MethodKind.PropertyGet else if isInit then MethodKind.InitOnly else MethodKind.PropertySet
             let method = FindPropertyAccessor(propertySymbol, methodKind, syntax, isImplementation)
                 ?? SourceMethodSymbol(name, returnType, ImmutableArray<SourceParameterSymbol>.Empty,

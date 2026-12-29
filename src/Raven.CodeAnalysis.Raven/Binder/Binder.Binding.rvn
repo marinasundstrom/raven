@@ -6,7 +6,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal abstract partial class Binder {
     protected func LookupCanonicalNamespaceType(owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? =>
-        ExpressionNameBinding.NamespaceType(Compilation!, owner, name, arity)
+        ExpressionNameBinding.NamespaceType(Compilation, owner, name, arity)
 
     func TryBindMemberAccessExpressionAsType(syntax: MemberAccessExpressionSyntax, out type: TypeSymbol) -> bool {
         type = ExpressionNameBinding.AsType(self, syntax) ?? BindingRuntime.ErrorTypeSymbol
@@ -30,7 +30,7 @@ internal abstract partial class Binder {
     }
 
     protected func CreateMethodGroup(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>) -> BoundMethodGroupExpression =>
-        MemberCandidates.Create(Compilation!, receiver, methods)
+        MemberCandidates.Create(Compilation, receiver, methods)
 
     protected func GetAccessibleMethods(methods: ImmutableArray<MethodSymbol>, location: Location,
         reportIfInaccessible: bool = true) -> ImmutableArray<MethodSymbol> {

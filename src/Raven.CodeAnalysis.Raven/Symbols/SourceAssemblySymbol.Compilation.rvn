@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis.Symbols
+
+// Bootstrap consumers still need the compilation. Shared container logic uses Services.
+internal open partial class SourceAssemblySymbol {
+    init(compilation: Compilation, name: string, declaringSyntaxReferences: SyntaxReference[], locations: Location[]? = null)
+        : self((SourceContainerServices)compilation, name, declaringSyntaxReferences, locations) {}
+
+    internal val Compilation: Compilation => (Compilation)Services
+}

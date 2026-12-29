@@ -162,7 +162,7 @@ internal open partial class TypeMemberBinder {
         // parameters and body binders must belong to the published methods.
         var existingEvent: SourceEventSymbol? = null
         if !isExtensionContainer && explicitInterfaceType is null &&
-            Compilation!.TryGetEventSymbol(eventDecl, out let registered) &&
+            Compilation.TryGetEventSymbol(eventDecl, out let registered) &&
             registered is SourceEventSymbol existing && ReferenceEquals(existing.ContainingType, _containingType) &&
             SymbolEqualityComparer.Default.Equals(existing.Type, eventType) {
             existingEvent = existing
@@ -288,7 +288,7 @@ internal open partial class TypeMemberBinder {
             existing.UpdateModifiers(isVirtual, inherited is not null, sealedAccessor, isAbstract)
             existing
         } else {
-            SourceMethodSymbol(name, Compilation!.GetSpecialType(SpecialType.System_Unit),
+            SourceMethodSymbol(name, Compilation.GetSpecialType(SpecialType.System_Unit),
                 ImmutableArray<SourceParameterSymbol>.Empty, owner, _containingType, sourceNamespace,
                 [syntax.GetLocation()], [syntax.GetReference()], isStatic: owner.IsStatic || IsExtensionContainer,
                 methodKind: if isAdd then MethodKind.EventAdd else MethodKind.EventRemove, isVirtual: isVirtual,

@@ -16,7 +16,7 @@ internal open partial class BlockBinder : MethodGroupServices {
     func MethodGroupServices.Target(syntax: InvocationExpressionSyntax) -> TypeSymbol? => GetScopedTargetType(syntax)
 
     func MethodGroupServices.TypeArgument(syntax: TypeSyntax) -> TypeSymbol =>
-        BindTypeSyntaxAsExpression(syntax).Type ?? Compilation!.ErrorTypeSymbol
+        BindTypeSyntaxAsExpression(syntax).Type ?? Compilation.ErrorTypeSymbol
 
     func MethodGroupServices.Construct(type: NamedTypeSymbol, syntax: InvocationExpressionSyntax) -> BoundExpression =>
         BindConstructorInvocation(type, syntax, receiverSyntax: syntax.Expression, receiver: null)
@@ -30,7 +30,7 @@ internal open partial class BlockBinder : MethodGroupServices {
 
     private func FilterInvocationCandidatesForArgumentBinding(methods: ImmutableArray<MethodSymbol>,
         arguments: SeparatedSyntaxList<ArgumentSyntax>, receiver: BoundExpression? = null) -> ImmutableArray<MethodSymbol> =>
-        MethodGroupBinding.Filter(Compilation!, methods, arguments.Count, receiver)
+        MethodGroupBinding.Filter(Compilation, methods, arguments.Count, receiver)
 
     protected func BindInvocationArgumentsWithCandidateTargetTypes(methods: ImmutableArray<MethodSymbol>,
         arguments: SeparatedSyntaxList<ArgumentSyntax>, out hasErrors: bool, receiver: BoundExpression? = null,

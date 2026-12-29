@@ -5,7 +5,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServices {
     func DictionaryExpressionServices.InterfaceProvider(key: TypeSymbol, value: TypeSymbol) -> NamedTypeSymbol? =>
-        if let definition: NamedTypeSymbol = Compilation!.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") {
+        if let definition: NamedTypeSymbol = Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") {
             (NamedTypeSymbol)definition.Construct(key, value)
         } else {
             null
@@ -21,7 +21,7 @@ internal open partial class BlockBinder : DictionaryExpressionServices, Collecti
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
         }
 
-        let conversion = Compilation!.ClassifyConversion(expression.Type!, target)
+        let conversion = Compilation.ClassifyConversion(expression.Type!, target)
         return if conversion.Exists && conversion.IsImplicit {
             ApplyConversion(expression, target, conversion, syntax)
         } else {
@@ -88,10 +88,10 @@ internal open partial class BlockBinder : DictionaryExpressionServices, Collecti
         return if status == BoundNumericConstantEvaluator.Status.Constant then value else null
     }
 
-    val ComprehensionSourceServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val ComprehensionSourceServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     val ComprehensionSourceServices.HasDictionaryEntryType: bool =>
-        Compilation!.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2") is NamedTypeSymbol
+        Compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2") is NamedTypeSymbol
 
     func ComprehensionSourceServices.BindRange(syntax: RangeExpressionSyntax) -> ComprehensionSource {
         let (source, element) = BindIterationRange(syntax)
@@ -106,12 +106,12 @@ internal open partial class BlockBinder : DictionaryExpressionServices, Collecti
         return if HasExpressionErrors(source) then AsErrorExpression(source) else source
     }
 
-    val CollectionElementServices.ObjectType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Object)
+    val CollectionElementServices.ObjectType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Object)
 
     func CollectionElementServices.CommonType(left: TypeSymbol, right: TypeSymbol) -> TypeSymbol? =>
         if TryInferBestCommonType(left, right, out let common) then common else null
 
-    func ComprehensionSourceServices.ArrayType(element: TypeSymbol) -> TypeSymbol => Compilation!.CreateArrayTypeSymbol(element)
+    func ComprehensionSourceServices.ArrayType(element: TypeSymbol) -> TypeSymbol => Compilation.CreateArrayTypeSymbol(element)
 
     func ComprehensionSourceServices.BindCollectionBody(syntax: CollectionComprehensionElementSyntax, item: TypeSymbol,
         target: TypeSymbol?) -> ComprehensionBody =>
@@ -153,7 +153,7 @@ internal open partial class BlockBinder : DictionaryExpressionServices, Collecti
             return condition
         }
 
-        let boolean = Compilation!.GetSpecialType(SpecialType.System_Boolean)
+        let boolean = Compilation.GetSpecialType(SpecialType.System_Boolean)
         if SymbolEqualityComparer.Default.Equals(source, boolean) {
             return condition
         }
@@ -172,8 +172,8 @@ internal open partial class BlockBinder : DictionaryExpressionServices, Collecti
     }
 
     func ComprehensionServices.CombineFilters(pattern: BoundExpression, filter: BoundExpression) -> BoundExpression {
-        let boolean = Compilation!.GetSpecialType(SpecialType.System_Boolean)
-        return if BoundBinaryOperator.TryLookup(Compilation!, SyntaxKind.AmpersandAmpersandToken, boolean, boolean, out let op) {
+        let boolean = Compilation.GetSpecialType(SpecialType.System_Boolean)
+        return if BoundBinaryOperator.TryLookup(Compilation, SyntaxKind.AmpersandAmpersandToken, boolean, boolean, out let op) {
             BoundBinaryExpression(pattern, op, filter)
         } else {
             filter

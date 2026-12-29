@@ -5,13 +5,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : TruthOperatorServices {
-    val UserDefinedOperatorServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val UserDefinedOperatorServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
-    val UserDefinedOperatorServices.UnitType: TypeSymbol => Compilation!.UnitTypeSymbol
+    val UserDefinedOperatorServices.UnitType: TypeSymbol => Compilation.UnitTypeSymbol
 
     func UserDefinedOperatorServices.Resolve(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[],
         syntax: SyntaxNode?) -> OverloadResolutionResult =>
-        OverloadResolver.ResolveOverload(methods, arguments, Compilation!, binder: self,
+        OverloadResolver.ResolveOverload(methods, arguments, Compilation, binder: self,
             canBindLambda: EnsureLambdaCompatible, callSyntax: syntax)
 
     func UserDefinedOperatorServices.Ambiguous(kind: SyntaxKind, candidates: ImmutableArray<MethodSymbol>,
@@ -34,10 +34,10 @@ internal open partial class BlockBinder : TruthOperatorServices {
 
     func UserDefinedOperatorServices.Boolean(value: bool) -> BoundLiteralExpression => CreateBoolLiteral(value)
 
-    val TruthOperatorServices.BooleanType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Boolean)
+    val TruthOperatorServices.BooleanType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Boolean)
 
     func TruthOperatorServices.Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
-        Compilation!.ClassifyConversion(source, target)
+        Compilation.ClassifyConversion(source, target)
 
     func TruthOperatorServices.Apply(value: BoundExpression, target: TypeSymbol, conversion: Conversion,
         syntax: SyntaxNode) -> BoundExpression => ApplyConversion(value, target, conversion, syntax)
@@ -62,7 +62,7 @@ internal open partial class BlockBinder : TruthOperatorServices {
         }
 
     private func CreateBoolLiteral(value: bool) -> BoundLiteralExpression {
-        let boolType = Compilation!.GetSpecialType(SpecialType.System_Boolean)
+        let boolType = Compilation.GetSpecialType(SpecialType.System_Boolean)
         let kind = if value { BoundLiteralExpressionKind.TrueLiteral } else { BoundLiteralExpressionKind.FalseLiteral }
         return BoundLiteralExpression(kind, value, boolType)
     }

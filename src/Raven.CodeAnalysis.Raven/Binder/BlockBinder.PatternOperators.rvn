@@ -5,9 +5,9 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : PatternOperatorServices {
     val PatternOperatorServices.ObjectType: TypeSymbol =>
-        Compilation!.GetSpecialType(SpecialType.System_Object)
+        Compilation.GetSpecialType(SpecialType.System_Object)
 
-    val PatternOperatorServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val PatternOperatorServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func PatternOperatorServices.BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern =>
         BindPattern(syntax, expected)

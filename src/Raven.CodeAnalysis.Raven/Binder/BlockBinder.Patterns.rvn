@@ -5,7 +5,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : PatternBindingServices {
     val PatternBindingServices.BooleanType: TypeSymbol =>
-        Compilation!.GetSpecialType(SpecialType.System_Boolean)
+        Compilation.GetSpecialType(SpecialType.System_Boolean)
 
     func PatternBindingServices.CachePattern(syntax: PatternSyntax, pattern: BoundPattern) =>
         CacheBoundNode(syntax, pattern)
@@ -17,7 +17,7 @@ internal open partial class BlockBinder : PatternBindingServices {
         PatternBinding.BindIs(self, _diagnostics, syntax)
 
     private func BindPositionalPatternElement(syntax: PatternSyntax, expectedType: TypeSymbol?) -> BoundPattern =>
-        BindPattern(syntax, expectedType ?? Compilation!.GetSpecialType(SpecialType.System_Object))
+        BindPattern(syntax, expectedType ?? Compilation.GetSpecialType(SpecialType.System_Object))
 
     private func CanPatternMatchInputType(inputType: TypeSymbol, targetType: TypeSymbol) -> bool =>
         PatternBinding.CanMatch(self, UnwrapAlias(inputType), UnwrapAlias(targetType))

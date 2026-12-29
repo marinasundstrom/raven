@@ -22,7 +22,7 @@ internal class FunctionBinder(parent: Binder, syntax: FunctionStatementSyntax) :
             return cached
         }
 
-        let compilation = Compilation!
+        let compilation = Compilation
         if compilation.TryGetMethodSymbol(_syntax, out let cachedMethod) &&
             cachedMethod is SourceMethodSymbol { IsSignatureSkeleton: false } completed {
             _methodSymbol = completed
@@ -233,7 +233,7 @@ internal class FunctionBinder(parent: Binder, syntax: FunctionStatementSyntax) :
             current = binder.ParentBinder
         }
 
-        return TryResolveTopLevelProgramContainer() ?? (Compilation!.SourceGlobalNamespace.LookupType("Program") as NamedTypeSymbol)
+        return TryResolveTopLevelProgramContainer() ?? (Compilation.SourceGlobalNamespace.LookupType("Program") as NamedTypeSymbol)
     }
 
     private func TryResolveNamespaceMembersContainer() -> NamedTypeSymbol? {
@@ -243,14 +243,14 @@ internal class FunctionBinder(parent: Binder, syntax: FunctionStatementSyntax) :
         let targetNamespace: SourceNamespaceSymbol = ResolveNamespaceMemberNamespace(_syntax) else {
             return null
         }
-        return Compilation!.GetOrCreateNamespaceMembersContainer(targetNamespace, _syntax)
+        return Compilation.GetOrCreateNamespaceMembersContainer(targetNamespace, _syntax)
     }
 
     private func TryResolveTopLevelProgramContainer() -> NamedTypeSymbol? {
         let compilationUnit: CompilationUnitSyntax = _syntax.SyntaxTree?.GetRoot() else {
             return null
         }
-        let compilation = Compilation!
+        let compilation = Compilation
         let bindableGlobals = compilation.GetBindableGlobalStatements(compilationUnit)
         if bindableGlobals.Count == 0 {
             return null
@@ -272,11 +272,11 @@ internal class FunctionBinder(parent: Binder, syntax: FunctionStatementSyntax) :
 
         let names = syntax.Ancestors().OfType<BaseNamespaceDeclarationSyntax>().Reverse()
             .Select(declaration => declaration.Name.ToValueString())
-        return Compilation!.GetOrCreateNamespaceSymbol(string.Join(".", names))
+        return Compilation.GetOrCreateNamespaceSymbol(string.Join(".", names))
     }
 
     private static func CreateParentBinder(parent: Binder, syntax: FunctionStatementSyntax) -> Binder {
-        let compilation = parent.Compilation!
+        let compilation = parent.Compilation
         if !compilation.IsSubmission {
             return parent
         }
@@ -303,7 +303,7 @@ internal class FunctionBinder(parent: Binder, syntax: FunctionStatementSyntax) :
             return existing
         }
 
-        let method = if Compilation!.TryGetMethodSymbol(_syntax, out let cachedMethod) &&
+        let method = if Compilation.TryGetMethodSymbol(_syntax, out let cachedMethod) &&
             cachedMethod is SourceMethodSymbol { IsSignatureSkeleton: false } completed {
             completed
         } else {

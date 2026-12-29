@@ -19,7 +19,7 @@ internal class MacroBinder(parent: Binder, syntax: MacroDeclarationSyntax) : Bin
         if let assembly: SourceAssemblySymbol = _symbol?.ContainingAssembly {
             return assembly.Compilation
         }
-        return base.Compilation!
+        return base.Compilation
     }
 
     override val SemanticModel: SemanticModel =>

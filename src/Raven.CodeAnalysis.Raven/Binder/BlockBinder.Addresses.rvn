@@ -5,7 +5,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal open partial class BlockBinder : AddressServices {
     val AddressServices.UnsafeAllowed: bool => IsUnsafeEnabled
 
-    val AddressServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val AddressServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func AddressServices.InvalidAddress(reason: BoundExpressionReason) -> BoundErrorExpression => ErrorExpression(reason: reason)
 
@@ -13,8 +13,8 @@ internal open partial class BlockBinder : AddressServices {
         CanAssignToField(storage.Field, storage.Receiver, syntax)
 
     // Pin actual storage. A written pointer type can instead erase unit to void.
-    func AddressServices.StoragePointer(element: TypeSymbol) -> TypeSymbol => Compilation!.CreatePointerTypeSymbol(element)
+    func AddressServices.StoragePointer(element: TypeSymbol) -> TypeSymbol => Compilation.CreatePointerTypeSymbol(element)
 
     func AddressServices.AddressConversion(source: TypeSymbol, target: TypeSymbol) -> Conversion =>
-        Compilation!.ClassifyConversion(source, target, includeUserDefined: false)
+        Compilation.ClassifyConversion(source, target, includeUserDefined: false)
 }

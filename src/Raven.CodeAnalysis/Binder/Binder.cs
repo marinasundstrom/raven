@@ -24,21 +24,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
     public virtual Symbol? ContainingSymbol => null;
 
-    public virtual Compilation Compilation
-    {
-        get
-        {
-            if (ParentBinder is null)
-                return null!;
-
-            if (this is GlobalBinder globalBinder)
-            {
-                return globalBinder.Compilation;
-            }
-
-            return ParentBinder.Compilation;
-        }
-    }
+    public virtual Compilation Compilation =>
+        ParentBinder?.Compilation ?? throw new InvalidOperationException("The root binder must supply a compilation.");
 
     protected BoundNodeFactory BoundFactory => Compilation.BoundNodeFactory;
 

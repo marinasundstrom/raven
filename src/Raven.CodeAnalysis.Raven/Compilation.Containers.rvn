@@ -7,6 +7,13 @@ import Raven.CodeAnalysis.Symbols.*
 public open partial class Compilation : SourceNamespaceServices {
     private field _sourceDeclarationIndex: SourceDeclarationIndex?
 
+    private field _globalBinder: GlobalBinder?
+
+    internal val GlobalBinder: GlobalBinder => {
+        _globalBinder ??= Raven.CodeAnalysis.GlobalBinder(self)
+        _globalBinder!
+    }
+
     internal val BinderFactory: BinderFactory { private set; }
 
     internal val SourceDeclarationIndex: SourceDeclarationIndex {

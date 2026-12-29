@@ -66,19 +66,19 @@ internal open partial class BlockBinder : ArgumentConversionServices {
         parameters: ImmutableArray<ParameterSymbol>, converted: BoundExpression[], index: int, out handler: bool) -> BoundExpression {
         let parameter = parameters[index]
         let type = parameter.Type
-        handler = Compilation!.IsInterpolationHandler(type)
+        handler = Compilation.IsInterpolationHandler(type)
         if handler {
             return InterpolationHandlerBinding.Bind(self, (NamedTypeSymbol)parameter.GetByRefElementType(), syntax,
                 parameters, converted, index)
         }
 
-        let result = if Compilation!.IsFormattableInterpolationTarget(type) && !Compilation!.IsFormattableInterpolationTarget(value.Type) {
+        let result = if Compilation.IsFormattableInterpolationTarget(type) && !Compilation.IsFormattableInterpolationTarget(value.Type) {
             InterpolationCaptureBinding.Formattable(self, syntax)
         } else {
             value
         }
 
-        return if Compilation!.IsInterpolationCapture(type) && !SymbolEqualityComparer.IgnoringNullability.Equals(type, result.Type) {
+        return if Compilation.IsInterpolationCapture(type) && !SymbolEqualityComparer.IgnoringNullability.Equals(type, result.Type) {
             BindExpressionWithTargetType(syntax, type)
         } else {
             result

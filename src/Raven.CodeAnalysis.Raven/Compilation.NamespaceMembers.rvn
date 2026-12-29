@@ -25,6 +25,11 @@ public open partial class Compilation {
     private readonly field _namespaceSymbolCache: ConcurrentDictionary<string, NamespaceSymbol?> =
         ConcurrentDictionary<string, NamespaceSymbol?>(StringComparer.Ordinal)
 
+    internal func GetOrCreateNamespaceMembersContainer(targetNamespace: SourceNamespaceSymbol,
+        declaration: SyntaxNode) -> SynthesizedNamespaceMembersClassSymbol =>
+        GetOrCreateNamespaceMembersContainer(self, targetNamespace, declaration,
+            _target.RuntimeContract.UsesNativeNamespaceMemberIdentity)
+
     internal func GetOrCreateNamespaceMembersContainer(
         services: IntrinsicTypeServices, targetNamespace: SourceNamespaceSymbol, declaration: SyntaxNode,
         usesNativeMemberIdentity: bool) -> SynthesizedNamespaceMembersClassSymbol {
@@ -88,6 +93,9 @@ public open partial class Compilation {
 
     private static func GetNamespaceMetadataName(namespaceSymbol: NamespaceSymbol) -> string
         => if namespaceSymbol.IsGlobalNamespace { string.Empty } else { namespaceSymbol.ToMetadataName() ?? string.Empty }
+
+    internal func GetNamespaceSymbolCached(ns: string?) -> NamespaceSymbol? =>
+        GetNamespaceSymbolCached(self, ns)
 
     internal func GetNamespaceSymbolCached(services: NamespaceLookupServices, ns: string?) -> NamespaceSymbol? {
         services.EnsureSetup()

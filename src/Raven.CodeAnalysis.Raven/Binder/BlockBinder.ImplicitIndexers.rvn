@@ -9,7 +9,7 @@ internal open partial class BlockBinder : IndexerAccessServices {
 
     func ImplicitIndexServices.IsIndex(type: TypeSymbol) -> bool => SymbolEqualityComparer.Default.Equals(type, GetIndexType())
 
-    val ImplicitIndexServices.IntegerType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Int32)
+    val ImplicitIndexServices.IntegerType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Int32)
 
     func IndexerAccessibility.Accessible(symbol: Symbol) -> bool => IsSymbolAccessible(symbol)
 

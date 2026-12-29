@@ -8,12 +8,12 @@ import Raven.CodeAnalysis.Syntax.*
 internal open partial class BlockBinder : WithExpressionServices {
     private func BindWithExpression(syntax: WithExpressionSyntax) -> BoundExpression {
         let receiver = BindExpression(syntax.Expression)
-        let receiverType = UnwrapAlias(receiver.Type ?? Compilation!.ErrorTypeSymbol)
+        let receiverType = UnwrapAlias(receiver.Type ?? Compilation.ErrorTypeSymbol)
         let assignments = WithAssignmentBinding.Bind(self, _diagnostics, receiverType, syntax.Entries)
         return WithExpressionBinding(self, _diagnostics, syntax, receiver, assignments).Bind(receiverType)
     }
 
-    val WithExpressionServices.RecordCloneName: string => Compilation!.RuntimeRecordCloneMethodName
+    val WithExpressionServices.RecordCloneName: string => Compilation.RuntimeRecordCloneMethodName
 
     func WithExpressionServices.Methods(owner: NamedTypeSymbol, name: string) -> ImmutableArray<MethodSymbol> =>
         SymbolQuery(name, owner, IsStatic: false).LookupMethods(self).ToImmutableArray()
@@ -25,7 +25,7 @@ internal open partial class BlockBinder : WithExpressionServices {
     func WithExpressionServices.Resolve(methods: ImmutableArray<MethodSymbol>, value: BoundExpression,
         receiver: BoundExpression, syntax: WithExpressionSyntax) -> OverloadResolutionResult {
         let arguments: BoundArgument[] = [BoundArgument(value, RefKind.None, null, syntax)]
-        return OverloadResolver.ResolveOverload(methods, arguments, Compilation!, binder: self,
+        return OverloadResolver.ResolveOverload(methods, arguments, Compilation, binder: self,
             receiver: receiver, canBindLambda: EnsureLambdaCompatible, callSyntax: syntax)
     }
 }

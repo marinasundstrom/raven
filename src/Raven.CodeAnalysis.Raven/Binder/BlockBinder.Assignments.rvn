@@ -39,7 +39,7 @@ internal open partial class BlockBinder : AssignmentServices {
 
         let right = if bindLambda then BindLambdaToDelegateIfNeeded(value, input) else value
         if !IsAssignable(input, right, out let conversion) {
-            ReportCannotAssignFromTypeToType(right.Type ?? Compilation!.ErrorTypeSymbol, input, syntax.GetLocation())
+            ReportCannotAssignFromTypeToType(right.Type ?? Compilation.ErrorTypeSymbol, input, syntax.GetLocation())
             return BoundErrorExpression(storage, null, BoundExpressionReason.TypeMismatch)
         }
         return ApplyConversion(right, storage, conversion, syntax)

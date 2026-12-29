@@ -67,9 +67,9 @@ internal open partial class BlockBinder {
     protected override func TryEvaluateInitializer(value: BoundExpression, syntax: ExpressionSyntax, out constant: object?) -> bool =>
         TryEvaluateConstant(value, syntax, out constant)
 
-    protected override val DisposalServices: UseDisposalServices => Compilation!
+    protected override val DisposalServices: UseDisposalServices => Compilation
 
-    protected override val AsyncReturns: AsyncReturnTypeServices => Compilation!
+    protected override val AsyncReturns: AsyncReturnTypeServices => Compilation
 
     protected override func LookupLocalDeclarationSymbols(name: string, includeTypeFields: bool) -> IEnumerable<Symbol> =>
         BlockCandidates.Named(self, name, if includeTypeFields then BlockLookupKind.LocalOrField else BlockLookupKind.Local)
@@ -78,7 +78,7 @@ internal open partial class BlockBinder {
         if type.TypeKind == TypeKind.Error || EnsureMemberAccessible(type, location, "type") {
             type
         } else {
-            Compilation!.ErrorTypeSymbol
+            Compilation.ErrorTypeSymbol
         }
 
     protected override func EnsureMemberAccessible(symbol: Symbol, location: Location, symbolKind: string) -> bool {

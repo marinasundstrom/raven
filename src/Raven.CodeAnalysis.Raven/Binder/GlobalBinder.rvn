@@ -4,6 +4,8 @@ import System.*
 import System.Collections.Generic.*
 
 internal class GlobalBinder : Binder {
+    init(compilation: Compilation) : self(compilation, compilation) {}
+
     internal init(compilation: Compilation, runtime: BinderRuntime) : base(null) {
         Compilation = compilation
         BindingRuntime = runtime

@@ -17,7 +17,7 @@ internal open partial class BlockBinder : ImplicitMemberServices {
 
     private func UnwrapTaskLikeTargetType(type: TypeSymbol?) -> TypeSymbol {
         let input: TypeSymbol = type else {
-            return Compilation!.ErrorTypeSymbol
+            return Compilation.ErrorTypeSymbol
         }
 
         let normalized = input.UnwrapLiteralType() ?? input

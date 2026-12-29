@@ -17,7 +17,7 @@ internal open partial class BlockBinder : OptionalArgumentServices {
         OptionalArgumentBinding.Create(self, parameter)
 
     func OptionalArgumentServices.GetSpecialType(type: SpecialType) -> NamedTypeSymbol =>
-        Compilation!.GetSpecialType(type)
+        Compilation.GetSpecialType(type)
 
     func OptionalArgumentServices.NullLiteral(type: TypeSymbol) -> BoundExpression => BoundFactory.NullLiteral(type)
 
@@ -25,7 +25,7 @@ internal open partial class BlockBinder : OptionalArgumentServices {
         TryBindDiscriminatedUnionCase(type, OptionalFacts.NoneCaseName, location)
 
     func OptionalArgumentServices.ConvertLiteral(literal: BoundLiteralExpression, type: TypeSymbol) -> BoundExpression? {
-        let conversion = Compilation!.ClassifyConversion(literal.Type!, type)
+        let conversion = Compilation.ClassifyConversion(literal.Type!, type)
         return if conversion.Exists && conversion.IsImplicit then ApplyConversion(literal, type, conversion) else null
     }
 

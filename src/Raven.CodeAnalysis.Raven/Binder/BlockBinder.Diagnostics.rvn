@@ -41,5 +41,5 @@ internal open partial class BlockBinder {
 
     private func AsErrorExpression(expression: BoundExpression) -> BoundErrorExpression =>
         (expression as BoundErrorExpression) ??
-            BoundErrorExpression(expression.Type ?? Compilation!.ErrorTypeSymbol, null, BoundExpressionReason.OtherError)
+            BoundErrorExpression(expression.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError)
 }

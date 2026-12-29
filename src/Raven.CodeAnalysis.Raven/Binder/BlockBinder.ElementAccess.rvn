@@ -19,7 +19,7 @@ internal open partial class BlockBinder : ElementAccessServices, IndexerOverload
         return ElementAccessBinding.Read(self, _diagnostics, receiver, argumentList, syntax)
     }
 
-    val ElementAccessServices.ObjectType: TypeSymbol => Compilation!.GetSpecialType(SpecialType.System_Object)
+    val ElementAccessServices.ObjectType: TypeSymbol => Compilation.GetSpecialType(SpecialType.System_Object)
 
     func ElementAccessServices.BindIndex(syntax: ExpressionSyntax) -> BoundExpression => BindExpression(syntax)
 
@@ -33,19 +33,19 @@ internal open partial class BlockBinder : ElementAccessServices, IndexerOverload
         ConvertRangeOperand(range, type, syntax)
 
     func ElementAccessServices.ArraySlice(array: ArrayTypeSymbol, rangeType: TypeSymbol) -> MethodSymbol? =>
-        Compilation!.ResolveArraySliceMethod(array, rangeType)
+        Compilation.ResolveArraySliceMethod(array, rangeType)
 
     func ElementAccessServices.RuntimeSlice(receiver: TypeSymbol, range: TypeSymbol) -> RuntimeRangeSliceMembers? =>
         if receiver.SpecialType == SpecialType.System_String {
-            Compilation!.ResolveStringSliceMembers(range)
+            Compilation.ResolveStringSliceMembers(range)
         } else {
-            Compilation!.ResolveSpanSliceMembers(receiver, range)
+            Compilation.ResolveSpanSliceMembers(receiver, range)
         }
 
     func ElementAccessServices.SliceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol => CreateTempLocal("slice", type, syntax)
 
     func IndexerAccessServices.ConvertReceiver(receiver: BoundExpression, type: TypeSymbol, syntax: SyntaxNode) -> BoundExpression =>
-        ApplyConversion(receiver, type, Compilation!.ClassifyConversion(receiver.Type!, type), syntax)
+        ApplyConversion(receiver, type, Compilation.ClassifyConversion(receiver.Type!, type), syntax)
 
     func IndexerOverloadServices.InstanceCandidates(type: TypeSymbol, setter: bool, getter: bool) -> List<PropertySymbol> =>
         IndexerCandidateLookup.Instance(self, type, setter, getter)

@@ -21,7 +21,7 @@ internal interface BinderRuntime : TypeBindingRuntime, TypeInferenceServices, Me
 
 internal abstract partial class Binder : TypeBindingHost, NameResolutionHost {
     protected virtual val BindingRuntime: BinderRuntime =>
-        ParentBinder?.BindingRuntime ?? throw System.InvalidOperationException("The root binder must supply compilation services.")
+        ParentBinder?.BindingRuntime ?? Compilation
 
     func BindType(syntax: TypeSyntax) -> ResolveTypeResult => BindTypeSyntax(syntax, null)
 

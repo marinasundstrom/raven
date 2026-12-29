@@ -4,7 +4,7 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : BinaryExpressionServices {
-    val BinaryExpressionServices.Compilation: Compilation => Compilation!
+    val BinaryExpressionServices.Compilation: Compilation => Compilation
 
     val BinaryExpressionServices.Diagnostics: DiagnosticBag => _diagnostics
 
@@ -39,7 +39,7 @@ internal open partial class BlockBinder : BinaryExpressionServices {
         }
 
     func BinaryExpressionServices.StandardConversion(operand: BoundExpression, type: TypeSymbol) -> Conversion =>
-        BoundExpressionConversions.Classify(Compilation!, operand, type, self, includeUserDefined: false)
+        BoundExpressionConversions.Classify(Compilation, operand, type, self, includeUserDefined: false)
 
     private static func TryGetExpressionConstantValue(expression: BoundExpression, out value: object?) -> bool {
         var current = expression

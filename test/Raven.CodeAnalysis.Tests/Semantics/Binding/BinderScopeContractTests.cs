@@ -8,6 +8,29 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 public sealed class BinderScopeContractTests
 {
     [Fact]
+    public void ChildScopesInheritTheRootCompilationBeforeASemanticModelExists()
+    {
+        var compilation = Compilation.Create("Root", [], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var root = compilation.GlobalBinder;
+        var child = new NamespaceBinder(root, root.DeclaredNamespace);
+        var nested = new ScopeProbeBinder(child, root.DeclaredNamespace);
+
+        Assert.Same(root, compilation.GlobalBinder);
+        Assert.Same(compilation, nested.Compilation);
+        Assert.Same(compilation.GlobalNamespace, compilation.GetNamespaceSymbol(null));
+        Assert.Null(nested.SemanticModel);
+    }
+
+    [Fact]
+    public void RootWithoutCompilationRejectsCompilationAccess()
+    {
+        Assert.Throws<InvalidOperationException>(() => new DetachedBinder().Compilation);
+    }
+
+    private sealed class DetachedBinder() : Binder(null);
+
+    [Fact]
     public void ExtensionConstraintSubstitutionRewritesNestedArrayElements()
     {
         var compilation = Compilation.Create("Constraints", [], TestMetadataReferences.Default,

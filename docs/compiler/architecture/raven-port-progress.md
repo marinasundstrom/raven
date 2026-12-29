@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Supply compilation services from the root binder (2026-12-29)
+
+Both hosts require a compilation when a binder requests it. Children use
+the parent's compilation. A root without a provider fails at that boundary
+instead of returning a null value under a non-nullable contract. A semantic
+model can still be absent, for example during namespace setup. The Raven
+port now includes the global binder factory, source assembly compilation
+adapter, namespace lookup and container creation, and async return validation.
+The runtime contract still selects native namespace identity.
+
+Checked all 330 Raven binder files without a seed reference. Diagnostics
+fell from 207 to 42. The remaining diagnostics cover semantic model access,
+missing binder helpers and exhaustiveness over generated syntax nodes.
+The separate semantic model binder construction file still needs compilation
+unit binding and bound-node search. All 2,839 source inputs parsed.
+
+The .NET 11 C# host and a hybrid routing eight entry points to Raven passed
+10 binder contracts, 309 focused tests and 7,709 parity tests. The Raven
+probe passed IL verification. These results do not qualify self-hosted
+emission or native execution.
+
 ## Reuse immutable source member snapshots (2026-12-29)
 
 `SourceNamedTypeSymbol` now shares a distinct, ordered member snapshot

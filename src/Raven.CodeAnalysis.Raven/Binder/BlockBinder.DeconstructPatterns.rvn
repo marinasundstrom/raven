@@ -7,12 +7,12 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : PositionalPatternServices, NominalPatternServices, PrimaryConstructorTypeResolver {
-    val NominalPatternServices.ErrorSymbol: Symbol => Compilation!.ErrorSymbol
+    val NominalPatternServices.ErrorSymbol: Symbol => Compilation.ErrorSymbol
 
     func NominalPatternServices.CanMatch(input: TypeSymbol, target: TypeSymbol) -> bool =>
         CanPatternMatchInputType(input, target)
 
-    val DeconstructPatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+    val DeconstructPatternServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
     func DeconstructPatternServices.AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol =>
         EnsureTypeAccessible(type, location)
@@ -21,7 +21,7 @@ internal open partial class BlockBinder : PositionalPatternServices, NominalPatt
         type: TypeSymbol?, keyword: SyntaxKind?, bindDesignation: bool) -> BoundPattern {
         let syntax = element.Pattern
         if let binding: SyntaxKind = keyword {
-            return BindPatternForAssignment(syntax, type ?? Compilation!.ErrorTypeSymbol, syntax, binding)
+            return BindPatternForAssignment(syntax, type ?? Compilation.ErrorTypeSymbol, syntax, binding)
         }
 
         let pattern = BindPositionalPatternElement(syntax, type)
@@ -47,11 +47,11 @@ internal open partial class BlockBinder : PositionalPatternServices, NominalPatt
         if let annotation: TypeSyntax = syntax {
             ResolveTypeSyntaxOrError(annotation)
         } else {
-            Compilation!.ErrorTypeSymbol
+            Compilation.ErrorTypeSymbol
         }
 
     func PositionalPatternServices.CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol =>
-        Compilation!.CreateTupleTypeSymbol(elements)
+        Compilation.CreateTupleTypeSymbol(elements)
 
     func PositionalPatternServices.DisplayType(input: TypeSymbol) -> string => GetPatternTypeDisplay(input)
 
@@ -61,7 +61,7 @@ internal open partial class BlockBinder : PositionalPatternServices, NominalPatt
     func PositionalPatternServices.BindVariable(syntax: VariableDesignationSyntax, expected: TypeSymbol?,
         isMutable: bool, assignment: bool) -> BoundPattern =>
         if assignment {
-            BindVariableDesignationForAssignment(syntax, expected ?? Compilation!.ErrorTypeSymbol, isMutable)
+            BindVariableDesignationForAssignment(syntax, expected ?? Compilation.ErrorTypeSymbol, isMutable)
         } else {
             BindVariableDesignation(syntax, isMutable, expected)
         }

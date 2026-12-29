@@ -16,10 +16,10 @@ internal open partial class BlockBinder : CollectionBuilderServices, CollectionB
         CollectionExpressionBinding.Bind(self, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: true)
 
     func CollectionExpressionServices.ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? =>
-        Compilation!.ResolveMapLiteral(target)
+        Compilation.ResolveMapLiteral(target)
 
     func CollectionExpressionServices.MapTemporary(name: string, value: BoundExpression, syntax: SyntaxNode) -> LocalSymbol =>
-        CreateTempLocal(name, value.Type ?? Compilation!.ErrorTypeSymbol, syntax)
+        CreateTempLocal(name, value.Type ?? Compilation.ErrorTypeSymbol, syntax)
 
     func CollectionExpressionServices.InvalidMapElement(element: CollectionElementSyntax, target: NamedTypeSymbol) -> BoundExpression {
         ReportCannotConvertFromTypeToType("collection spread or comprehension", target.ToDisplayString(), element.GetLocation())
@@ -27,29 +27,29 @@ internal open partial class BlockBinder : CollectionBuilderServices, CollectionB
     }
 
     func CollectionBuilderLookup.LookupBuilder(metadataName: string) -> NamedTypeSymbol? =>
-        Compilation!.GetTypeByMetadataName(metadataName)
+        Compilation.GetTypeByMetadataName(metadataName)
 
-    func CollectionExpressionServices.SpanItem(target: TypeSymbol?) -> TypeSymbol? => Compilation!.SpanElement(target)
+    func CollectionExpressionServices.SpanItem(target: TypeSymbol?) -> TypeSymbol? => Compilation.SpanElement(target)
 
     func CollectionBuilderServices.FindBuilder(target: NamedTypeSymbol) -> CollectionFactory? =>
         CollectionBuilderDiscovery.Find(self, target)
 
     func CollectionExpressionServices.ClassifyArray(array: TypeSymbol, target: NamedTypeSymbol) -> Conversion =>
-        Compilation!.ClassifyConversion(array, target)
+        Compilation.ClassifyConversion(array, target)
 
     func CollectionExpressionServices.ApplyArray(array: BoundCollectionExpression, target: NamedTypeSymbol,
         conversion: Conversion, syntax: SyntaxNode) -> BoundExpression => ApplyConversion(array, target, conversion, syntax)
 
-    val CollectionDefaultServices.ItemDefaults: (Exposed: string, Implementation: string) => Compilation!.DefaultItemCollectionTypes
+    val CollectionDefaultServices.ItemDefaults: (Exposed: string, Implementation: string) => Compilation.DefaultItemCollectionTypes
 
-    val CollectionDefaultServices.KeyedDefaults: (Exposed: string, Implementation: string) => Compilation!.DefaultKeyedCollectionTypes
+    val CollectionDefaultServices.KeyedDefaults: (Exposed: string, Implementation: string) => Compilation.DefaultKeyedCollectionTypes
 
     func CollectionDefaultServices.LookupProvider(metadataName: string) -> NamedTypeSymbol? =>
-        Compilation!.GetTypeByMetadataName(metadataName)
+        Compilation.GetTypeByMetadataName(metadataName)
 
     func CollectionDefaultServices.CanAccessProviderMember(member: MethodSymbol) -> bool => IsSymbolAccessible(member)
 
-    func CollectionDefaultServices.UsesDictionaryFactory(target: NamedTypeSymbol) -> bool => Compilation!.UsesDictionaryFactory(target)
+    func CollectionDefaultServices.UsesDictionaryFactory(target: NamedTypeSymbol) -> bool => Compilation.UsesDictionaryFactory(target)
 
     func CollectionDefaultServices.LookupAddMembers(target: NamedTypeSymbol) -> IEnumerable<Symbol> =>
         SymbolQuery("Add", target, IsStatic: false).Lookup(self)
@@ -78,13 +78,13 @@ internal open partial class BlockBinder : CollectionBuilderServices, CollectionB
 
     func CollectionBuilderServices.ResolveFactory(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[],
         syntax: SyntaxNode) -> MethodSymbol? {
-        let result = OverloadResolver.ResolveOverload(methods, arguments, Compilation!,
+        let result = OverloadResolver.ResolveOverload(methods, arguments, Compilation,
             binder: self, canBindLambda: EnsureLambdaCompatible, callSyntax: syntax)
         return if result.Success then result.Method else null
     }
 
     func CollectionBuilderServices.InferFactory(method: MethodSymbol, arguments: BoundArgument[]) -> MethodSymbol? =>
-        OverloadResolver.ApplyTypeArgumentInference(method, null, arguments, Compilation!, self, ImmutableArray<TypeSymbol>.Empty)
+        OverloadResolver.ApplyTypeArgumentInference(method, null, arguments, Compilation, self, ImmutableArray<TypeSymbol>.Empty)
 
     func CollectionBuilderServices.ParamsItem(type: TypeSymbol) -> TypeSymbol? => ParamsArgumentBinding.ElementType(type)
 
@@ -96,7 +96,7 @@ internal open partial class BlockBinder : CollectionBuilderServices, CollectionB
     }
 
     func CollectionBuilderServices.ReturnCost(source: TypeSymbol, target: TypeSymbol) -> int? {
-        let conversion = Compilation!.ClassifyConversion(source, target)
+        let conversion = Compilation.ClassifyConversion(source, target)
         if !conversion.Exists || !conversion.IsImplicit {
             return null
         }
@@ -108,7 +108,7 @@ internal open partial class BlockBinder : CollectionBuilderServices, CollectionB
         let converted = ConvertArguments(method.Parameters, arguments, syntax)
         var invocation: BoundExpression = BoundInvocationExpression(method, converted)
         if !SymbolEqualityComparer.Default.Equals(method.ReturnType, target) {
-            let conversion = Compilation!.ClassifyConversion(method.ReturnType, target)
+            let conversion = Compilation.ClassifyConversion(method.ReturnType, target)
             if !conversion.Exists || !conversion.IsImplicit {
                 return null
             }
@@ -152,7 +152,7 @@ internal open partial class BlockBinder : CollectionBuilderServices, CollectionB
     }
 
     func CollectionExpressionServices.InferredArray(element: TypeSymbol, length: int?) -> TypeSymbol =>
-        Compilation!.CreateArrayTypeSymbol(element, fixedLength: length)
+        Compilation.CreateArrayTypeSymbol(element, fixedLength: length)
 
     func CollectionExpressionServices.InvalidCollection(syntax: SyntaxNode, invalidArray: TypeSymbol?) -> BoundExpression {
         if let source: TypeSymbol = invalidArray {
