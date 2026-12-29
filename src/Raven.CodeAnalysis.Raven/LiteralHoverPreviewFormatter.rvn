@@ -1,0 +1,176 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Globalization.*
+import System.Text.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class LiteralHoverPreviewFormatter {
+    private static readonly field PlainTypeFormat: SymbolDisplayFormat = SymbolDisplayFormat.RavenSignatureFormat
+        .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameOnly)
+        .WithKindOptions(SymbolDisplayKindOptions.None)
+
+    static func TryCreatePreview(semanticModel: SemanticModel, token: SyntaxToken, out preview: string, out span: TextSpan) -> bool {
+        preview = string.Empty
+        span = default
+        let parent: SyntaxNode = token.Parent else {
+            return false
+        }
+        if let expression: DefaultExpressionSyntax = parent.FirstAncestorOrSelf<DefaultExpressionSyntax>() {
+            let defaultType = semanticModel.GetTypeInfo(expression).Type ?? ParameterType(semanticModel, expression)
+            let known = DefaultValue(defaultType)
+            let fallback = expression.Type ?? (if known is null then ParameterAnnotation(expression) else null)
+            let display = if defaultType is TypeSymbol { TypeKind: not TypeKind.Error } resolvedType {
+                resolvedType.ToDisplayString(PlainTypeFormat)
+            } else {
+                fallback?.ToString()
+            }
+            if string.IsNullOrWhiteSpace(display) {
+                return false
+            }
+
+            let value = known ?? DefaultValue(fallback)
+            preview = if value is null then "default(" + display + ")" else "default(" + display + ") = " + value
+            span = expression.Span
+            return true
+        }
+
+        let literal: LiteralExpressionSyntax = parent else {
+            return false
+        }
+        let literalType: TypeSymbol = SymbolExtensions.UnwrapLiteralType(semanticModel.GetTypeInfo(literal).Type) else {
+            return false
+        }
+        let text: string = LiteralValue(token) else {
+            return false
+        }
+        let name = literalType.ToDisplayString(PlainTypeFormat)
+        preview = if string.Equals(token.Text, text, StringComparison.Ordinal) {
+            token.Text + ": " + name
+        } else {
+            token.Text + ": " + name + " = " + text
+        }
+        span = literal.Span
+        return true
+    }
+
+    private static func ParameterType(model: SemanticModel, expression: DefaultExpressionSyntax) -> TypeSymbol? {
+        // Prefer a declared symbol at any level before falling back to annotations.
+        for node in expression.AncestorsAndSelf() {
+            if let parameter: ParameterSyntax = node {
+                if let symbol: ParameterSymbol = model.GetDeclaredSymbol(parameter) {
+                    return symbol.Type
+                }
+            }
+        }
+        for node in expression.AncestorsAndSelf() {
+            if let parameter: ParameterSyntax = node {
+                if let annotation: TypeSyntax = parameter.TypeAnnotation?.Type {
+                    if let resolved: TypeSymbol = model.GetTypeInfo(annotation).Type {
+                        return resolved
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private static func ParameterAnnotation(expression: DefaultExpressionSyntax) -> TypeSyntax? {
+        for node in expression.AncestorsAndSelf() {
+            if let parameter: ParameterSyntax = node {
+                if let annotation: TypeSyntax = parameter.TypeAnnotation?.Type {
+                    return annotation
+                }
+            }
+        }
+        return null
+    }
+
+    private static func DefaultValue(symbol: TypeSymbol?) -> string? {
+        let t: TypeSymbol = symbol else {
+            return null
+        }
+        if t.TypeKind == TypeKind.Error {
+            return null
+        }
+        if t.TypeKind is TypeKind.Nullable or TypeKind.Null || t.IsReferenceType {
+            return "null"
+        }
+        return match t.SpecialType {
+            SpecialType.System_Boolean => "false"
+            SpecialType.System_Char => "'\\0'"
+            SpecialType.System_Single or SpecialType.System_Double => "0.0"
+            SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+                SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Decimal => "0"
+            _ when t.TypeKind == TypeKind.Unit => "()"
+            _ => null
+        }
+    }
+
+    private static func DefaultValue(syntax: TypeSyntax?) -> string? {
+        return match syntax {
+            NullableTypeSyntax => "null"
+            UnitTypeSyntax => "()"
+            PredefinedTypeSyntax predefined => match predefined.Keyword.Kind {
+                SyntaxKind.BoolKeyword => "false"
+                SyntaxKind.CharKeyword => "'\\0'"
+                SyntaxKind.FloatKeyword or SyntaxKind.DoubleKeyword => "0.0"
+                SyntaxKind.SByteKeyword or SyntaxKind.ByteKeyword or SyntaxKind.ShortKeyword or SyntaxKind.UShortKeyword or
+                    SyntaxKind.IntKeyword or SyntaxKind.UIntKeyword or SyntaxKind.LongKeyword or SyntaxKind.ULongKeyword or
+                    SyntaxKind.DecimalKeyword => "0"
+                SyntaxKind.StringKeyword or SyntaxKind.ObjectKeyword => "null"
+                _ => null
+            }
+            _ => null
+        }
+    }
+
+    private static func LiteralValue(token: SyntaxToken) -> string? {
+        let value = token.Value
+        return match value {
+            EncodedStringLiteralValue encoded => {
+                let encoding = if encoded.Encoding == EncodedStringLiteralEncoding.Utf8 then "utf8" else "ascii"
+                QuoteAndEscape(encoded.Text) + " (" + encoding + ")"
+            }
+            string text => {
+                let quoted = QuoteAndEscape(text)
+                if token.Kind == SyntaxKind.StringLiteralToken && token.Text.EndsWith("u8", StringComparison.Ordinal) {
+                    return quoted + " (utf8)"
+                }
+                if token.Kind == SyntaxKind.StringLiteralToken && token.Text.EndsWith("ascii", StringComparison.Ordinal) {
+                    return quoted + " (ascii)"
+                }
+                quoted
+            }
+            char ch => QuoteAndEscape(ch.ToString(), '\'')
+            bool flag => if flag then "true" else "false"
+            float f => f.ToString("R", CultureInfo.InvariantCulture)
+            double d => d.ToString("R", CultureInfo.InvariantCulture)
+            decimal m => m.ToString(CultureInfo.InvariantCulture)
+            sbyte or byte or short or ushort or int or uint or long or ulong => Convert.ToString(value, CultureInfo.InvariantCulture)
+            null when token.Kind == SyntaxKind.NullKeyword => "null"
+            null => null
+            _ => value?.ToString() ?? string.Empty
+        }
+    }
+
+    private static func QuoteAndEscape(value: string, quote: char = '"') -> string {
+        let builder = StringBuilder(value.Length + 2)
+        builder.Append(quote)
+        for ch in value {
+            _ = match ch {
+                '\\' => builder.Append("\\\\")
+                _ when ch == quote => builder.Append('\\').Append(ch)
+                '\n' => builder.Append("\\n")
+                '\r' => builder.Append("\\r")
+                '\t' => builder.Append("\\t")
+                '\0' => builder.Append("\\0")
+                _ when char.IsControl(ch) => builder.Append("\\u").Append(((int)ch).ToString("X4", CultureInfo.InvariantCulture))
+                _ => builder.Append(ch)
+            }
+        }
+        return builder.Append(quote).ToString()
+    }
+}

@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port literal hover previews (2026-12-29)
+
+The library formatter now supports literal and default previews in both
+implementations. Both use direct ancestor lookups, prefer declared parameter
+types to syntax fallback, skip annotation lookup when the default value is
+known and append unescaped characters directly. No allocation or timing
+benchmark was run. Language server translation remains separate.
+
+The .NET 11 baseline had 16 cases. Six additional cases passed on the
+original C# implementation, then the same 22 passed after refactoring.
+All 17 formatter tests matched by name in C# and the IL-verified Raven
+component compiled by the previous whole Raven assembly. They cover macro
+initializers, escaping, numeric formatting, spans and cleared outputs.
+The whole-library build at 6e8be086a predates this component.
+
 ## Exercise the public completion APIs on the whole Raven library (2026-12-29)
 
 Ported the synchronous and asynchronous entry points on Compilation and
