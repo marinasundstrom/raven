@@ -196,8 +196,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
     internal DeclarationTable DeclarationTable => Volatile.Read(ref _declarationTable) ?? EnsureDeclarationTableCreated();
 
-    internal bool AreSourceDeclarationsDeclared => _sourceDeclarationsDeclared;
-
     internal SymbolFactory SymbolFactory { get; } = new SymbolFactory();
 
     internal BoundNodeFactory BoundNodeFactory => _boundNodeFactory ??= new BoundNodeFactory(this);
@@ -517,16 +515,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
         EnsureSetup();
         return _macroRegistry ??= MacroRegistry.Create(
             _activeMacroReferences.IsDefault ? _macroReferences : _activeMacroReferences);
-    }
-
-    internal static System.Reflection.AssemblyName ReadAssemblyNameFromMetadata(string path)
-        => DotNetMetadataContextFactory.ReadAssemblyNameFromMetadata(path);
-
-    private static bool IsReferenceAssemblyPath(string path)
-    {
-        var normalized = path.Replace('\\', '/');
-        return normalized.Contains("/packs/", StringComparison.OrdinalIgnoreCase)
-            && normalized.Contains("/ref/", StringComparison.OrdinalIgnoreCase);
     }
 
     internal ReflectionTypeLoader ReflectionTypeLoader => _target.ReflectionTypeLoader;

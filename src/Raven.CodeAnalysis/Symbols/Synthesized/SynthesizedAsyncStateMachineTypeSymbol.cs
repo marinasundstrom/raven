@@ -7,7 +7,7 @@ using Raven.CodeAnalysis;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal sealed partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeSymbol
+internal sealed class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeSymbol
 {
     private static readonly Location[] s_emptyLocations = Array.Empty<Location>();
     private static readonly SyntaxReference[] s_emptySyntax = Array.Empty<SyntaxReference>();

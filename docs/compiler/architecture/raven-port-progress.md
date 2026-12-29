@@ -20,6 +20,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Retire transitional compilation adapters (2026-12-29)
+
+Removed the C# source-symbol and state-machine compatibility partials.
+Both implementations already use source declaration and state-machine
+services directly. Removed an unused source declaration flag accessor,
+a reference-path helper and an assembly-name forwarding method. The
+portable metadata test now exercises the .NET factory that owns the
+reader in both implementations. Also linked the third part of the .NET
+metadata resolution test class, bringing seven missing cases into parity.
+
+The original 124 tests matched by name before and after the C# cleanup
+and against the whole Raven library at 6e8be086a on .NET 11. The tests
+include metadata fallback, session reuse, source identity, iterator loops
+and state-machine synthesis. No WebAssembly runtime was executed.
+
+Before the cleanup, the full C# parity run at b67645bad passed 10,272
+cases, adding 686 names without losing any of the earlier 9,586.
+
 ## Verify the complete C#-seeded library at 6e8be086a (2026-12-29)
 
 On .NET SDK 11.0.100, the C# seed compiled 3,034 Raven files with 194

@@ -9,7 +9,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal abstract partial class SourceSymbol : SymbolBase
+internal abstract class SourceSymbol : SymbolBase
 {
     private ImmutableArray<AttributeData> _lazyCustomAttributes;
     private ImmutableArray<SourceAttributeBinding> _lazyBoundAttributes;
