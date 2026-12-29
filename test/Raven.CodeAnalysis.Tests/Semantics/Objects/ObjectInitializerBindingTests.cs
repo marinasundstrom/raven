@@ -5,6 +5,29 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 [Trait("Target", "Shared")]
 public sealed class ObjectInitializerBindingTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData("", "Root", false)]
+    [InlineData("", "Root", true)]
+    [InlineData("var Value: int { get; set; }", "Middle", false)]
+    [InlineData("var Value: int { get; set; }", "Middle", true)]
+    public void InitializerSelectsNearestDeclarationAcrossBaseTypes(string declaration, string owner, bool diagnosticsFirst)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            open class Root { var Value: int { get; set; } }
+            open class Middle : Root { {{declaration}} }
+            class Leaf : Middle {}
+            let item = Leaf { Value = 1 }
+            """);
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var name = Assert.Single(tree.GetRoot().DescendantNodes().OfType<ObjectInitializerAssignmentEntrySyntax>()).Name;
+        var member = compilation.GetSemanticModel(tree).GetSymbolInfo(name).Symbol;
+        Assert.Equal(owner, member?.ContainingType?.Name);
+        if (!diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void InitializerValueCannotAssignAnUnrelatedInitOnlyProperty()
     {

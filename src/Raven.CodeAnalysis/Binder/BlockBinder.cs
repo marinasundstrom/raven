@@ -98,19 +98,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return false;
     }
 
-    private ImmutableArray<PropertySymbol> GetAccessibleProperties(
-        ImmutableArray<PropertySymbol> properties,
-        Location location)
-    {
-        var visible = MemberCandidates.Accessible(this, properties);
-        if (!properties.IsDefaultOrEmpty && visible.IsEmpty)
-            EnsureMemberAccessible(properties[0], location, "property");
-        return visible;
-    }
-
-    private BoundExpression BindMethodGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location)
-        => BindAccessibleMethodGroup(receiver, MethodCandidates.Distinct(methods), location);
-
     private ImmutableArray<TypeSymbol>? TryBindTypeArguments(GenericNameSyntax generic)
     {
         var types = MethodCandidates.TypeArguments(this, generic);
@@ -814,41 +801,4 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         BoundExpression receiver, WithExpressionSyntax syntax) =>
         OverloadResolver.ResolveOverload(methods, [new BoundArgument(value, RefKind.None, Name: null, syntax)],
             Compilation, binder: this, receiver: receiver, canBindLambda: EnsureLambdaCompatible, callSyntax: syntax);
-
-    private BoundObjectInitializer BindObjectInitializer(NamedTypeSymbol type, ObjectInitializerExpressionSyntax syntax) =>
-        ObjectInitializerBinding.Bind(this, _diagnostics, type, syntax);
-
-    BoundNodeFactory ObjectInitializerServices.Factory => BoundFactory;
-
-    ImmutableArray<Symbol> ObjectInitializerServices.Members(NamedTypeSymbol type, string name) =>
-        GetNearestTypeMembers(type, name);
-
-    void ObjectInitializerServices.Reference(IdentifierNameSyntax name, Symbol member) =>
-        CacheBoundNode(name, new BoundMemberAccessExpression(null, member));
-
-    bool ObjectInitializerServices.Accessible(Symbol member, Location location, string kind) =>
-        EnsureMemberAccessible(member, location, kind);
-
-    bool ObjectInitializerServices.CanAccess(MethodSymbol accessor) => IsSymbolAccessible(accessor);
-
-    BoundExpression ObjectInitializerServices.Right(ExpressionSyntax expression, TypeSymbol? target) =>
-        target is null ? BindExpression(expression, allowReturn: false) : BindExpressionWithTargetType(expression, target, allowReturn: false);
-
-    BoundExpression ObjectInitializerServices.Guard(BoundExpression store, SyntaxNode syntax) =>
-        GuardNullCoalescingAssignment(store, syntax);
-
-    private ImmutableArray<Symbol> GetNearestTypeMembers(NamedTypeSymbol type, string name)
-    {
-        Compilation.EnsureSourceTypeDeclarationsDeclared();
-
-        for (NamedTypeSymbol? current = type; current is not null; current = current.BaseType)
-        {
-            var lookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(current, name) as NamedTypeSymbol ?? current;
-            var members = lookupType.GetMembers(name);
-            if (!members.IsDefaultOrEmpty)
-                return members;
-        }
-
-        return [];
-    }
 }

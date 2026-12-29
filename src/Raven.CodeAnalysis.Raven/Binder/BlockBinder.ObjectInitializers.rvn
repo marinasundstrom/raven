@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : ObjectInitializerServices {
+    private func BindObjectInitializer(type: NamedTypeSymbol, syntax: ObjectInitializerExpressionSyntax) -> BoundObjectInitializer =>
+        ObjectInitializerBinding.Bind(self, _diagnostics, type, syntax)
+
+    val ObjectInitializerServices.Factory: BoundNodeFactory => BoundFactory
+
+    func ObjectInitializerServices.Members(type: NamedTypeSymbol, name: string) -> ImmutableArray<Symbol> =>
+        GetNearestTypeMembers(type, name)
+
+    func ObjectInitializerServices.Reference(name: IdentifierNameSyntax, member: Symbol) =>
+        CacheBoundNode(name, BoundMemberAccessExpression(null, member))
+
+    func ObjectInitializerServices.Accessible(member: Symbol, location: Location, kind: string) -> bool =>
+        EnsureMemberAccessible(member, location, kind)
+
+    func ObjectInitializerServices.CanAccess(accessor: MethodSymbol) -> bool => IsSymbolAccessible(accessor)
+
+    func ObjectInitializerServices.Right(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if let type: TypeSymbol = target {
+            BindExpressionWithTargetType(expression, type, allowReturn: false)
+        } else {
+            BindExpression(expression, allowReturn: false)
+        }
+
+    func ObjectInitializerServices.Guard(store: BoundExpression, syntax: SyntaxNode) -> BoundExpression =>
+        GuardNullCoalescingAssignment(store, syntax)
+
+    private func GetNearestTypeMembers(type: NamedTypeSymbol, name: string) -> ImmutableArray<Symbol> {
+        Compilation!.EnsureSourceTypeDeclarationsDeclared()
+
+        // Stop at the nearest declaration. Preparing every remaining base at each step is quadratic.
+        var current: NamedTypeSymbol? = type
+        while let owner: NamedTypeSymbol = current {
+            let lookupType = (PrepareSourceMember(owner, name, includeBaseTypes: false) as NamedTypeSymbol) ?? owner
+            let members = lookupType.GetMembers(name)
+            if !members.IsDefaultOrEmpty {
+                return members
+            }
+            current = owner.BaseType
+        }
+
+        return []
+    }
+}

@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : MemberAccessServices {
+    func MemberReceiverServices.ReceiverMethods(name: string, receiverType: TypeSymbol, location: Location,
+        isStatic: bool) -> ImmutableArray<MethodSymbol> {
+        let compilation = Compilation!
+        if compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
+            FrameworkProjectionCatalog.TryGetStandard(receiverType, name, out _) {
+            let resolution = FrameworkProjectionCatalog.ResolveStandardMethods(compilation, receiverType, name)
+            for failure in resolution.Failures {
+                _diagnostics.ReportFrameworkProjectionUnavailable(failure.ProjectionId, failure.Reason, location)
+            }
+            return resolution.Methods
+        }
+
+        return SymbolQuery(name, receiverType, IsStatic: isStatic).LookupMethods(self).ToImmutableArray()
+    }
+
+    private func EnsureSourceMemberSignatureDeclaredForExactLookup(receiverType: TypeSymbol, memberName: string) -> TypeSymbol {
+        // Document-only queries still need the exact signature when namespace completion is suppressed.
+        if string.IsNullOrEmpty(memberName) {
+            return receiverType
+        }
+        let named: NamedTypeSymbol = receiverType else {
+            return receiverType
+        }
+        if !Compilation!.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            Compilation!.EnsureSourceTypeDeclarationsDeclared()
+        }
+        return PrepareSourceMember(named, memberName, includeBaseTypes: true)
+    }
+
+    private func PrepareSourceMember(receiver: NamedTypeSymbol, memberName: string, includeBaseTypes: bool) -> TypeSymbol {
+        let selected: NamedTypeSymbol = Compilation!.GetSourceMemberLookupType(receiver) else {
+            return Compilation!.ErrorTypeSymbol
+        }
+        let model: SemanticModel = SemanticModel else {
+            return selected
+        }
+
+        let result = if model.TryEnsureSourceTypeMemberSignatureDeclared(selected, memberName, out let ensured) then ensured else selected
+        if includeBaseTypes {
+            var current = selected.BaseType
+            while let owner: NamedTypeSymbol = current {
+                model.TryEnsureSourceTypeMemberSignatureDeclared(owner, memberName, out _)
+                current = owner.BaseType
+            }
+        }
+
+        return result
+    }
+
+    private func GetAccessibleProperties(properties: ImmutableArray<PropertySymbol>, location: Location) -> ImmutableArray<PropertySymbol> {
+        let visible = MemberCandidates.Accessible(self, properties)
+        if !properties.IsDefaultOrEmpty && visible.IsEmpty {
+            EnsureMemberAccessible(properties[0], location, "property")
+        }
+        return visible
+    }
+
+    private func BindMethodGroup(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>, location: Location) -> BoundExpression =>
+        BindAccessibleMethodGroup(receiver, MethodCandidates.Distinct(methods), location)
+
+    private func BindMemberAccessExpression(memberAccess: MemberAccessExpressionSyntax, preferMethods: bool = false,
+        allowEventAccess: bool = false, deferNullableMethodGroupCheck: bool = false) -> BoundExpression =>
+        MemberReceiverBinding.Bind(self, memberAccess, preferMethods, allowEventAccess, deferNullableMethodGroupCheck)
+
+    func MemberReceiverServices.ReceiverSymbol(identifier: IdentifierNameSyntax, name: string) -> Symbol? =>
+        if IdentifierContext.UsedBeforeDeclaration(identifier, name) then null else LookupIdentifierSymbol(identifier, name)
+
+    func MemberReceiverServices.PrepareReceiver(type: TypeSymbol, name: string) -> TypeSymbol =>
+        EnsureSourceMemberSignatureDeclaredForExactLookup(type, name)
+
+    func MemberReceiverServices.RememberType(syntax: ExpressionSyntax, receiver: BoundTypeExpression) =>
+        CacheBoundNode(syntax, receiver)
+
+    func MemberReceiverServices.ReadMember(receiver: BoundExpression, name: SimpleNameSyntax,
+        preferMethods: bool, allowEventAccess: bool, lookup: TypeSymbol?) -> BoundExpression =>
+        BindMemberAccessOnReceiver(receiver, name, preferMethods, allowEventAccess,
+            suppressNullWarning: true, receiverTypeForLookup: lookup, forceExtensionReceiver: false)
+
+    func MemberReceiverServices.CheckNullableReceiver(receiver: BoundExpression, syntax: ExpressionSyntax) =>
+        ReportNullableValueMemberAccess(receiver, syntax)
+
+    // Both ordinary and conditional access need extension lookup.
+    private func BindMemberAccessOnReceiver(receiver: BoundExpression, simpleName: SimpleNameSyntax,
+        preferMethods: bool, allowEventAccess: bool, suppressNullWarning: bool, receiverTypeForLookup: TypeSymbol?,
+        forceExtensionReceiver: bool) -> BoundExpression =>
+        MemberAccessBinding.Bind(self, receiver, simpleName, preferMethods, allowEventAccess,
+            suppressNullWarning, receiverTypeForLookup, forceExtensionReceiver)
+
+    func MemberAccessServices.NamespaceType(owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? =>
+        LookupCanonicalNamespaceType(owner, name, arity)
+
+    func MemberAccessServices.MemberArguments(generic: GenericNameSyntax) -> ImmutableArray<TypeSymbol> {
+        BindTypeSyntax(generic)
+        return MethodCandidates.TypeArguments(self, generic)
+    }
+
+    func MemberAccessServices.ConstructMember(type: NamedTypeSymbol, syntax: GenericNameSyntax,
+        arguments: ImmutableArray<TypeSymbol>, requireConstruction: bool) -> TypeSymbol? {
+        if !ValidateTypeArgumentConstraints(type, arguments,
+            func(i) => GetTypeArgumentLocation(syntax.TypeArgumentList.Arguments, syntax.GetLocation(), i)) {
+            return null
+        }
+        return (TryConstructGeneric(type, arguments, type.Arity) as NamedTypeSymbol) ?? (if requireConstruction then null else type)
+    }
+
+    func MemberAccessServices.MemberGroup(receiver: BoundExpression?, methods: ImmutableArray<MethodSymbol>,
+        location: Location) -> BoundExpression => BindMethodGroup(receiver, methods, location)
+
+    func MemberAccessServices.InvokeGetter(getter: MethodSymbol, receiver: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
+        let arguments = Array.Empty<BoundArgument>()
+        let chosen = OverloadResolver.ApplyTypeArgumentInference(getter, receiver, arguments,
+            Compilation!, self, ImmutableArray<TypeSymbol>.Empty) ?? getter
+        let converted = ConvertInvocationArguments(chosen, arguments, receiver, syntax, syntax, out let extensionReceiver)
+        ReportMemberUseDiagnostics(chosen, syntax.GetLocation())
+        return BoundInvocationExpression(chosen, converted, null, extensionReceiver)
+    }
+}

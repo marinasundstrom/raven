@@ -8,14 +8,15 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : MemberAccessServices, ConstructorServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : MemberAccessServices, ElementAccessServices, IndexerOverloadServices
 {
     ImmutableArray<MethodSymbol> MemberReceiverServices.ReceiverMethods(string name, TypeSymbol receiverType, Location location, bool isStatic)
     {
-        if (Compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
+        var compilation = Compilation;
+        if (compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
             FrameworkProjectionCatalog.TryGetStandard(receiverType, name, out _))
         {
-            var resolution = FrameworkProjectionCatalog.ResolveStandardMethods(Compilation, receiverType, name);
+            var resolution = FrameworkProjectionCatalog.ResolveStandardMethods(compilation, receiverType, name);
             foreach (var failure in resolution.Failures)
                 _diagnostics.ReportFrameworkProjectionUnavailable(failure.ProjectionId, failure.Reason, location);
             return resolution.Methods;
@@ -38,83 +39,40 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, ElementAc
 
         if (!Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
             Compilation.EnsureSourceTypeDeclarationsDeclared();
-        if (Compilation.GetSourceMemberLookupType(namedReceiverType) is not { } selectedReceiverType)
+        return PrepareSourceMember(namedReceiverType, memberName, includeBaseTypes: true);
+    }
+
+    private TypeSymbol PrepareSourceMember(NamedTypeSymbol receiver, string memberName, bool includeBaseTypes)
+    {
+        if (Compilation.GetSourceMemberLookupType(receiver) is not { } selected)
             return Compilation.ErrorTypeSymbol;
-        receiverType = namedReceiverType = selectedReceiverType;
 
-        var semanticModel = SemanticModel;
-        if (semanticModel is null)
-            return receiverType;
+        if (SemanticModel is not { } model)
+            return selected;
 
-        var result = receiverType;
-        for (NamedTypeSymbol? current = namedReceiverType; current is not null; current = current.BaseType)
+        var result = model.TryEnsureSourceTypeMemberSignatureDeclared(selected, memberName, out var ensured)
+            ? ensured : selected;
+        if (includeBaseTypes)
         {
-            if (!semanticModel.TryEnsureSourceTypeMemberSignatureDeclared(current, memberName, out var ensuredType))
-                continue;
-
-            if (SymbolEqualityComparer.Default.Equals(current, namedReceiverType))
-                result = ensuredType;
+            for (var current = selected.BaseType; current is not null; current = current.BaseType)
+                model.TryEnsureSourceTypeMemberSignatureDeclared(current, memberName, out _);
         }
 
         return result;
     }
 
-    private BoundExpression BindConstructorInvocation(
-        NamedTypeSymbol typeSymbol,
-        InvocationExpressionSyntax invocation,
-        SyntaxNode receiverSyntax,
-        BoundExpression? receiver = null)
-        => ConstructorBinding.Bind(this, typeSymbol, invocation, receiverSyntax, receiver);
-
-    ImmutableArray<MethodSymbol> ConstructorServices.Filter(ImmutableArray<MethodSymbol> methods, SeparatedSyntaxList<ArgumentSyntax> arguments) =>
-        FilterInvocationCandidatesForArgumentBinding(methods, arguments);
-
-    bool ConstructorServices.ValidateConstraints(NamedTypeSymbol type, Location location) =>
-        ValidateTypeArgumentConstraints(type, type.TypeArguments, _ => location);
-
-    TypeSymbol? ConstructorServices.Target(SyntaxNode call) =>
-        GetTargetType(call) is { TypeKind: not TypeKind.Error } target ? UnwrapTaskLikeTargetType(UnwrapAlias(target)) : null;
-
-    bool ConstructorServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
-        EnsureLambdaCompatible(parameter, lambda);
-
-    bool ConstructorServices.Accessible(MethodSymbol constructor, Location location) =>
-        EnsureMemberAccessible(constructor, location, "constructor");
-
-    void ConstructorServices.ReportUse(MethodSymbol constructor, Location location) => ReportMemberUseDiagnostics(constructor, location);
-
-    BoundExpression[] ConstructorServices.Convert(MethodSymbol constructor, BoundArgument[] arguments, SyntaxNode call) =>
-        ConvertArguments(constructor.Parameters, arguments, call);
-
-    BoundObjectInitializer ConstructorServices.Initialize(NamedTypeSymbol type, ObjectInitializerExpressionSyntax syntax) =>
-        BindObjectInitializer(type, syntax);
-
-    void ConstructorServices.ClearLambdas(InvocationExpressionSyntax invocation) => InitialLambdaBinding.ClearBody(this, invocation);
-
-    protected static MethodSymbol EnsureConstructedConstructor(MethodSymbol constructor, NamedTypeSymbol typeSymbol)
+    private ImmutableArray<PropertySymbol> GetAccessibleProperties(
+        ImmutableArray<PropertySymbol> properties,
+        Location location)
     {
-        if (constructor is null)
-            throw new ArgumentNullException(nameof(constructor));
-        if (typeSymbol is null)
-            throw new ArgumentNullException(nameof(typeSymbol));
-
-        if (constructor is SubstitutedMethodSymbol || constructor is ConstructedMethodSymbol)
-            return constructor;
-
-        if (typeSymbol is not ConstructedNamedTypeSymbol constructed)
-            return constructor;
-
-        if (constructed.ConstructedFrom is not NamedTypeSymbol originalDefinition)
-            return constructor;
-
-        if (constructor.ContainingType is not NamedTypeSymbol containingDefinition)
-            return constructor;
-
-        if (!SymbolEqualityComparer.Default.Equals(containingDefinition, originalDefinition))
-            return constructor;
-
-        return new SubstitutedMethodSymbol(constructor, constructed);
+        var visible = MemberCandidates.Accessible(this, properties);
+        if (!properties.IsDefaultOrEmpty && visible.IsEmpty)
+            EnsureMemberAccessible(properties[0], location, "property");
+        return visible;
     }
+
+    private BoundExpression BindMethodGroup(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods, Location location)
+        => BindAccessibleMethodGroup(receiver, MethodCandidates.Distinct(methods), location);
 
     // ============================
     // Conditional access helpers
@@ -339,35 +297,5 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, ElementAc
         var converted = ConvertInvocationArguments(chosen, arguments, receiver, syntax, syntax, out var extensionReceiver);
         ReportMemberUseDiagnostics(chosen, syntax.GetLocation());
         return new BoundInvocationExpression(chosen, converted, receiver: null, extensionReceiver);
-    }
-
-    private BoundExpression BindMemberBindingExpression(MemberBindingExpressionSyntax binding, bool allowEventAccess = false)
-        => ImplicitMemberBinding.Bind(this, binding, allowEventAccess);
-
-    private BoundExpression BindMemberBindingExpression(MemberBindingExpressionSyntax binding, TypeSymbol expectedType, bool allowEventAccess = false)
-        => ImplicitMemberBinding.Resolve(this, binding.Name.Identifier, binding.Name, expectedType, allowEventAccess);
-
-    private BoundExpression? TryBindDiscriminatedUnionCase(TypeSymbol? receiverType, string memberName, Location location)
-        => UnionCaseValueBinding.Lookup(this, receiverType, memberName, location);
-
-    private TypeSymbol UnwrapTaskLikeTargetType(TypeSymbol type)
-    {
-        if (type is null)
-            return Compilation.ErrorTypeSymbol;
-
-        // Normalize literals first.
-        type = type.UnwrapLiteralType() ?? type;
-
-        if (type is NamedTypeSymbol named && !named.TypeArguments.IsDefaultOrEmpty)
-        {
-            // Unwrap common task-like wrappers so target-typed members bind to the underlying value.
-            // This is important for constructs like `return .None` in an `async` method returning `Task<Optional<T>>`.
-            var ns = named.ContainingNamespace?.ToDisplayString(SymbolDisplayFormat.RavenErrorMessageFormat
-                .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces));
-            if (ns == "System.Threading.Tasks" && (named.Name == "Task" || named.Name == "ValueTask"))
-                return named.TypeArguments[0];
-        }
-
-        return type;
     }
 }

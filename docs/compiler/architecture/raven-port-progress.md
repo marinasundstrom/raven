@@ -16,6 +16,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member access, constructors and object initializers (2026-12-29)
+
+Four Raven partials connect the block binder to member and receiver
+lookup, target-typed leading dots, constructors and object initializers.
+Both implementations check the generic type name before formatting the
+namespace when unwrapping a task-like target.
+
+An initializer needs the nearest declaration. The old search prepared
+the entire remaining base chain for each candidate. Both binders now
+prepare one level at a time and stop at the first match. Ordinary member
+access still prepares inherited signatures. Both paths use the target's
+source member lookup type. Four shared tests query an inherited property
+and a closer declaration before or after diagnostics.
+
+The .NET 11 harness redirects 50 more block binder methods and getters.
+It also runs the Raven method group resolver in the same assembly as
+the Raven receiver, member, constructor, initializer and argument helpers.
+The temporary host uses a separate object field per binder to hold the
+Raven resolver across calls. The port itself retains a typed field.
+Call checks cover resolver binding, candidate filtering and the path
+into Raven argument binding. The harness still passes an explicit binder
+receiver and relies on C# for the semantic model and remaining services.
+
+The updated C# reference, hybrid and rebuilt hybrid matched the baseline
+by name on 2,272 focused, 82 adjacent and 7,709 parity cases each.
+The 16 initializer tests, including the four new cases, also passed in
+a separate fixture against the original seed and all three builds.
+These sets overlap. Both Raven assemblies passed IL verification.
+Each host compiled a neoCLR program that initializes a property inherited
+through two base classes. Its method call and property read printed 8
+and 6 on both the interpreter and JIT.
+
 ## Port invocation dispatch and method group services (2026-12-29)
 
 Five block binder partials now connect callee lookup, receiver selection,
