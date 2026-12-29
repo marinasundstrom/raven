@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal readonly record struct AnalyzerDiagnosticsResult(
+    val Diagnostics: ImmutableArray<Diagnostic>,
+    val Succeeded: bool
+)

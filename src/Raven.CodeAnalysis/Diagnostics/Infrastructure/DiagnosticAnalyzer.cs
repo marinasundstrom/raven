@@ -19,6 +19,8 @@ public abstract class DiagnosticAnalyzer
     private readonly List<SymbolActionRegistration> _symbolActions = new();
     private readonly List<SyntaxNodeActionRegistration> _syntaxNodeActions = new();
     private readonly List<OperationActionRegistration> _operationActions = new();
+    private ImmutableHashSet<SymbolKind> _symbolKinds = ImmutableHashSet<SymbolKind>.Empty;
+    private ImmutableHashSet<OperationKind> _operationKinds = ImmutableHashSet<OperationKind>.Empty;
     private bool _concurrentExecutionEnabled;
     private GeneratedCodeAnalysisFlags _generatedCodeAnalysis;
 
@@ -59,6 +61,8 @@ public abstract class DiagnosticAnalyzer
                     operationActions,
                     () => concurrentExecutionEnabled = true,
                     flags => generatedCodeAnalysis = flags));
+                _symbolKinds = symbolActions.SelectMany(static action => action.Kinds).ToImmutableHashSet();
+                _operationKinds = operationActions.SelectMany(static action => action.Kinds).ToImmutableHashSet();
                 _compilationActions.AddRange(compilationActions);
                 _syntaxTreeActions.AddRange(syntaxTreeActions);
                 _symbolActions.AddRange(symbolActions);
@@ -138,64 +142,38 @@ public abstract class DiagnosticAnalyzer
 
         var succeeded = true;
         var diagnostics = new List<Diagnostic>();
-        void ReportDiagnostic(Diagnostic diagnostic)
+        Action<Diagnostic> reportDiagnostic = diagnostic =>
         {
             if (ShouldReportDiagnostic(diagnostic, compilation))
                 diagnostics.Add(diagnostic);
-        }
-        var syntaxTrees = syntaxTree is null
-            ? compilation.SyntaxTrees
-            : [syntaxTree];
+        };
+        var syntaxTrees = syntaxTree is null ? compilation.SyntaxTrees : [syntaxTree];
 
+        var compilationContext = new CompilationAnalysisContext(compilation, syntaxTree, reportDiagnostic, cancellationToken);
         foreach (var action in _compilationActions)
         {
-            var compilationContext = new CompilationAnalysisContext(
-                compilation,
-                syntaxTree,
-                ReportDiagnostic,
-                cancellationToken);
-
-            try
-            {
-                action(compilationContext);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
+            if (!TryInvoke(action, compilationContext))
                 succeeded = false;
-                // Analyzer failures should not stop compilation.
-            }
         }
 
         foreach (var tree in syntaxTrees)
         {
             if (!ShouldAnalyzeTree(tree, compilation))
                 continue;
-            var treeContext = new SyntaxTreeAnalysisContext(tree, compilation, ReportDiagnostic, cancellationToken);
+            var treeContext = new SyntaxTreeAnalysisContext(tree, compilation, reportDiagnostic, cancellationToken);
             foreach (var action in _syntaxTreeActions)
             {
-                try
-                {
-                    action(treeContext);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
+                if (!TryInvoke(action, treeContext))
                     succeeded = false;
-                    // Analyzer failures should not stop compilation.
-                }
             }
 
+            if (_symbolActions.Count == 0 && _syntaxNodeActions.Count == 0 && _operationActions.Count == 0)
+                continue;
+
+            var model = compilation.GetSemanticModel(tree);
             if (_symbolActions.Count > 0)
             {
-                var symbolSemanticModel = compilation.GetSemanticModel(tree);
-                foreach (var symbol in AnalyzerSymbolEnumerator.EnumerateSymbols(tree, symbolSemanticModel, GetRegisteredSymbolKinds(), cancellationToken))
+                foreach (var symbol in AnalyzerSymbolEnumerator.EnumerateSymbols(tree, model, _symbolKinds, cancellationToken))
                 {
                     if (!ShouldAnalyzeSymbol(symbol))
                         continue;
@@ -205,67 +183,28 @@ public abstract class DiagnosticAnalyzer
                         if (!registration.Kinds.Contains(symbol.Kind))
                             continue;
 
-                        var symbolContext = new SymbolAnalysisContext(
-                            symbol,
-                            compilation,
-                            ReportDiagnostic,
-                            cancellationToken);
-
-                        try
-                        {
-                            registration.Action(symbolContext);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch
-                        {
+                        var context = new SymbolAnalysisContext(symbol, compilation, reportDiagnostic, cancellationToken);
+                        if (!TryInvoke(registration.Action, context))
                             succeeded = false;
-                            // Analyzer failures should not stop compilation.
-                        }
                     }
                 }
             }
 
-            SemanticModel? semanticModel = null;
-
             if (_syntaxNodeActions.Count > 0)
             {
-                var root = tree.GetRoot(cancellationToken);
-                semanticModel = compilation.GetSemanticModel(tree);
-
-                foreach (var node in root.DescendantNodesAndSelf())
+                foreach (var node in tree.GetRoot(cancellationToken).DescendantNodesAndSelf())
                 {
-                    if (!ShouldAnalyzeNode(node, semanticModel))
+                    if (!ShouldAnalyzeNode(node, model))
                         continue;
 
-                    for (var i = 0; i < _syntaxNodeActions.Count; i++)
+                    foreach (var registration in _syntaxNodeActions)
                     {
-                        var registration = _syntaxNodeActions[i];
                         if (!registration.Kinds.Contains(node.Kind))
                             continue;
 
-                        var nodeContext = new SyntaxNodeAnalysisContext(
-                            node,
-                            semanticModel,
-                            compilation,
-                            ReportDiagnostic,
-                            cancellationToken);
-
-                        try
-                        {
-                            registration.Action(nodeContext);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            throw;
-                        }
-                        catch
-                        {
+                        var context = new SyntaxNodeAnalysisContext(node, model, compilation, reportDiagnostic, cancellationToken);
+                        if (!TryInvoke(registration.Action, context))
                             succeeded = false;
-                            // Analyzer failures should not stop compilation.
-                        }
                     }
                 }
             }
@@ -273,14 +212,9 @@ public abstract class DiagnosticAnalyzer
             if (_operationActions.Count == 0)
                 continue;
 
-            semanticModel ??= compilation.GetSemanticModel(tree);
-            foreach (var operation in AnalyzerOperationEnumerator.EnumerateOperations(
-                         tree,
-                         semanticModel,
-                         GetRegisteredOperationKinds(),
-                         cancellationToken))
+            foreach (var operation in AnalyzerOperationEnumerator.EnumerateOperations(tree, model, _operationKinds, cancellationToken))
             {
-                if (!ShouldAnalyzeNode(operation.Syntax, semanticModel))
+                if (!ShouldAnalyzeNode(operation.Syntax, model))
                     continue;
 
                 foreach (var registration in _operationActions)
@@ -288,44 +222,30 @@ public abstract class DiagnosticAnalyzer
                     if (!registration.Kinds.Contains(operation.Kind))
                         continue;
 
-                    var operationContext = new OperationAnalysisContext(
-                        operation,
-                        semanticModel,
-                        compilation,
-                        ReportDiagnostic,
-                        cancellationToken);
-
-                    try
-                    {
-                        registration.Action(operationContext);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch
-                    {
+                    var context = new OperationAnalysisContext(operation, model, compilation, reportDiagnostic, cancellationToken);
+                    if (!TryInvoke(registration.Action, context))
                         succeeded = false;
-                        // Analyzer failures should not stop compilation.
-                    }
                 }
             }
         }
 
         return new AnalyzerDiagnosticsResult(
             diagnostics.Select(diagnostic => AnalyzerDiagnosticProperties.WithAnalyzerOrigin(diagnostic, this))
-                .OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray(),
+                .Order(DiagnosticComparer.Instance).ToImmutableArray(),
             succeeded);
+    }
 
-        ImmutableHashSet<SymbolKind> GetRegisteredSymbolKinds()
-            => _symbolActions
-                .SelectMany(static action => action.Kinds)
-                .ToImmutableHashSet();
-
-        ImmutableHashSet<OperationKind> GetRegisteredOperationKinds()
-            => _operationActions
-                .SelectMany(static action => action.Kinds)
-                .ToImmutableHashSet();
+    private static bool TryInvoke<T>(Action<T> action, T context)
+    {
+        try
+        {
+            action(context);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private static bool IsWithinGeneratedSymbol(SyntaxNode node, SemanticModel semanticModel)

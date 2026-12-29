@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+
+internal static class AnalyzerDiagnosticProperties {
+    const AnalyzerName: string = "Raven.AnalyzerName"
+
+    static func WithAnalyzerOrigin(diagnostic: Diagnostic, analyzer: DiagnosticAnalyzer) -> Diagnostic {
+        let type = analyzer.GetType()
+        return Diagnostic(diagnostic.Descriptor, diagnostic.Location, diagnostic.GetMessageArgs(),
+            diagnostic.Severity, diagnostic.IsSuppressed,
+            diagnostic.Properties.SetItem(AnalyzerName, type.FullName ?? type.Name))
+    }
+}

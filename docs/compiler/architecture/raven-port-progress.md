@@ -17,6 +17,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run diagnostic analyzers in Raven (2026-12-29)
+
+Ported DiagnosticAnalyzer, its execution result and diagnostic origin tagging.
+Both implementations build symbol and operation kind sets at initialization,
+reuse a single reporting delegate per run and fetch one semantic model for
+the tree's semantic callbacks. Callback failures leave subsequent actions
+enabled and cancellation still escapes.
+
+Ten shared cases exercise initialization retries and concurrent publication,
+all five callback kinds across two trees and a selected tree, diagnostic
+ordering and origin, generated members and all four generated-tree flag
+combinations. All 7,758 C# cases matched the .NET 11 Raven run, which also
+passed 64 additional cases. All 47 adjacent C# workspace tests matched
+baseline. The Raven-built compiler emitted the registration and execution
+files together as a friend assembly against the existing library. ILVerify
+passed. Whole-library rebuild and native neoCLR execution remain untested
+for this slice.
+
 ## Port analyzer registration and callback contexts (2026-12-29)
 
 Ported the five callback contexts, registration API, action records, scope,
