@@ -13,6 +13,26 @@ public class ControlFlowExpressionTests : CompilationTestBase
 {
     [Theory]
     [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnresolvedCall_ReportsDiagnosticsAndRejectsEmit(bool queryFlowFirst)
+    {
+        var (compilation, tree) = CreateCompilation("func Main() { missing() }");
+        if (queryFlowFirst)
+        {
+            var body = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
+            Assert.True(compilation.GetSemanticModel(tree).AnalyzeControlFlow(body).EndPointIsReachable);
+        }
+
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV0103");
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == "RAV0103");
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData(true)]
     [InlineData(false)]
     public void ForwardGotoReachesLabelWithoutReopeningSkippedStatements(bool diagnosticsFirst)

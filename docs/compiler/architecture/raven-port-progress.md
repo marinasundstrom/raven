@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share control flow and conversion coverage (2026-12-30)
+
+Both parity projects include all 58 files in Semantics/Flow and Semantics/Conversions exactly once, adding 40 files. Moved unresolved-call diagnostics and emit rejection to the shared flow fixture. The neoCLR fixture checks recognition of the runtime Panic function and excludes lookalikes.
+
+On .NET 11 the original suite and standalone Raven library from `6e8be086a` matched on 748 cases. Both reran the 24 cases in the two reclassified classes. The C# parity host matched the resulting 724 unchanged and 24 rerun cases. Separate target filters on Raven selected and passed exactly two shared and seven neoCLR cases across the two moved or renamed methods. The latter use a metadata fixture without invoking a native runtime.
+
 ## Share the entire symbol test directory (2026-12-30)
 
 Both parity projects resolve the same 218 tracked symbol files once each. Replaced 172 explicit links with one directory include and matched the original project's NSubstitute dependency. Six Result metadata tests initially failed in both parity hosts because a fixed parent count located Raven.Core outside the source tree. Symbol and macro fixtures now share a Raven.sln lookup. Symbol display tests reuse the existing Raven.Core reference instead of probing an old net10.0 build.

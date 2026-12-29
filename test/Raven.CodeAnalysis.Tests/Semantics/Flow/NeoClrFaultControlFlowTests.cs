@@ -3,27 +3,9 @@ using Raven.CodeAnalysis.Tests;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
+[Trait("Target", "NeoCLR")]
 public sealed class NeoClrFaultControlFlowTests : CompilationTestBase
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void UnresolvedCall_ReportsDiagnosticsAndRejectsEmit(bool queryFlowFirst)
-    {
-        var (compilation, tree) = CreateCompilation("func Main() { missing() }");
-        if (queryFlowFirst)
-        {
-            var body = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().Single();
-            Assert.True(compilation.GetSemanticModel(tree).AnalyzeControlFlow(body).EndPointIsReachable);
-        }
-
-        Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Id == "RAV0103");
-        using var output = new MemoryStream();
-        var result = compilation.Emit(output);
-        Assert.False(result.Success);
-        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Id == "RAV0103");
-    }
-
     [Theory]
     [InlineData("NeoCLR.CoreProbe", true, "System.Panic", true, "System.Runtime.CompilerServices")]
     [InlineData("NeoCLR.CoreProbe", true, "Panic", true, "System.Runtime.CompilerServices")]
@@ -32,7 +14,7 @@ public sealed class NeoClrFaultControlFlowTests : CompilationTestBase
     [InlineData("OrdinaryLibrary", true, "System.Panic", false, "System.Runtime.CompilerServices")]
     [InlineData("NeoCLR.CoreProbe", false, "System.ArbitraryContainer.Panic", false, "System.Runtime.CompilerServices")]
     [InlineData("NeoCLR.CoreProbe", true, "System.Panic", false, "Custom.CompilerServices")]
-    public void FailCall_OnlyRuntimeNamespaceFunctionTerminates(
+    public void NeoClrPanic_OnlyRuntimeNamespaceFunctionTerminates(
         string assemblyName, bool namespaceMember, string call, bool terminates, string attributeNamespace)
     {
         var directory = Path.Combine(Path.GetTempPath(), "raven-fault-" + Guid.NewGuid().ToString("N"));
