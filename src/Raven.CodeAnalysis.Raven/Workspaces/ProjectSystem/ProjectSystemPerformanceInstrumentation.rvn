@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.*
+import System.Threading.*
+
+public class ProjectSystemPerformanceInstrumentation {
+    private field _evaluationRequests: long
+
+    private field _evaluations: long
+
+    private field _evaluationCacheHits: long
+
+    private field _evaluationCacheInvalidations: long
+
+    private field _evaluationFailures: long
+
+    private field _evaluationElapsedTicks: long
+
+    func CaptureSnapshot() -> ProjectSystemPerformanceSnapshot =>
+        ProjectSystemPerformanceSnapshot(
+            Interlocked.Read(ref _evaluationRequests),
+            Interlocked.Read(ref _evaluations),
+            Interlocked.Read(ref _evaluationCacheHits),
+            Interlocked.Read(ref _evaluationCacheInvalidations),
+            Interlocked.Read(ref _evaluationFailures),
+            TimeSpan.FromSeconds((double)Interlocked.Read(ref _evaluationElapsedTicks) / Stopwatch.Frequency))
+
+    internal func RecordEvaluationRequest() {
+        Interlocked.Increment(ref _evaluationRequests)
+    }
+
+    internal func RecordEvaluation(elapsedTicks: long) {
+        Interlocked.Increment(ref _evaluations)
+        Interlocked.Add(ref _evaluationElapsedTicks, elapsedTicks)
+    }
+
+    internal func RecordEvaluationCacheHit() {
+        Interlocked.Increment(ref _evaluationCacheHits)
+    }
+
+    internal func RecordEvaluationCacheInvalidation() {
+        Interlocked.Increment(ref _evaluationCacheInvalidations)
+    }
+
+    internal func RecordEvaluationFailure() {
+        Interlocked.Increment(ref _evaluationFailures)
+    }
+}
+
+public readonly record struct ProjectSystemPerformanceSnapshot(
+    EvaluationRequests: long,
+    Evaluations: long,
+    EvaluationCacheHits: long,
+    EvaluationCacheInvalidations: long,
+    EvaluationFailures: long,
+    EvaluationElapsed: TimeSpan)

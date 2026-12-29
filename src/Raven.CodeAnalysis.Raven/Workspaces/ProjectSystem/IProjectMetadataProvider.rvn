@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+/// Host adapter for a project that explicitly selects a metadata format.
+public interface IProjectMetadataProvider {
+    val MetadataFormat: string { get; }
+
+    func GetInputPaths(projectFilePath: string, properties: IReadOnlyDictionary<string, string>) -> IReadOnlyList<string> => []
+
+    func GetOutputPath(projectFilePath: string, assemblyName: string) -> string =>
+        throw NotSupportedException("This metadata provider does not support project references.")
+
+    func ValidateProjectArtifact(path: string, assemblyName: string) {}
+
+    /// Load absolute references and configure semantic options without substituting a different format.
+    func Load(projectFilePath: string, assemblyName: string, options: CompilationOptions,
+        properties: IReadOnlyDictionary<string, string>, referencePaths: IReadOnlyList<string>) -> ProjectMetadataConfiguration
+}
+
+public record class ProjectMetadataConfiguration(Options: CompilationOptions, References: ImmutableArray<MetadataReference>)

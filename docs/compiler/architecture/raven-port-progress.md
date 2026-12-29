@@ -17,6 +17,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port project metadata contracts and evaluation counters (2026-12-29)
+
+Ported IProjectMetadataProvider, ProjectMetadataConfiguration, reference
+items, load mode and project system performance instrumentation. C# test
+providers use the default interface methods and override target-owned
+artifact selection and validation. The tests exercise the .NET host
+contract. They do not execute the neoCLR adapter or native runtime.
+
+Four shared cases and ten adjacent C# project evaluation and inclusion
+tests passed. The .NET 11 component built by `6bfaa20f4` passed ILVerify.
+All 8,205 C# cases matched the Raven run plus 64 Raven-specific tests.
+
 ## Port project source conventions and parsing (2026-12-29)
 
 SyntaxTreeProvider uses the existing Raven file extension helper and

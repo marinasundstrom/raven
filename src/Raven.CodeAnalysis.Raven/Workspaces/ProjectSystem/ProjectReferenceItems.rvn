@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis
+
+public enum ProjectReferenceLoadMode {
+    Source,
+    Metadata
+}
+
+internal record class PackageReferenceInfo(Id: string, Version: string)
+
+internal record class FrameworkReferenceInfo(Name: string)
