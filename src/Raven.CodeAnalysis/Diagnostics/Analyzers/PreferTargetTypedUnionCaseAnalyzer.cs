@@ -56,15 +56,16 @@ public sealed class PreferTargetTypedUnionCaseAnalyzer : DiagnosticAnalyzer
     {
         suggestion = default;
 
-        if (localDeclaration.Declaration.Declarators.Count != 1)
+        var declarators = localDeclaration.Declaration.Declarators;
+        if (declarators.Count != 1)
             return false;
 
-        var declarator = localDeclaration.Declaration.Declarators[0];
+        var declarator = declarators[0];
         if (declarator.TypeAnnotation is not null || declarator.Initializer is null)
             return false;
 
         var initializer = declarator.Initializer.Value;
-        if (!TryGetUnionCaseAccess(initializer, out var access))
+        if (UnionCaseAccess.GetMember(initializer) is not { } member)
             return false;
 
         if (semanticModel.GetDeclaredSymbol(declarator) is not LocalSymbol local)
@@ -74,7 +75,7 @@ public sealed class PreferTargetTypedUnionCaseAnalyzer : DiagnosticAnalyzer
         if (localType is null || localType.TypeKind == TypeKind.Error)
             return false;
 
-        var qualifiedType = semanticModel.GetTypeInfo(access.MemberAccess.Expression).Type;
+        var qualifiedType = semanticModel.GetTypeInfo(member.Expression).Type;
         if (qualifiedType is null || qualifiedType.TypeKind == TypeKind.Error)
             return false;
 
@@ -89,21 +90,14 @@ public sealed class PreferTargetTypedUnionCaseAnalyzer : DiagnosticAnalyzer
         if (!SymbolEqualityComparer.Default.Equals(inferredCase.Union, union))
             return false;
 
-        var caseName = access.MemberAccess.Name switch
-        {
-            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-            GenericNameSyntax generic => generic.Identifier.ValueText,
-            _ => access.MemberAccess.Name.ToString()
-        };
-
-        if (!union.Variants.Any(c => string.Equals(c.Name, caseName, StringComparison.Ordinal)))
+        if (!UnionCaseAccess.IsCase(union, member))
             return false;
 
         var typeText = qualifiedType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
         var inferredCaseTypeText = localType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
         var bindingKeyword = localDeclaration.Declaration.BindingKeyword.Text;
         var identifierText = declarator.Identifier.Text;
-        var rewritten = $"{bindingKeyword} {identifierText}: {typeText} = {access.TargetTypedExpressionText}";
+        var rewritten = $"{bindingKeyword} {identifierText}: {typeText} = {UnionCaseAccess.Rewrite(initializer, member)}";
 
         if (localDeclaration.TerminatorToken.Kind == SyntaxKind.SemicolonToken)
             rewritten += localDeclaration.TerminatorToken.Text;
@@ -112,29 +106,8 @@ public sealed class PreferTargetTypedUnionCaseAnalyzer : DiagnosticAnalyzer
         if (string.Equals(original, rewritten, StringComparison.Ordinal))
             return false;
 
-        suggestion = new Suggestion(access.MemberAccess.Expression.GetLocation(), original, rewritten, inferredCaseTypeText, typeText);
+        suggestion = new Suggestion(member.Expression.GetLocation(), original, rewritten, inferredCaseTypeText, typeText);
         return true;
-    }
-
-    private static bool TryGetUnionCaseAccess(ExpressionSyntax initializer, out UnionCaseAccess access)
-    {
-        access = default;
-
-        if (initializer is InvocationExpressionSyntax invocation &&
-            invocation.Expression is MemberAccessExpressionSyntax invocationMember)
-        {
-            var targetTyped = "." + invocationMember.Name + invocation.ArgumentList;
-            access = new UnionCaseAccess(invocationMember, targetTyped);
-            return true;
-        }
-
-        if (initializer is MemberAccessExpressionSyntax memberAccess)
-        {
-            access = new UnionCaseAccess(memberAccess, "." + memberAccess.Name);
-            return true;
-        }
-
-        return false;
     }
 
     internal readonly record struct Suggestion(
@@ -143,8 +116,4 @@ public sealed class PreferTargetTypedUnionCaseAnalyzer : DiagnosticAnalyzer
         string RewrittenStatementText,
         string InferredCaseTypeText,
         string UnionTypeText);
-
-    private readonly record struct UnionCaseAccess(
-        MemberAccessExpressionSyntax MemberAccess,
-        string TargetTypedExpressionText);
 }

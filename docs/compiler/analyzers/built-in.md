@@ -34,6 +34,12 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+When suggestions are enabled, `RAV9010` and `RAV9011` check the declared
+cases of the union before proposing a shorter form. For example, a local
+with type `Shape` can use `.Circle(2)` for the case `Shape.Circle(2)`.
+A static factory such as `Shape.Create()` is left alone, even when it
+returns `Shape`.
+
 The unused import check (`RAV9031`) considers wildcard namespace imports
 in the compilation unit and each namespace. Calls through an extension
 receiver count as uses of its declaring namespace. For example, on .NET

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RAV9011` suggesting target-typed union case syntax for static
+  factory methods and missing members.
+
 - Fixed `RAV9031` for namespace imports used by extension calls and for
   unused imports of namespaces defined in other source files.
 

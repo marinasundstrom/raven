@@ -17,6 +17,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port target-typed union case suggestions (2026-12-29)
+
+Both suggestion analyzers now share case access and formatting. RAV9011
+checks variant membership before suggesting a rewrite. Three new cases
+reproduced incorrect suggestions on the C# baseline for static factories
+and unresolved names. Invocation analysis now defers method lookup until
+it finds a potential case argument, and builds replacement text only
+after checking the target.
+
+All 15 shared cases passed, including named arguments, disabled suggestions,
+case payloads and the exact diagnostic rewrite properties. The 12 existing
+C# analyzer and code fix cases stayed green. The .NET 11 compiler self-built
+at `8ad3f560b` compiled the component, which passed ILVerify. All 8,047
+C# cases matched the Raven run, plus 64 Raven-specific cases. This slice
+follows the `6bfaa20f4` snapshot.
+
 ## Port unused namespace imports (2026-12-29)
 
 RAV9031 incorrectly flagged extension calls such as `xs.Count()` and
