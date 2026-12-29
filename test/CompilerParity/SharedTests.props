@@ -26,6 +26,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/DuLinqPreferenceContractTests.cs" Link="Diagnostics/DuLinqPreferenceContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/BodyStyleContractTests.cs" Link="Diagnostics/BodyStyleContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/RedundantAccessorContractTests.cs" Link="Diagnostics/RedundantAccessorContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnsafeUnwrapContractTests.cs" Link="Diagnostics/UnsafeUnwrapContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/AnalyzerExecutionOptionsTests.cs" Link="AnalyzerExecutionOptionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Scripting/SubmissionDeclarationTests.cs" Link="Semantics/Scripting/SubmissionDeclarationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Scripting/SubmissionStateTests.cs" Link="Semantics/Scripting/SubmissionStateTests.cs" />

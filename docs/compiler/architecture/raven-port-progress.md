@@ -17,6 +17,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port unsafe extraction analysis (2026-12-29)
+
+Two new tests reproduced RAV9037 on unrelated nested types in the
+`System` namespace. Both implementations now require a top-level receiver
+definition, resolve the method receiver once and look up the failure case
+only for results. The fixed method names use a pattern instead of a set.
+
+All 18 new shared cases passed, including instance and extension methods,
+chained extraction, nullable suppression and legacy `Error` cases. The
+eight existing C# analyzer and operation-query tests stayed green. On
+.NET 11 the compiler self-built at `8ad3f560b` compiled the analyzer
+component, which passed ILVerify. All 7,971 C# cases matched the Raven
+run, which also passed 64 Raven-specific cases.
+
 ## Preserve comments when removing redundant accessors (2026-12-29)
 
 Ported RAV9020. The original C# analyzer offered deletion in three new

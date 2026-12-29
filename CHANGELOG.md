@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed false `RAV9037` warnings on extraction methods belonging to nested
+  types such as `System.Box.Optional<T>` and `System.Box.Result<T, E>`.
+
 - Fixed `RAV9020` and the redundant accessor refactoring so removing a
   property or indexer accessor list no longer discards comments inside it.
 

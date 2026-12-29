@@ -11,6 +11,12 @@ valid meaning or cannot be emitted. An analyzer warning means Raven understands
 the program but has identified a convention, likely mistake, or maintainability
 concern.
 
+The unsafe extraction rule (`RAV9037`) recognizes the top-level types
+`System.Optional<T>` and `System.Result<T, E>`. It checks partial extraction
+methods and postfix `!` when it unwraps a carrier. Nullable suppression,
+safe fallback methods and nested types with matching names are excluded.
+The warning names the actual failure case, including legacy `Error`.
+
 The redundant accessor rule (`RAV9020`) suggests removing a plain getter
 on a `val` property or indexer, or a plain getter and setter on a `var`
 declaration. The fix deletes the entire accessor list. Comments inside its

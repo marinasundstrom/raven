@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class UnsafeUnwrapAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9037"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Unsafe Optional or Result extraction",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Extraction with '{0}' can fail when {1} is {2}. Handle {3} explicitly.",
+        category: "ErrorHandling",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override val SupportedDiagnostics: ImmutableArray<DiagnosticDescriptor> => [Descriptor]
+
+    override func Initialize(context: AnalysisContext) {
+        context.RegisterOperationAction(AnalyzeInvocation, OperationKind.Invocation)
+        context.RegisterSyntaxNodeAction(AnalyzeCarrierUnwrap, SyntaxKind.SuppressNullableWarningExpression)
+    }
+
+    private static func AnalyzeCarrierUnwrap(context: SyntaxNodeAnalysisContext) {
+        let expression: PostfixOperatorExpressionSyntax = context.Node else {
+            return
+        }
+        let receiver: NamedTypeSymbol = context.SemanticModel.GetTypeInfo(expression.Expression).Type else {
+            return
+        }
+        if receiver.IsNullable {
+            return
+        }
+
+        let kind = GetReceiverKind(receiver)
+        if kind == ReceiverKind.None || context.SemanticModel.GetOperation(expression)?.Kind != OperationKind.BlockExpression {
+            return
+        }
+
+        context.ReportDiagnostic(CreateDiagnostic(expression.OperatorToken.GetLocation(), "!", receiver, kind))
+    }
+
+    private static func AnalyzeInvocation(context: OperationAnalysisContext) {
+        let invocation: InvocationOperation = context.Operation else {
+            return
+        }
+        let method = invocation.TargetMethod
+        let name = method.Name
+        if name is not ("Expect" or "Unwrap" or "UnwrapError" or "UnwrapOrThrow") {
+            return
+        }
+        let receiver: NamedTypeSymbol = GetReceiver(method) else {
+            return
+        }
+        let kind = GetReceiverKind(receiver)
+        if kind == ReceiverKind.None {
+            return
+        }
+
+        let location = match invocation.Syntax {
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } => access.Name.GetLocation()
+            InvocationExpressionSyntax call => call.Expression.GetLocation()
+            SyntaxNode syntax => syntax.GetLocation()
+        }
+        context.ReportDiagnostic(CreateDiagnostic(location, name, receiver, kind))
+    }
+
+    private static func GetReceiver(method: MethodSymbol) -> TypeSymbol? {
+        if !method.IsStatic {
+            return method.ContainingType
+        }
+        if !method.IsExtensionMethod {
+            return null
+        }
+
+        let parameters = method.Parameters
+        return if parameters.Length == 0 { null } else { parameters[0].Type }
+    }
+
+    private static func GetReceiverKind(receiver: NamedTypeSymbol) -> ReceiverKind {
+        let definition = (receiver.OriginalDefinition as NamedTypeSymbol) ?? receiver
+        let kind = match (definition.Name, definition.Arity) {
+            (OptionalFacts.TypeName, 1) => ReceiverKind.Optional
+            ("Result", 2) => ReceiverKind.Result
+            _ => ReceiverKind.None
+        }
+        if kind == ReceiverKind.None || definition.ContainingType is not null ||
+            definition.ContainingNamespace?.ToMetadataName() != "System" {
+            return ReceiverKind.None
+        }
+
+        return kind
+    }
+
+    private static func CreateDiagnostic(location: Location, name: string, receiver: NamedTypeSymbol, kind: ReceiverKind) -> Diagnostic {
+        if kind == ReceiverKind.Optional {
+            return Diagnostic.Create(Descriptor, location, name, kind, OptionalFacts.NoneCaseName, "Some and None")
+        }
+
+        ResultFacts.TryFindFailureCaseType(receiver, out let failureType)
+        let failure = failureType?.Name ?? ResultFacts.FailureCaseName
+        let state = if name == "UnwrapError" { ResultFacts.OkCaseName } else { failure }
+        return Diagnostic.Create(Descriptor, location, name, kind, state, "${ResultFacts.OkCaseName} and ${failure}")
+    }
+
+    private enum ReceiverKind {
+        None,
+        Optional,
+        Result,
+    }
+}

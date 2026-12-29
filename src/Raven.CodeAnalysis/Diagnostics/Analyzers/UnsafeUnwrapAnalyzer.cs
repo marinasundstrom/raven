@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Operations;
@@ -11,14 +9,6 @@ namespace Raven.CodeAnalysis.Diagnostics;
 public sealed class UnsafeUnwrapAnalyzer : DiagnosticAnalyzer
 {
     public const string DiagnosticId = "RAV9037";
-
-    private static readonly HashSet<string> UnsafeMethodNames = new(StringComparer.Ordinal)
-    {
-        "Expect",
-        "Unwrap",
-        "UnwrapError",
-        "UnwrapOrThrow",
-    };
 
     private static readonly DiagnosticDescriptor Descriptor = DiagnosticDescriptor.Create(
         id: DiagnosticId,
@@ -40,94 +30,76 @@ public sealed class UnsafeUnwrapAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeCarrierUnwrap(SyntaxNodeAnalysisContext context)
     {
         var expression = (PostfixOperatorExpressionSyntax)context.Node;
-        var operandType = context.SemanticModel.GetTypeInfo(expression.Expression).Type;
-        if (operandType is null || operandType.IsNullable ||
-            !TryGetReceiverKind(operandType, out var receiverKind) ||
-            context.SemanticModel.GetOperation(expression)?.Kind != OperationKind.BlockExpression)
-        {
+        if (context.SemanticModel.GetTypeInfo(expression.Expression).Type is not NamedTypeSymbol receiver || receiver.IsNullable)
             return;
-        }
 
-        var failureCase = operandType is NamedTypeSymbol named && ResultFacts.TryFindFailureCaseType(named, out var failureType)
-            ? failureType.Name : ResultFacts.FailureCaseName;
-        context.ReportDiagnostic(Diagnostic.Create(
-            Descriptor,
-            expression.OperatorToken.GetLocation(),
-            "!",
-            receiverKind,
-            GetThrowingState("!", receiverKind, failureCase),
-            receiverKind == ReceiverKind.Optional ? "Some and None" : $"{ResultFacts.OkCaseName} and {failureCase}"));
+        var kind = GetReceiverKind(receiver);
+        if (kind == ReceiverKind.None || context.SemanticModel.GetOperation(expression)?.Kind != OperationKind.BlockExpression)
+            return;
+
+        context.ReportDiagnostic(CreateDiagnostic(expression.OperatorToken.GetLocation(), "!", receiver, kind));
     }
 
     private static void AnalyzeInvocation(OperationAnalysisContext context)
     {
-        if (context.Operation is not InvocationOperation invocation ||
-            !UnsafeMethodNames.Contains(invocation.TargetMethod.Name) ||
-            !TryGetReceiverKind(invocation.TargetMethod, out var receiverKind))
-        {
+        if (context.Operation is not InvocationOperation invocation)
             return;
-        }
+
+        var method = invocation.TargetMethod;
+        var name = method.Name;
+        if (name is not ("Expect" or "Unwrap" or "UnwrapError" or "UnwrapOrThrow") ||
+            GetReceiver(method) is not NamedTypeSymbol receiver)
+            return;
+
+        var kind = GetReceiverKind(receiver);
+        if (kind == ReceiverKind.None)
+            return;
 
         var location = invocation.Syntax switch
         {
-            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax memberAccess }
-                => memberAccess.Name.GetLocation(),
-            InvocationExpressionSyntax invocationSyntax => invocationSyntax.Expression.GetLocation(),
-            _ => invocation.Syntax.GetLocation(),
+            InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } => access.Name.GetLocation(),
+            InvocationExpressionSyntax call => call.Expression.GetLocation(),
+            var syntax => syntax.GetLocation(),
         };
-
-        var receiverType = invocation.TargetMethod.IsExtensionMethod && invocation.TargetMethod.Parameters.Length > 0
-            ? invocation.TargetMethod.Parameters[0].Type : invocation.TargetMethod.ContainingType;
-        var failureCase = receiverType is NamedTypeSymbol named && ResultFacts.TryFindFailureCaseType(named, out var failureType)
-            ? failureType.Name : ResultFacts.FailureCaseName;
-
-        context.ReportDiagnostic(Diagnostic.Create(
-            Descriptor,
-            location,
-            invocation.TargetMethod.Name,
-            receiverKind,
-            GetThrowingState(invocation.TargetMethod.Name, receiverKind, failureCase),
-            receiverKind == ReceiverKind.Optional ? "Some and None" : $"{ResultFacts.OkCaseName} and {failureCase}"));
+        context.ReportDiagnostic(CreateDiagnostic(location, name, receiver, kind));
     }
 
-    private static string GetThrowingState(string methodName, ReceiverKind receiverKind, string failureCase)
-        => receiverKind == ReceiverKind.Result && methodName == "UnwrapError" ? ResultFacts.OkCaseName :
-            receiverKind == ReceiverKind.Optional ? OptionalFacts.NoneCaseName : failureCase;
-
-    private static bool TryGetReceiverKind(MethodSymbol method, out ReceiverKind receiverKind)
+    private static TypeSymbol? GetReceiver(MethodSymbol method)
     {
         if (!method.IsStatic)
-            return TryGetReceiverKind(method.ContainingType, out receiverKind);
+            return method.ContainingType;
+        if (!method.IsExtensionMethod)
+            return null;
 
-        if (method.IsExtensionMethod && method.Parameters.Length > 0)
-            return TryGetReceiverKind(method.Parameters[0].Type, out receiverKind);
-
-        receiverKind = ReceiverKind.None;
-        return false;
+        var parameters = method.Parameters;
+        return parameters.Length == 0 ? null : parameters[0].Type;
     }
 
-    private static bool TryGetReceiverKind(TypeSymbol? type, out ReceiverKind receiverKind)
+    private static ReceiverKind GetReceiverKind(NamedTypeSymbol receiver)
     {
-        if (type is not NamedTypeSymbol namedType)
-        {
-            receiverKind = ReceiverKind.None;
-            return false;
-        }
-
-        var definition = namedType.OriginalDefinition as NamedTypeSymbol ?? namedType;
-        if (!string.Equals(definition.ContainingNamespace?.ToMetadataName(), "System", StringComparison.Ordinal))
-        {
-            receiverKind = ReceiverKind.None;
-            return false;
-        }
-
-        receiverKind = (definition.Name, definition.Arity) switch
+        var definition = receiver.OriginalDefinition as NamedTypeSymbol ?? receiver;
+        var kind = (definition.Name, definition.Arity) switch
         {
             (OptionalFacts.TypeName, 1) => ReceiverKind.Optional,
             ("Result", 2) => ReceiverKind.Result,
             _ => ReceiverKind.None,
         };
-        return receiverKind != ReceiverKind.None;
+        if (kind == ReceiverKind.None || definition.ContainingType is not null ||
+            definition.ContainingNamespace?.ToMetadataName() != "System")
+            return ReceiverKind.None;
+
+        return kind;
+    }
+
+    private static Diagnostic CreateDiagnostic(Location location, string name, NamedTypeSymbol receiver, ReceiverKind kind)
+    {
+        if (kind == ReceiverKind.Optional)
+            return Diagnostic.Create(Descriptor, location, name, kind, OptionalFacts.NoneCaseName, "Some and None");
+
+        var failure = ResultFacts.TryFindFailureCaseType(receiver, out var failureType)
+            ? failureType.Name : ResultFacts.FailureCaseName;
+        var state = name == "UnwrapError" ? ResultFacts.OkCaseName : failure;
+        return Diagnostic.Create(Descriptor, location, name, kind, state, $"{ResultFacts.OkCaseName} and {failure}");
     }
 
     private enum ReceiverKind
