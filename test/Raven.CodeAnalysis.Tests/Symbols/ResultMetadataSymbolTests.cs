@@ -354,8 +354,7 @@ class Container {
 
     private static (MetadataReference Reference, string Path) CreateRavenCoreResultReference()
     {
-        var coreDirectory = Path.GetFullPath(Path.Combine(
-            "..", "..", "..", "..", "..", "src", "Raven.Core"));
+        var coreDirectory = Path.Combine(TestRepository.Root, "src", "Raven.Core");
         var errorTree = SyntaxTree.ParseText(File.ReadAllText(Path.Combine(coreDirectory, "Error.rvn")));
         var propagationTree = SyntaxTree.ParseText(File.ReadAllText(Path.Combine(coreDirectory, "Propagation.rvn")));
         var optionTree = SyntaxTree.ParseText(File.ReadAllText(Path.Combine(coreDirectory, "Optional.rvn")));

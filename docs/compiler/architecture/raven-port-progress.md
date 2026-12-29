@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share the entire symbol test directory (2026-12-30)
+
+Both parity projects resolve the same 218 tracked symbol files once each. Replaced 172 explicit links with one directory include and matched the original project's NSubstitute dependency. Six Result metadata tests initially failed in both parity hosts because a fixed parent count located Raven.Core outside the source tree. Symbol and macro fixtures now share a Raven.sln lookup. Symbol display tests reuse the existing Raven.Core reference instead of probing an old net10.0 build.
+
+On .NET 11 the original suite, C# parity project and standalone Raven library from `6e8be086a` passed the same 361 cases by name and multiplicity. These cover the 342 cases from the 46 newly shared symbol files and 19 adjacent macro cases. This focused run does not requalify the whole library or native neoCLR execution.
+
 ## Token widths and whitespace preservation (2026-12-30)
 
 Replaced the commented tokenizer scaffold with five token width and trivia cases and three nested block round trips covering blank lines and line endings. On .NET 11 the original suite, C# parity host and standalone Raven library from `6e8be086a` passed the same 1,973 syntax cases, including all eight additions.

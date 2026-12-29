@@ -1,4 +1,3 @@
-using System.IO;
 using System.Linq;
 
 using Raven.CodeAnalysis;
@@ -196,9 +195,7 @@ class Sample {
     [Fact]
     public void TypeDisplay_ConstructedMetadataGenericUsesTypeArguments()
     {
-        var references = GetMetadataReferences()
-            .Concat([MetadataReference.CreateFromFile(GetRavenCorePath())])
-            .ToArray();
+        var references = TestMetadataReferences.DefaultWithRavenCore;
         var compilation = CreateCompilation(references: references);
         var optionDefinition = Assert.IsAssignableFrom<NamedTypeSymbol>(
             compilation.GetTypeByMetadataName("System.Optional`1"));
@@ -220,9 +217,7 @@ class Sample {
 }
 """;
 
-        var references = GetMetadataReferences()
-            .Concat([MetadataReference.CreateFromFile(GetRavenCorePath())])
-            .ToArray();
+        var references = TestMetadataReferences.DefaultWithRavenCore;
         var (compilation, tree) = CreateCompilation(source, references: references);
         var model = compilation.GetSemanticModel(tree);
         var genericName = tree.GetRoot().DescendantNodes().OfType<GenericNameSyntax>().Single();
@@ -261,9 +256,7 @@ class C {
 }
 """;
 
-        var references = GetMetadataReferences()
-            .Concat([MetadataReference.CreateFromFile(GetRavenCorePath())])
-            .ToArray();
+        var references = TestMetadataReferences.DefaultWithRavenCore;
         var (compilation, tree) = CreateCompilation(source, references: references);
         var model = compilation.GetSemanticModel(tree);
         _ = compilation.GetDiagnostics();
@@ -305,9 +298,7 @@ record Foo(
 )
 """;
 
-        var references = GetMetadataReferences()
-            .Concat([MetadataReference.CreateFromFile(GetRavenCorePath())])
-            .ToArray();
+        var references = TestMetadataReferences.DefaultWithRavenCore;
         var (compilation, tree) = CreateCompilation(source, references: references);
         var model = compilation.GetSemanticModel(tree);
 
@@ -563,15 +554,5 @@ let tuple: (id: int, name: string) = (1, "x")
 
         var display = local.Type.ToDisplayString(withTupleNames);
         Assert.Equal("(id: int, name: string)", display);
-    }
-
-    private static string GetRavenCorePath()
-    {
-        var outputPath = Path.Combine(AppContext.BaseDirectory, "Raven.Core.dll");
-        if (File.Exists(outputPath))
-            return outputPath;
-
-        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        return Path.Combine(repoRoot, "src", "Raven.Core", "bin", "Debug", "net10.0", "Raven.Core.dll");
     }
 }
