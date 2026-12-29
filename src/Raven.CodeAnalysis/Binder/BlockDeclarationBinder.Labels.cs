@@ -35,6 +35,18 @@ internal abstract partial class BlockDeclarationBinder
         if (owner._scannedBody is { } scanned && ReferenceEquals(scanned.SyntaxTree, node.SyntaxTree) && scanned.Span.Contains(node.Span))
             return owner;
 
+        var body = GetLabelBody(node);
+        var stack = new Stack<SyntaxNode>();
+        stack.Push(body);
+        while (NextLabel(stack) is { } labeled)
+            owner.DeclareLabel(labeled);
+
+        owner._scannedBody = body;
+        return owner;
+    }
+
+    internal static SyntaxNode GetLabelBody(SyntaxNode node)
+    {
         var body = node;
         for (var current = node.Parent; current is not null && !IsLabelBoundary(current); current = current.Parent)
         {
@@ -42,8 +54,11 @@ internal abstract partial class BlockDeclarationBinder
                 body = current;
         }
 
-        var stack = new Stack<SyntaxNode>();
-        stack.Push(body);
+        return body;
+    }
+
+    internal static LabeledStatementSyntax? NextLabel(Stack<SyntaxNode> stack)
+    {
         while (stack.Count > 0)
         {
             var current = stack.Pop();
@@ -51,14 +66,12 @@ internal abstract partial class BlockDeclarationBinder
                 continue;
             if (current is LabeledStatementSyntax labeled)
             {
-                owner.DeclareLabel(labeled);
                 stack.Push(labeled.Statement);
-                continue;
+                return labeled;
             }
             PushLabelChildren(stack, current);
         }
-        owner._scannedBody = body;
-        return owner;
+        return null;
     }
 
     private static void PushLabelChildren(Stack<SyntaxNode> stack, SyntaxNode parent)

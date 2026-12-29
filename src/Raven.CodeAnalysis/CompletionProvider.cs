@@ -34,6 +34,55 @@ public static class CompletionProvider
         bool forceInsertionAtCaret = false)
         => GetCompletionsCore(token, model, position, forceInsertionAtCaret, invocation, fragmentLocals);
 
+    private static ImmutableArray<Symbol> FragmentSymbols(SemanticModel model, Binder binder, ImmutableArray<MacroFragmentLocal> locals)
+    {
+        if (locals.IsDefaultOrEmpty)
+            return ImmutableArray<Symbol>.Empty;
+
+        var owner = binder.ContainingSymbol ?? model.Compilation.GlobalNamespace;
+        var scope = owner as NamespaceSymbol ?? owner.ContainingNamespace;
+        var builder = ImmutableArray.CreateBuilder<Symbol>(locals.Length);
+        foreach (var local in locals)
+        {
+            builder.Add(local.IsParameter
+                ? new SourceParameterSymbol(local.Name, local.Type, owner, owner.ContainingType, scope, [], [])
+                : new SourceLocalSymbol(local.Name, local.Type, false, owner, owner.ContainingType, scope, [], []));
+        }
+        return builder.MoveToImmutable();
+    }
+
+    private static bool HasArguments(SyntaxToken token)
+    {
+        if (token.Parent is not { } parent)
+            return false;
+        foreach (var node in parent.AncestorsAndSelf())
+        {
+            if (node is InvocationExpressionSyntax invocation && invocation.Expression.Span.End == token.Span.End &&
+                !invocation.ArgumentList.OpenParenToken.IsMissing)
+                return true;
+        }
+        return false;
+    }
+
+    private static void AddLabels(GotoStatementSyntax statement, int position, bool enableChar,
+        HashSet<string> seen, List<CompletionItem> items)
+    {
+        var identifier = statement.Identifier;
+        var prefix = identifier.IsMissing ? string.Empty : GetPrefix(identifier, position);
+        var span = identifier.IsMissing ? new TextSpan(position, 0) : identifier.Span;
+        var stack = new Stack<SyntaxNode>();
+        stack.Push(BlockDeclarationBinder.GetLabelBody(statement));
+        while (BlockDeclarationBinder.NextLabel(stack) is { } label)
+        {
+            var name = label.Identifier.ValueText;
+            if (!string.IsNullOrWhiteSpace(name) && NameMatchesPrefix(name, prefix) && seen.Add(name))
+            {
+                var insertion = EscapeIdentifierForInsertion(name, enableChar);
+                items.Add(new CompletionItem(insertion, insertion, span, insertion.Length, name));
+            }
+        }
+    }
+
     private static IEnumerable<CompletionItem> GetCompletionsCore(
         SyntaxToken token,
         SemanticModel model,
@@ -46,29 +95,10 @@ public static class CompletionProvider
         if (MacroInvocationCompletion.AddCompletions(model.Compilation, model.SyntaxTree, token, position, completions))
             return completions;
 
-        var semanticContextNode = semanticContext ?? token.Parent;
+        var semanticContextNode = semanticContext ?? token.Parent ?? model.SyntaxTree.GetRoot();
         var binder = model.GetBinder(semanticContextNode);
         model.EnsurePrecedingGlobalStatementsBoundForSemanticQuery(semanticContextNode);
-        var fragmentLocalSymbols = fragmentLocals.IsDefaultOrEmpty
-            ? ImmutableArray<Symbol>.Empty
-            : fragmentLocals.Select(local => local.IsParameter
-                ? (Symbol)new SourceParameterSymbol(
-                    local.Name,
-                    local.Type,
-                    binder.ContainingSymbol ?? model.Compilation.GlobalNamespace,
-                    binder.ContainingSymbol?.ContainingType,
-                    binder.ContainingSymbol as NamespaceSymbol ?? binder.ContainingSymbol?.ContainingNamespace,
-                    locations: [],
-                    declaringSyntaxReferences: [])
-                : new SourceLocalSymbol(
-                    local.Name,
-                    local.Type,
-                    isMutable: false,
-                    binder.ContainingSymbol ?? model.Compilation.GlobalNamespace,
-                    binder.ContainingSymbol?.ContainingType,
-                    binder.ContainingSymbol as NamespaceSymbol ?? binder.ContainingSymbol?.ContainingNamespace,
-                    locations: [],
-                    declaringSyntaxReferences: [])).ToImmutableArray();
+        var fragmentLocalSymbols = FragmentSymbols(model, binder, fragmentLocals);
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var completion in completions)
@@ -82,8 +112,12 @@ public static class CompletionProvider
         {
             static TypeSymbol? GetMethodSelfType(MethodSymbol method)
             {
-                if (method.IsExtensionMethod && !method.Parameters.IsDefaultOrEmpty)
-                    return method.Parameters[0].Type;
+                if (method.IsExtensionMethod)
+                {
+                    var parameters = method.Parameters;
+                    if (!parameters.IsDefaultOrEmpty)
+                        return parameters[0].Type;
+                }
 
                 if (!method.IsStatic)
                     return method.ContainingType;
@@ -105,7 +139,7 @@ public static class CompletionProvider
 
             var containingMethodSyntax = (SyntaxNode?)token.GetAncestor<BaseMethodDeclarationSyntax>()
                 ?? token.GetAncestor<ConstructorDeclarationSyntax>();
-            if (containingMethodSyntax is not null &&
+            if (containingMethodSyntax is not null && ReferenceEquals(containingMethodSyntax.SyntaxTree, model.SyntaxTree) &&
                 model.GetDeclaredSymbol(containingMethodSyntax) is MethodSymbol declaredMethod &&
                 GetMethodSelfType(declaredMethod) is { } declaredMethodSelfType)
             {
@@ -117,58 +151,10 @@ public static class CompletionProvider
 
         var names = new CompletionNameLookup(receivers);
         var tokenValueText = forceInsertionAtCaret ? string.Empty : GetPrefix(token, position);
-        var hasExistingArgumentList = token.Parent?.AncestorsAndSelf()
-            .OfType<InvocationExpressionSyntax>()
-            .Any(invocation => invocation.Expression.Span.End == token.Span.End &&
-                !invocation.ArgumentList.OpenParenToken.IsMissing) == true;
+        var hasExistingArgumentList = HasArguments(token);
         var replacementSpan = forceInsertionAtCaret
             ? new TextSpan(position, 0)
             : token.Span;
-        bool ShouldOfferSelfCompletion()
-        {
-            if (semanticContext is not null && token.Kind == SyntaxKind.None)
-                return true;
-
-            if (token.IsKind(SyntaxKind.IdentifierToken))
-                return true;
-
-            if (token.Parent is IdentifierNameSyntax { Identifier.IsMissing: false })
-                return true;
-
-            if (token.GetAncestor<BaseMethodDeclarationSyntax>() is not null ||
-                token.GetAncestor<ConstructorDeclarationSyntax>() is not null)
-            {
-                return true;
-            }
-
-            return token.GetAncestor<BlockStatementSyntax>() is not null
-                || token.GetAncestor<BlockSyntax>() is not null;
-        }
-
-        string GetSelfCompletionPrefix()
-        {
-            if (forceInsertionAtCaret)
-                return string.Empty;
-
-            if (token.IsKind(SyntaxKind.IdentifierToken))
-                return token.ValueText;
-
-            if (token.Parent is IdentifierNameSyntax { Identifier: { IsMissing: false } identifier })
-                return identifier.ValueText;
-
-            return string.Empty;
-        }
-
-        TextSpan GetSelfReplacementSpan()
-        {
-            if (token.IsKind(SyntaxKind.IdentifierToken))
-                return replacementSpan;
-
-            if (token.Parent is IdentifierNameSyntax { Identifier: { IsMissing: false } identifier })
-                return identifier.Span;
-
-            return new TextSpan(position, 0);
-        }
 
         (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
             => CompletionText.CreateParts(symbol, model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
@@ -206,6 +192,7 @@ public static class CompletionProvider
             NamespaceSymbol GetCurrentNamespace()
             {
                 if (token.GetAncestor<NamespaceDeclarationSyntax>() is { } namespaceDeclaration &&
+                    ReferenceEquals(namespaceDeclaration.SyntaxTree, model.SyntaxTree) &&
                     model.GetDeclaredSymbol(namespaceDeclaration) is NamespaceSymbol namespaceSymbol)
                 {
                     return namespaceSymbol;
@@ -214,8 +201,7 @@ public static class CompletionProvider
                 return model.Compilation.GlobalNamespace;
             }
 
-            var contextNode = semanticContext ?? token.Parent ?? model.SyntaxTree.GetRoot();
-            foreach (var symbol in model.GetVisibleValueSymbols(contextNode))
+            foreach (var symbol in model.GetVisibleValueSymbols(semanticContextNode))
                 AddPipeTargetIfApplicable(symbol);
 
             foreach (var symbol in binder.LookupAvailableSymbols())
@@ -276,79 +262,8 @@ public static class CompletionProvider
 
         if (token.Parent is GotoStatementSyntax gotoStatement)
         {
-            var identifier = gotoStatement.Identifier;
-            var prefix = identifier.IsMissing ? string.Empty : identifier.ValueText;
-            var replacement = identifier.IsMissing
-                ? new TextSpan(position, 0)
-                : identifier.Span;
-
-            foreach (var label in EnumerateVisibleLabelNames(gotoStatement))
-            {
-                if (string.IsNullOrEmpty(label))
-                    continue;
-
-                if (!string.IsNullOrEmpty(prefix) &&
-                    !NameMatchesPrefix(label, prefix))
-                {
-                    continue;
-                }
-
-                if (seen.Add(label))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: label,
-                        InsertionText: label,
-                        ReplacementSpan: replacement,
-                        CursorOffset: label.Length,
-                        Description: label));
-                }
-            }
-
-            foreach (var symbol in binder.LookupAvailableSymbols())
-            {
-                if (symbol is not LabelSymbol label)
-                    continue;
-
-                if (string.IsNullOrEmpty(label.Name))
-                    continue;
-
-                if (!string.IsNullOrEmpty(prefix) &&
-                    !NameMatchesPrefix(label.Name, prefix))
-                {
-                    continue;
-                }
-
-                var (displayText, insertText, dedupKey) = CreateCompletionParts(label);
-                if (seen.Add(dedupKey))
-                {
-
-                    completions.Add(new CompletionItem(
-                        DisplayText: displayText,
-                        InsertionText: insertText,
-                        ReplacementSpan: replacement,
-                        CursorOffset: insertText.Length,
-                        Description: SafeToDisplayString(label),
-                        Symbol: label));
-                }
-            }
-
+            AddLabels(gotoStatement, position, model.SyntaxTree.Options.EnableCharKeyword, seen, completions);
             return completions;
-        }
-
-        static IEnumerable<string> EnumerateVisibleLabelNames(GotoStatementSyntax gotoStatement)
-        {
-            var scope = gotoStatement.Ancestors()
-                .FirstOrDefault(static ancestor => ancestor is BlockStatementSyntax or CompilationUnitSyntax);
-            if (scope is null)
-                yield break;
-
-            foreach (var label in scope.DescendantNodes()
-                         .OfType<LabeledStatementSyntax>())
-            {
-                var name = label.Identifier.ValueText;
-                if (!string.IsNullOrWhiteSpace(name))
-                    yield return name;
-            }
         }
 
         if (token.GetAncestor<AttributeSyntax>() is { } attribute &&
@@ -402,22 +317,23 @@ public static class CompletionProvider
             return completions;
         }
 
-        var selfType = GetSelfType();
-        if (selfType is not null && ShouldOfferSelfCompletion())
+        SyntaxToken? selfIdentifier = token.Parent switch
         {
-            var prefix = GetSelfCompletionPrefix();
-            if (string.IsNullOrEmpty(prefix) || "self".StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            IdentifierNameSyntax { Identifier.IsMissing: false } name => name.Identifier,
+            _ => token.Kind == SyntaxKind.IdentifierToken ? token : null
+        };
+        var offerSelf = selfIdentifier is not null || (semanticContext is not null && token.Kind == SyntaxKind.None) ||
+            token.GetAncestor<BaseMethodDeclarationSyntax>() is not null || token.GetAncestor<ConstructorDeclarationSyntax>() is not null ||
+            token.GetAncestor<BlockStatementSyntax>() is not null || token.GetAncestor<BlockSyntax>() is not null;
+        if (offerSelf)
+        {
+            var editing = !forceInsertionAtCaret && selfIdentifier.HasValue;
+            var identifier = selfIdentifier.GetValueOrDefault();
+            if ((!editing || "self".StartsWith(GetPrefix(identifier, position), StringComparison.OrdinalIgnoreCase)) &&
+                GetSelfType() is { } selfType && seen.Add("self"))
             {
-                if (seen.Add("self"))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: "self",
-                        InsertionText: "self",
-                        ReplacementSpan: GetSelfReplacementSpan(),
-                        Description: $"Current instance of {SafeToDisplayString(selfType)}",
-                        Symbol: selfType
-                    ));
-                }
+                completions.Add(new CompletionItem("self", "self", editing ? identifier.Span : new TextSpan(position, 0),
+                    Description: $"Current instance of {SafeToDisplayString(selfType)}", Symbol: selfType));
             }
         }
 
@@ -435,11 +351,10 @@ public static class CompletionProvider
 
         if (offerValueCompletions)
         {
-            var contextNode = semanticContext ?? token.Parent ?? model.SyntaxTree.GetRoot();
             foreach (var symbol in fragmentLocalSymbols)
                 values.AddSymbol(symbol, seen, completions);
 
-            foreach (var symbol in model.GetVisibleValueSymbols(contextNode, allowBindingFallback: semanticContext is not null))
+            foreach (var symbol in model.GetVisibleValueSymbols(semanticContextNode, allowBindingFallback: semanticContext is not null))
             {
                 if (IsAccessible(symbol) && ValueCompletion.IsValueSymbol(symbol, allowTypes: false))
                     values.AddSymbol(symbol, seen, completions);

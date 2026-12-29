@@ -20,6 +20,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port CompletionProvider and share label lookup (2026-12-29)
+
+The Raven provider now dispatches completion requests, including macro
+fragments. Both providers use the caret prefix for labels and `self`.
+They share label traversal with their respective binders. The 19 new
+provider cases cover replacement spans, label boundaries, local functions
+after a pipe, non-code positions and fragment locals.
+
+All 511 focused test cases matched by name and passed on C# and Raven
+on .NET 11. All 640 wider C# cases passed, retaining the 621 baseline
+cases. ILVerify passed for the 75-input Raven component.
+
+The first Raven run missed `Wrap` after `1 |> Wr` because the semantic
+model used an older binder from the temporary host. Updating the two
+declaration lookup methods and the iterator's MoveNext from the compiled
+component fixed that case without changing the provider or tests. This
+host uses the C#-seeded Raven library with earlier Raven updates for
+suppression, trivia, metadata references and conditional binding. This
+was component validation. A fresh whole-library build and native neoCLR
+execution remain separate checks.
+
 ## Property pattern and target-typed completion (2026-12-29)
 
 Ported property path lookup, literal targets, assignment annotations and

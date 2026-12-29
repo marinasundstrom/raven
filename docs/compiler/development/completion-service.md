@@ -169,6 +169,11 @@ still uses the outer invocation in the original syntax tree.
   completion check the declaring extension as well as the member. A public
   member of a `fileprivate` extension is visible only in its declaring file.
 - Pipe target completion is receiver-aware: after `|>` or in the following identifier, completion filters in-scope functions/static methods by first-parameter compatibility with the piped value and also includes applicable extension methods. The language server registers `>` as a trigger character so typing a pipe operator can open the completion list.
+- For `goto`, both providers walk the [label scope](../../lang/spec/jumps-and-labels.md)
+  used by the binder. They include forward labels across blocks in the
+  same function-like body and skip nested functions. Keyword labels keep
+  their escape on insertion. For both labels and `self`, editing inside
+  the name filters by the prefix before the caret and replaces the whole name.
 - Import and alias directives surface namespace/type symbols from the binder and respect partial prefixes, with separate handling for alias targets and alias identifiers.【F:src/Raven.CodeAnalysis/CompletionProvider.cs†L280-L401】
 - Literal completions are inferred from the target type of assignments or initializer expressions (including union and null literals), so only literals valid for the target type are offered.【F:src/Raven.CodeAnalysis/CompletionProvider.cs†L144-L201】
 - The current keyword list is intentionally small (control-flow and declaration basics plus literals), meaning most reserved/contextual keywords are not suggested by completion.【F:src/Raven.CodeAnalysis/CompletionProvider.cs†L664-L676】
@@ -183,4 +188,3 @@ still uses the outer invocation in the original syntax tree.
 ## Opportunities to expand symbol support
 - Within invocation argument lists, suggest named arguments derived from the target method or constructor parameters to reduce errors when calling APIs with multiple optional parameters. No such path exists today in the provider.
 - When constructing objects, include accessible constructors directly (with signatures) or suggest factory patterns (static `Create` methods) to help users pick the right overload, complementing the existing `new` keyword completions that only surface instantiable types.【F:src/Raven.CodeAnalysis/CompletionProvider.cs†L403-L420】
-- Enhance completions for `goto` by prioritizing labels within the current block or loop scope and differentiating between `goto` statements and switch-like constructs for better signal-to-noise.【F:src/Raven.CodeAnalysis/CompletionProvider.cs†L430-L467】

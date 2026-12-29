@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Completion inside names and across blocks
+
+With `|` marking the caret, the C# provider missed `self` at `se|wrong`
+and `finish` at `goto fi|wrong`. Both providers now filter by the part
+before the caret and replace the entire identifier. With no identifier
+they insert at the caret.
+
+A jump inside an inner block also missed a forward label in the outer
+body. Completion now shares the binder's label traversal, starting at
+the enclosing function-like body and skipping nested functions. It
+escapes keyword names on insertion. The shared `CompletionProviderTests`
+exercise these paths through the provider, including a nested function
+and an escaped label.
+
 ## Property patterns and target-typed completion
 
 With the caret after `Si` in `Item.Siwrong: _`, the C# completion service

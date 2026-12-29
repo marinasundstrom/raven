@@ -559,6 +559,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionNameLookupTests.cs" Link="Completion/CompletionNameLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/DirectiveCompletionTests.cs" Link="Completion/DirectiveCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/TargetCompletionTests.cs" Link="Completion/TargetCompletionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionProviderTests.cs" Link="Completion/CompletionProviderTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/ImportCompletionTests.cs" Link="Completion/ImportCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/MacroFragmentCompletionTests.cs" Link="Completion/MacroFragmentCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/MacroInvocationCompletionTests.cs" Link="Completion/MacroInvocationCompletionTests.cs" />

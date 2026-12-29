@@ -36,6 +36,17 @@ internal abstract partial class BlockDeclarationBinder {
             return owner
         }
 
+        let body = GetLabelBody(node)
+        let stack = Stack<SyntaxNode>()
+        stack.Push(body)
+        while let labeled: LabeledStatementSyntax = NextLabel(stack) {
+            owner.DeclareLabel(labeled)
+        }
+        owner._scannedBody = body
+        return owner
+    }
+
+    internal static func GetLabelBody(node: SyntaxNode) -> SyntaxNode {
         var body = node
         var ancestorNode = node.Parent
         while let ancestor: SyntaxNode = ancestorNode {
@@ -48,22 +59,22 @@ internal abstract partial class BlockDeclarationBinder {
             ancestorNode = ancestor.Parent
         }
 
-        let stack = Stack<SyntaxNode>()
-        stack.Push(body)
+        return body
+    }
+
+    internal static func NextLabel(stack: Stack<SyntaxNode>) -> LabeledStatementSyntax? {
         while stack.Count > 0 {
             let current = stack.Pop()
             if IsLabelBoundary(current) {
                 continue
             }
             if let labeled: LabeledStatementSyntax = current {
-                owner.DeclareLabel(labeled)
                 stack.Push(labeled.Statement)
-                continue
+                return labeled
             }
             PushLabelChildren(stack, current)
         }
-        owner._scannedBody = body
-        return owner
+        return null
     }
 
     private static func PushLabelChildren(stack: Stack<SyntaxNode>, parent: SyntaxNode) {
