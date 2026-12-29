@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Generated Raven syntax factories now match C# when a list slot is optional.
+  The full `SyntaxFactory.TypeParameter` overload takes a non-nullable
+  `SeparatedSyntaxList<TypeParameterConstraintSyntax>` value.
+
 - Built-in analyzer registration now enumerates existing analyzer references
   at most once per call, preserving the configured order and exclusions.
 

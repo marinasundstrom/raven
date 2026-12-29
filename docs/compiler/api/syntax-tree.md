@@ -80,6 +80,8 @@ A generated list property exposes an empty list when its optional slot is
 absent. For example, `SyntaxFactory.TypeParameter` without constraints yields
 a node whose `Constraints.Count` is zero. `WithConstraints(null)` removes the
 list and preserves the original node when the slot is already absent.
+The full generated factory takes a non-nullable list value. The shorter
+overload supplies the default list when constraints are omitted.
 The constructor and update methods still accept nullable list arguments.
 
 ## Separated syntax lists

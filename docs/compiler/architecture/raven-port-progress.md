@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Align optional syntax list factory signatures (2026-12-29)
+
+Both node generators now produce Raven factory overloads with the same list
+value parameters as C#. The short overload supplies a default list. Constructors
+and updates continue to accept nullable lists. A C# method group pins the full
+signature and the shared test checks parenting after copying constraints.
+
+On .NET 11 the generator suites passed 83 C# and 82 Raven cases. Regeneration
+matched the separate 1,011-file tree and only the type parameter factory changed
+from the previous output. The compiler suite passed 48 cases including all 46
+baseline cases. The same 14 focused cases passed against C# and a Raven host
+with the two regenerated factory methods linked in after IL verification.
+The running whole-library build predates this factory change.
+
 ## Expose the configured overload resolution logger (2026-12-29)
 
 The Raven resolver already used the logger in CompilationOptions but

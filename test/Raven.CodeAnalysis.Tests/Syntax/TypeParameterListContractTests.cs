@@ -10,6 +10,20 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class TypeParameterListContractTests
 {
     [Fact]
+    public void FullFactoryAcceptsAValueListAndPreservesConstraints()
+    {
+        var root = SyntaxTree.ParseText("class Box<T: A> {}").GetRoot();
+        var original = root.DescendantNodes().OfType<TypeParameterSyntax>().Single();
+        Func<SyntaxList<AttributeListSyntax>, SyntaxToken, SyntaxToken, SyntaxToken,
+            SeparatedSyntaxList<TypeParameterConstraintSyntax>, TypeParameterSyntax> create = SyntaxFactory.TypeParameter;
+
+        var copy = create(original.AttributeLists, original.VarianceKeyword, original.Identifier,
+            original.ColonToken, original.Constraints);
+        Assert.Equal(original.ToFullString(), copy.ToFullString());
+        Assert.Same(copy, Assert.Single(copy.Constraints).Parent);
+    }
+
+    [Fact]
     public void FactoryWithoutConstraintsExposesAnEmptyList()
     {
         var parameter = SyntaxFactory.TypeParameter(SyntaxList<AttributeListSyntax>.Empty, SyntaxFactory.Identifier("T"));

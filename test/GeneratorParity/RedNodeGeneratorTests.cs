@@ -36,6 +36,35 @@ public class RedNodeGeneratorTests
         Assert.Contains($"return default({listType})", raven);
     }
 
+    [Theory]
+    [InlineData("List", "SyntaxList<ExpressionSyntax>")]
+    [InlineData("SeparatedList", "SeparatedSyntaxList<ExpressionSyntax>")]
+    public void OptionalListFactoriesHaveMatchingValueParameters(string kind, string listType)
+    {
+        var node = new SyntaxNodeModel
+        {
+            Name = "Container",
+            Inherits = "Node",
+            Slots = [new() { Name = "Items", Type = kind, ElementType = "Expression", IsNullable = true }]
+        };
+        var definition = new FactoryDefinitionModel
+        {
+            Node = "Container",
+            Overloads = [new() { Parameters = [new() { Slot = "Items" }] }]
+        };
+
+        foreach (var factory in new[] { null, definition })
+        {
+            var csharp = RedNodeGenerator.GenerateRedFactoryMethod(node, factory)!;
+            var parameter = Assert.Single(csharp.DescendantNodes().OfType<ParameterSyntax>());
+            Assert.Equal(listType, parameter.Type!.ToString());
+            var raven = RavenRedNodeGenerator.GenerateFactory(node, factory)!;
+            Assert.Contains($"func Container(items: {listType})", raven);
+            if (factory is null)
+                Assert.Contains($"Container(default({listType}))", raven);
+        }
+    }
+
     [Fact]
     public void ConcreteNodeExposesSlotsUpdatesAndVisitorDispatch()
     {

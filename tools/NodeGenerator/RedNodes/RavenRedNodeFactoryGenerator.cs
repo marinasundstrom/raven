@@ -30,7 +30,7 @@ public static partial class RavenRedNodeGenerator
                     else
                     {
                         var slot = node.Slots.Single(s => s.Name == parameter.Slot);
-                        parameters.Add(Camel(slot.Name) + ": " + MapType(slot.FullTypeName, slot.IsNullable));
+                        parameters.Add(Camel(slot.Name) + ": " + MapType(slot.FullTypeName, slot.IsNullable && !IsList(slot.FullTypeName)));
                         values[slot.Name] = Camel(slot.Name);
                     }
                 }
@@ -70,13 +70,15 @@ public static partial class RavenRedNodeGenerator
             }
             foreach (var slot in node.Slots)
             {
-                var parameter = Camel(slot.Name) + ": " + MapType(slot.FullTypeName, slot.IsNullable);
+                var parameter = Camel(slot.Name) + ": " + MapType(slot.FullTypeName, slot.IsNullable && !IsList(slot.FullTypeName));
                 parameters.Add(parameter);
                 arguments.Add(Camel(slot.Name));
                 if (slot.Type == "Token" && slot.DefaultToken is { } token)
                     defaults.Add(FactoryToken(token));
                 else if (slot.Type == "Token" && slot.IsOptionalToken)
                     defaults.Add(FactoryToken("None"));
+                else if (slot.IsNullable && IsList(slot.FullTypeName))
+                    defaults.Add($"default({MapType(slot.FullTypeName, false)})");
                 else if (slot.IsNullable)
                     defaults.Add("null");
                 else
