@@ -20,6 +20,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port workspace project loading (2026-12-29)
+
+Extracted the [workspace loader](../workspace-snapshots.md#loading-a-workspace-project)
+from the C# MSBuild service and ported it to Raven. Framework resolution
+and compiler plugin builds are supplied by the host. A source project is
+indexed separately while active, so a back edge now reports a cycle instead
+of linking to an unfinished project. Both loaders normalize paths, reuse
+completed projects in a diamond, reuse the classification evaluation when
+loading source and attach metadata references in a batch.
+
+A focused test caught a regression in the first version of the project
+index. An already open compiler plugin was treated as a source dependency.
+Both implementations now classify previously open projects before reusing
+their source identities. The two-project integration fixture confirms three
+evaluation requests instead of four after a reference query, with two actual
+evaluations. No timing or allocation benchmark was run.
+
+Nine shared loader cases use an in-memory workspace with framework and
+plugin callbacks. They cover a diamond, relative paths, cycle recovery,
+source and metadata loading, managed outputs, host and explicit references,
+plugin classification, and neoCLR metadata policy with a test provider.
+
+On .NET 11, all 8,453 C# parity cases matched by name in the Raven run,
+which passed 64 additional cases. All 26 C# project service integration
+cases passed before and after the extraction. Two additional C# service tests
+built and loaded real Raven and C# plugins. The 60-source Raven component
+passed IL verification against the previous self-built library. A new
+whole-library self-build and native neoCLR execution were outside this run.
+The Raven workspace factory, project service, plugin builds and project
+persistence still need integration.
+
 ## Port explicit MSBuild metadata graph traversal (2026-12-29)
 
 Extracted metadata graph discovery from the C# project service and ported

@@ -126,19 +126,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     public ProjectSystemPerformanceInstrumentation PerformanceInstrumentation => _performanceInstrumentation;
 
     public bool CanOpenProject(string projectFilePath)
-    {
-        if (!File.Exists(projectFilePath))
-            return false;
-
-        if (!TryReadProjectDocument(projectFilePath, out var document))
-            return false;
-
-        var extension = Path.GetExtension(projectFilePath);
-        if (string.Equals(extension, ".rvnproj", StringComparison.OrdinalIgnoreCase))
-            return string.Equals(document.Root?.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase);
-
-        return MsBuildProjectEvaluator.IsRavenMsBuildProject(document);
-    }
+        => MsBuildProjectEvaluator.CanOpenProject(projectFilePath);
 
     /// <summary>Validates an explicit metadata project graph and returns dependency-first project paths.
     /// This evaluates projects only; it neither builds nor loads their artifacts.</summary>
@@ -159,257 +147,15 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         if (workspace is not RavenWorkspace raven)
             throw new NotSupportedException("Project persistence requires a RavenWorkspace.");
 
-        try
-        {
-            var (solution, projectId) = LoadProjectGraph(
-                raven,
-                workspace.CurrentSolution,
-                projectFilePath,
-                new HashSet<string>(StringComparer.OrdinalIgnoreCase),
-                _requestedTargetFramework,
-                _requestedConfiguration);
-            workspace.TryApplyChanges(solution);
-            return projectId;
-        }
-        finally
-        {
-            _evaluationCache.Clear();
-        }
-    }
-
-    private (Solution Solution, ProjectId ProjectId) LoadProjectGraph(
-        RavenWorkspace raven,
-        Solution solution,
-        string projectFilePath,
-        HashSet<string> loadingProjectPaths,
-        string? requestedTargetFramework,
-        string? requestedConfiguration)
-    {
-        var normalizedProjectPath = Path.GetFullPath(projectFilePath);
-        if (!loadingProjectPaths.Add(normalizedProjectPath))
-            throw new InvalidOperationException($"Cyclic project reference detected while opening '{projectFilePath}'.");
-
-        var existingProject = solution.Projects.FirstOrDefault(
-            project => string.Equals(project.FilePath, normalizedProjectPath, StringComparison.OrdinalIgnoreCase));
-        if (existingProject is not null)
-        {
-            loadingProjectPaths.Remove(normalizedProjectPath);
-            return (solution, existingProject.Id);
-        }
-
-        MsBuildLocatorRegistration.EnsureRegistered();
-        var evaluation = _evaluationCache.Evaluate(projectFilePath, requestedTargetFramework, requestedConfiguration);
-        ProjectMetadataConfiguration? targetMetadata = null;
-        if (evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat") is { Length: > 0 } format &&
-            !string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase))
-        {
-            if (_metadataProvider is null || !string.Equals(_metadataProvider.MetadataFormat, format, StringComparison.OrdinalIgnoreCase))
-                throw new NotSupportedException($"Project metadata format '{format}' requires a matching host adapter.");
-
-            targetMetadata = _metadataProvider.Load(projectFilePath, evaluation.AssemblyName, evaluation.CompilationOptions,
-                evaluation.TargetProperties, _metadataGraph.GetReferences(projectFilePath, evaluation));
-        }
-        var projectId = ProjectId.CreateNew(solution.Id);
-        solution = solution.AddProject(
-            projectId,
-            evaluation.Name,
-            projectFilePath,
-            evaluation.AssemblyName,
-            targetMetadata?.Options ?? evaluation.CompilationOptions ?? new CompilationOptions(OutputKind.ConsoleApplication),
-            evaluation.DocumentationOptions,
-            evaluation.ParseOptions);
-        solution = solution.WithEmbeddedResources(projectId, evaluation.EmbeddedResources);
-        solution = solution.WithTargetFramework(projectId, evaluation.TargetFramework);
-        solution = solution.WithCompilerGeneratedFilesOutputPath(projectId, evaluation.CompilerGeneratedFilesOutputPath);
-        foreach (var document in evaluation.Documents)
-        {
-            var documentId = DocumentId.CreateNew(projectId);
-            solution = solution.AddDocument(documentId, document.Name, document.Text, document.FilePath);
-        }
-
-        solution = ProjectSystemGeneratedDocumentHelper.AddGeneratedPreludeDocument(
-            solution,
-            projectId,
-            evaluation.GeneratedSourceDirectory,
-            _conventions.GetPreludeFileName(evaluation.Name),
-            evaluation.PreludeOptions);
-
-        string BuildPlugin(string path, MsBuildProjectEvaluationResult plugin) =>
-            string.Equals(Path.GetExtension(path), ".rvnproj", StringComparison.OrdinalIgnoreCase)
-                ? BuildRavenCompilerPluginProject(path, evaluation, raven)
-                : BuildManagedMacroProject(path, plugin);
-
-        if (targetMetadata is not null)
-        {
-            foreach (var path in evaluation.ProjectReferencePaths)
-            {
-                var plugin = _evaluationCache.Evaluate(path, evaluation.TargetFramework, evaluation.Configuration);
-                if (plugin.IsCompilerPlugin)
-                    solution = solution.AddMacroReference(projectId, MacroReference.CreateFromFile(BuildPlugin(path, plugin), path));
-            }
-            foreach (var reference in targetMetadata.References)
-                solution = solution.AddMetadataReference(projectId, reference);
-        }
-        else
-        {
-            solution = ProjectSystemGeneratedDocumentHelper.AddGeneratedTargetFrameworkAttributeDocumentIfNeeded(
-                solution,
-                projectId,
-                evaluation.GeneratedSourceDirectory,
-                _conventions.GetTargetFrameworkAttributeFileName(evaluation.Name),
-                evaluation.TargetFramework);
-
-            var tfm = evaluation.TargetFramework ?? raven.DefaultTargetFramework;
-            var explicitMetadataTarget = evaluation.CompilationOptions.MetadataImportOptions is not null;
-            var useHostFrameworkReferences = !explicitMetadataTarget &&
-                (_useHostFrameworkReferences ?? evaluation.UseHostFrameworkReferences);
-            if (useHostFrameworkReferences)
-            {
-                foreach (var reference in raven.GetFrameworkReferences(tfm))
-                    solution = solution.AddMetadataReference(projectId, reference);
-            }
-
-            var metadataReferenceNames = evaluation.MetadataReferencePaths
-                .Select(Path.GetFileNameWithoutExtension)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var metadataReferencePath in evaluation.MetadataReferencePaths)
-                solution = solution.AddMetadataReference(projectId, MetadataReference.CreateFromFile(metadataReferencePath));
-
-            var compilerSupportReferenceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var compilerSupportReferencePath in explicitMetadataTarget ? [] : _compilerSupportReferencePaths)
-            {
-                var referenceName = Path.GetFileNameWithoutExtension(compilerSupportReferencePath);
-                if (string.Equals(referenceName, evaluation.AssemblyName, StringComparison.OrdinalIgnoreCase) ||
-                    !metadataReferenceNames.Add(referenceName))
-                {
-                    continue;
-                }
-
-                compilerSupportReferenceNames.Add(referenceName);
-                solution = solution.AddMetadataReference(
-                    projectId,
-                    MetadataReference.CreateFromFile(compilerSupportReferencePath));
-            }
-
-            if (_resolvePackageReferences)
-            {
-                var packageReferences = NuGetPackageResolver.ResolveReferences(
-                    projectFilePath,
-                    tfm,
-                    evaluation.PackageReferences,
-                    evaluation.FrameworkReferences,
-                    _allowPackageRestore);
-
-                // Compiler support assemblies must also win in nested macro projects,
-                // which are compiled before the driver can normalize root references.
-                foreach (var packageReference in packageReferences.MetadataReferences)
-                {
-                    if (packageReference is PortableExecutableReference { FilePath: { } path } &&
-                        compilerSupportReferenceNames.Contains(Path.GetFileNameWithoutExtension(path)))
-                    {
-                        continue;
-                    }
-
-                    solution = solution.AddMetadataReference(projectId, packageReference);
-                }
-                foreach (var macroReference in packageReferences.MacroReferences)
-                {
-                    if (!compilerSupportReferenceNames.Contains(Path.GetFileNameWithoutExtension(macroReference.Display)))
-                        solution = solution.AddMacroReference(projectId, macroReference);
-                }
-                foreach (var analyzerReferencePath in packageReferences.AnalyzerReferencePaths)
-                {
-                    var assembly = ExtensionAssemblyLoader.LoadFromPath(analyzerReferencePath);
-                    solution = solution.AddAnalyzerReference(projectId, new AnalyzerReference(assembly));
-                }
-            }
-
-            foreach (var referencedProjectPath in evaluation.ProjectReferencePaths)
-            {
-                var referencedEvaluation = _evaluationCache.Evaluate(
-                    referencedProjectPath,
-                    evaluation.TargetFramework,
-                    evaluation.Configuration);
-                if (referencedEvaluation.IsCompilerPlugin)
-                {
-                    var outputPath = BuildPlugin(referencedProjectPath, referencedEvaluation);
-                    solution = solution.AddMacroReference(projectId, MacroReference.CreateFromFile(outputPath, referencedProjectPath));
-                    solution = solution.AddMetadataReference(
-                        projectId,
-                        MetadataReference.CreateFromFile(outputPath));
-                    continue;
-                }
-
-                if (_projectReferenceLoadMode == ProjectReferenceLoadMode.Metadata)
-                {
-                    var outputPath = CanOpenProject(referencedProjectPath)
-                        ? referencedEvaluation.OutputPath
-                        : MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
-                            referencedProjectPath,
-                            evaluation.Configuration,
-                            evaluation.TargetFramework);
-                    if (string.IsNullOrWhiteSpace(outputPath) || !File.Exists(outputPath))
-                    {
-                        throw new FileNotFoundException(
-                            $"The output for referenced project '{referencedProjectPath}' was not found. Build project references before compiling '{projectFilePath}'.",
-                            outputPath);
-                    }
-
-                    solution = solution.AddMetadataReference(
-                        projectId,
-                        MetadataReference.CreateFromFile(outputPath));
-                    continue;
-                }
-
-                var loadedProject = solution.Projects.FirstOrDefault(
-                    project => string.Equals(project.FilePath, referencedProjectPath, StringComparison.OrdinalIgnoreCase));
-
-                if (loadedProject is not null)
-                {
-                    solution = solution.AddProjectReference(projectId, new ProjectReference(loadedProject.Id));
-                    continue;
-                }
-
-                if (CanOpenProject(referencedProjectPath))
-                {
-                    var loadedGraph = LoadProjectGraph(
-                        raven,
-                        solution,
-                        referencedProjectPath,
-                        loadingProjectPaths,
-                        evaluation.TargetFramework,
-                        evaluation.Configuration);
-                    solution = loadedGraph.Solution;
-                    var loadedProjectId = loadedGraph.ProjectId;
-                    solution = solution.AddProjectReference(projectId, new ProjectReference(loadedProjectId));
-                    continue;
-                }
-
-                var metadataPath = MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
-                    referencedProjectPath,
-                    evaluation.Configuration,
-                    evaluation.TargetFramework);
-
-                if (!string.IsNullOrWhiteSpace(metadataPath) && File.Exists(metadataPath))
-                    solution = solution.AddMetadataReference(projectId, MetadataReference.CreateFromFile(metadataPath));
-            }
-
-        }
-
-        foreach (var analyzerReferencePath in evaluation.AnalyzerReferencePaths)
-        {
-            var assembly = ExtensionAssemblyLoader.LoadFromPath(analyzerReferencePath);
-            solution = solution.AddAnalyzerReference(projectId, new AnalyzerReference(assembly));
-        }
-
-        foreach (var generatorReferencePath in evaluation.GeneratorReferencePaths)
-        {
-            var assembly = ExtensionAssemblyLoader.LoadFromPath(generatorReferencePath);
-            solution = solution.AddGeneratorReference(projectId, new GeneratorReference(assembly));
-        }
-
-        loadingProjectPaths.Remove(normalizedProjectPath);
-        return (solution, projectId);
+        var loader = new MsBuildProjectLoader(
+            _conventions, _evaluationCache, _metadataGraph, _metadataProvider,
+            _resolvePackageReferences, _allowPackageRestore, _useHostFrameworkReferences,
+            _compilerSupportReferencePaths, _projectReferenceLoadMode, raven.DefaultTargetFramework,
+            raven.GetFrameworkReferences,
+            (path, owner, plugin) => string.Equals(Path.GetExtension(path), ".rvnproj", StringComparison.OrdinalIgnoreCase)
+                ? BuildRavenCompilerPluginProject(path, owner, raven)
+                : BuildManagedMacroProject(path, plugin));
+        return loader.Open(workspace, projectFilePath, _requestedTargetFramework, _requestedConfiguration);
     }
 
     public void SaveProject(Project project, string filePath)
@@ -492,20 +238,6 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         RewriteManagedProjectReferences(root, project, projectDirectory);
 
         projectDocument.Save(filePath);
-    }
-
-    private static bool TryReadProjectDocument(string projectFilePath, out XDocument document)
-    {
-        try
-        {
-            document = XDocument.Load(projectFilePath, LoadOptions.PreserveWhitespace);
-            return true;
-        }
-        catch
-        {
-            document = null!;
-            return false;
-        }
     }
 
     private static bool ShouldPersistDocument(Document document)

@@ -1,0 +1,236 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+
+internal class MsBuildProjectLoader(
+    conventions: RavenProjectConventions,
+    cache: MsBuildProjectEvaluationCache,
+    metadataGraph: MsBuildMetadataProjectGraph,
+    provider: IProjectMetadataProvider?,
+    resolvePackages: bool,
+    allowRestore: bool,
+    useHostReferences: bool?,
+    supportPaths: string[],
+    loadMode: ProjectReferenceLoadMode,
+    defaultFramework: string,
+    frameworkReferences: (string) -> MetadataReference[],
+    buildPlugin: (string, MsBuildProjectEvaluationResult, MsBuildProjectEvaluationResult) -> string) {
+    internal func Open(workspace: Workspace, projectFilePath: string, framework: string?, configuration: string?) -> ProjectId {
+        try {
+            let state = LoadState(workspace.CurrentSolution)
+            for project in state.Solution.Projects {
+                if let file: string = project.FilePath {
+                    if !string.IsNullOrWhiteSpace(file) {
+                        state.Existing.TryAdd(Path.GetFullPath(file), project.Id)
+                    }
+                }
+            }
+
+            let path = Path.GetFullPath(projectFilePath)
+            if state.Existing.TryGetValue(path, out var existing) {
+                return existing
+            }
+
+            MsBuildLocatorRegistration.EnsureRegistered()
+            let id = Load(state, path, cache.Evaluate(path, framework, configuration))
+            workspace.TryApplyChanges(state.Solution)
+            return id
+        } finally {
+            cache.Clear()
+        }
+    }
+
+    private class LoadState(var Solution: Solution) {
+        val Existing: Dictionary<string, ProjectId> { get; } = Dictionary<string, ProjectId>(StringComparer.OrdinalIgnoreCase)
+
+        val Loaded: Dictionary<string, ProjectId> { get; } = Dictionary<string, ProjectId>(StringComparer.OrdinalIgnoreCase)
+
+        val Active: HashSet<string> { get; } = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    }
+
+    private func Load(state: LoadState, path: string, evaluation: MsBuildProjectEvaluationResult) -> ProjectId {
+        state.Active.Add(path)
+        let target = LoadMetadata(path, evaluation)
+        let id = ProjectId.CreateNew(state.Solution.Id)
+        var solution = state.Solution.AddProject(id, evaluation.Name, path, evaluation.AssemblyName,
+            target?.Options ?? evaluation.CompilationOptions, evaluation.DocumentationOptions, evaluation.ParseOptions)
+        solution = solution.WithEmbeddedResources(id, evaluation.EmbeddedResources)
+        solution = solution.WithTargetFramework(id, evaluation.TargetFramework)
+        solution = solution.WithCompilerGeneratedFilesOutputPath(id, evaluation.CompilerGeneratedFilesOutputPath)
+        for document in evaluation.Documents {
+            solution = solution.AddDocument(DocumentId.CreateNew(id), document.Name, document.Text, document.FilePath)
+        }
+
+        state.Solution = ProjectSystemGeneratedDocumentHelper.AddGeneratedPreludeDocument(
+            solution, id, evaluation.GeneratedSourceDirectory, conventions.GetPreludeFileName(evaluation.Name), evaluation.PreludeOptions)
+
+        let references = List<MetadataReference>()
+        if let metadata: ProjectMetadataConfiguration = target {
+            references.AddRange(metadata.References)
+        } else {
+            AddHostReferences(state, id, path, evaluation, references)
+        }
+
+        for dependency in evaluation.ProjectReferencePaths {
+            if target is null && loadMode == ProjectReferenceLoadMode.Source {
+                if state.Active.Contains(dependency) {
+                    throw InvalidOperationException("Cyclic project reference detected while opening '${dependency}'.")
+                }
+
+                if state.Loaded.TryGetValue(dependency, out var existing) {
+                    state.Solution = state.Solution.AddProjectReference(id, ProjectReference(existing))
+                    continue
+                }
+            }
+
+            let child = cache.Evaluate(dependency, evaluation.TargetFramework, evaluation.Configuration)
+            if child.IsCompilerPlugin {
+                let output = buildPlugin(dependency, evaluation, child)
+                state.Solution = state.Solution.AddMacroReference(id, MacroReference.CreateFromFile(output, dependency))
+                if target is null {
+                    references.Add(MetadataReference.CreateFromFile(output))
+                }
+
+                continue
+            }
+
+            if target is not null {
+                continue
+            }
+
+            // A previously opened project can still be a compiler plugin for this consumer.
+            if loadMode == ProjectReferenceLoadMode.Source && state.Existing.TryGetValue(dependency, out var previous) {
+                state.Solution = state.Solution.AddProjectReference(id, ProjectReference(previous))
+                continue
+            }
+
+            let ravenProject = MsBuildProjectEvaluator.CanOpenProject(dependency)
+            if ravenProject && loadMode == ProjectReferenceLoadMode.Source {
+                let childId = Load(state, dependency, child)
+                state.Solution = state.Solution.AddProjectReference(id, ProjectReference(childId))
+                continue
+            }
+
+            let metadataPath = if ravenProject {
+                child.OutputPath
+            } else {
+                MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
+                    dependency, evaluation.Configuration, evaluation.TargetFramework)
+            }
+            if let outputPath: string = metadataPath {
+                if !string.IsNullOrWhiteSpace(outputPath) && File.Exists(outputPath) {
+                    references.Add(MetadataReference.CreateFromFile(outputPath))
+                    continue
+                }
+            }
+
+            if loadMode == ProjectReferenceLoadMode.Metadata {
+                throw FileNotFoundException(
+                    "The output for referenced project '${dependency}' was not found. Build project references before compiling '${path}'.",
+                    metadataPath)
+            }
+        }
+
+        if references.Count > 0 {
+            state.Solution = state.Solution.WithMetadataReferences(id, references)
+        }
+
+        for analyzer in evaluation.AnalyzerReferencePaths {
+            state.Solution = state.Solution.AddAnalyzerReference(id, AnalyzerReference(ExtensionAssemblyLoader.LoadFromPath(analyzer)))
+        }
+
+        for generator in evaluation.GeneratorReferencePaths {
+            state.Solution = state.Solution.AddGeneratorReference(id, GeneratorReference(ExtensionAssemblyLoader.LoadFromPath(generator)))
+        }
+
+        state.Active.Remove(path)
+        state.Loaded.Add(path, id)
+        return id
+    }
+
+    private func LoadMetadata(path: string, evaluation: MsBuildProjectEvaluationResult) -> ProjectMetadataConfiguration? {
+        let format = evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat")
+        if string.IsNullOrEmpty(format) || string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase) {
+            return null
+        }
+
+        if let adapter: IProjectMetadataProvider = provider {
+            if string.Equals(adapter.MetadataFormat, format, StringComparison.OrdinalIgnoreCase) {
+                return adapter.Load(path, evaluation.AssemblyName, evaluation.CompilationOptions, evaluation.TargetProperties,
+                    metadataGraph.GetReferences(path, evaluation))
+            }
+        }
+
+        throw NotSupportedException("Project metadata format '${format}' requires a matching host adapter.")
+    }
+
+    private func AddHostReferences(state: LoadState, id: ProjectId, path: string,
+        evaluation: MsBuildProjectEvaluationResult, references: List<MetadataReference>) {
+        state.Solution = ProjectSystemGeneratedDocumentHelper.AddGeneratedTargetFrameworkAttributeDocumentIfNeeded(
+            state.Solution, id, evaluation.GeneratedSourceDirectory,
+            conventions.GetTargetFrameworkAttributeFileName(evaluation.Name), evaluation.TargetFramework)
+        let framework = evaluation.TargetFramework ?? defaultFramework
+        let explicitCore = evaluation.CompilationOptions.MetadataImportOptions is not null
+        if !explicitCore && (useHostReferences ?? evaluation.UseHostFrameworkReferences) {
+            references.AddRange(frameworkReferences(framework))
+        }
+
+        for reference in evaluation.MetadataReferencePaths {
+            references.Add(MetadataReference.CreateFromFile(reference))
+        }
+
+        let supportNames = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        if !explicitCore && supportPaths.Length > 0 {
+            let names = evaluation.MetadataReferencePaths.Select(Path.GetFileNameWithoutExtension).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            for support in supportPaths {
+                let name: string = Path.GetFileNameWithoutExtension(support) else {
+                    continue
+                }
+
+                if string.Equals(name, evaluation.AssemblyName, StringComparison.OrdinalIgnoreCase) || !names.Add(name) {
+                    continue
+                }
+
+                supportNames.Add(name)
+                references.Add(MetadataReference.CreateFromFile(support))
+            }
+        }
+
+        if !resolvePackages {
+            return
+        }
+
+        let packages = NuGetPackageResolver.ResolveReferences(path, framework, evaluation.PackageReferences,
+            evaluation.FrameworkReferences, allowRestore)
+        // Compiler support assemblies take precedence in nested plugin projects too.
+        for reference in packages.MetadataReferences {
+            if let pe: PortableExecutableReference = reference {
+                if let name: string = Path.GetFileNameWithoutExtension(pe.FilePath) {
+                    if supportNames.Contains(name) {
+                        continue
+                    }
+                }
+            }
+
+            references.Add(reference)
+        }
+
+        for macro in packages.MacroReferences {
+            if let name: string = Path.GetFileNameWithoutExtension(macro.Display) {
+                if supportNames.Contains(name) {
+                    continue
+                }
+            }
+
+            state.Solution = state.Solution.AddMacroReference(id, macro)
+        }
+
+        for analyzer in packages.AnalyzerReferencePaths {
+            state.Solution = state.Solution.AddAnalyzerReference(id, AnalyzerReference(ExtensionAssemblyLoader.LoadFromPath(analyzer)))
+        }
+    }
+}

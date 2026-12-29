@@ -274,9 +274,9 @@ public sealed partial class MsBuildProjectSystemServiceTests
             firstWorkspace.OpenProject(appProjectPath);
 
             var cold = instrumentation.CaptureSnapshot();
-            Assert.Equal(4, cold.EvaluationRequests);
+            Assert.Equal(3, cold.EvaluationRequests);
             Assert.Equal(2, cold.Evaluations);
-            Assert.Equal(2, cold.EvaluationCacheHits);
+            Assert.Equal(1, cold.EvaluationCacheHits);
             Assert.Equal(0, cold.EvaluationCacheInvalidations);
             Assert.Equal(0, cold.EvaluationFailures);
 
@@ -287,9 +287,9 @@ public sealed partial class MsBuildProjectSystemServiceTests
             secondWorkspace.OpenProject(appProjectPath);
 
             var warm = instrumentation.CaptureSnapshot();
-            Assert.Equal(8, warm.EvaluationRequests);
+            Assert.Equal(6, warm.EvaluationRequests);
             Assert.Equal(4, warm.Evaluations);
-            Assert.Equal(4, warm.EvaluationCacheHits);
+            Assert.Equal(2, warm.EvaluationCacheHits);
         }
         finally
         {

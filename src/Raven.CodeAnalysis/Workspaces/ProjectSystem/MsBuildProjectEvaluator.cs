@@ -438,6 +438,21 @@ internal static class MsBuildProjectEvaluator
         return targetPath is null ? null : Path.GetFullPath(NormalizePathSeparators(targetPath), project.DirectoryPath);
     }
 
+    internal static bool CanOpenProject(string projectFilePath)
+    {
+        if (!File.Exists(projectFilePath))
+            return false;
+
+        if (!TryReadProjectDocument(projectFilePath, out var document))
+            return false;
+
+        var extension = Path.GetExtension(projectFilePath);
+        if (string.Equals(extension, ".rvnproj", StringComparison.OrdinalIgnoreCase))
+            return string.Equals(document.Root?.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase);
+
+        return IsRavenMsBuildProject(document);
+    }
+
     internal static bool IsRavenMsBuildProject(XDocument document)
     {
         var root = document.Root;

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Opening a workspace project now rejects cyclic source references before
+  publishing the solution. Relative and absolute paths to the same project
+  reuse one workspace project. Source dependencies reuse the evaluation
+  obtained during reference classification.
+
 - Explicit metadata project graphs now report a missing referenced project
   with its path in `FileNotFoundException.FileName`. Metadata watch discovery
   reuses project evaluations within a request and asks the provider for each

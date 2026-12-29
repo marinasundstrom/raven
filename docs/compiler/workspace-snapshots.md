@@ -160,6 +160,29 @@ SHA-256 bytes directly preserves detection of same-length edits with unchanged
 timestamps and avoids allocating hexadecimal strings. This check still reads
 the files. It cannot discover new files matched by a glob until reevaluation.
 
+### Loading a workspace project
+
+The project service supplies the workspace loader with framework resolution
+and compiler plugin build callbacks. Each open operation starts from the
+current solution. It indexes existing projects by absolute path and tracks
+active and completed source projects separately. A reference to an active
+source project reports a cycle. A completed project can be reused by both
+arms of a diamond. Previously open projects still undergo plugin classification
+when referenced by another project.
+
+The loader reuses the project evaluation that classified a source dependency.
+A reference query followed by opening a two-project graph now makes three
+evaluation requests, with one cache hit and two evaluations. The service
+cache is cleared on both success and failure. Each project receives its
+ordered metadata references in a single solution update. The workspace
+publishes the new solution only after loading succeeds. Generated files and
+plugin builds can still leave files on disk if a later step fails.
+
+Metadata mode requires a built assembly for a referenced project. An explicit
+metadata provider supplies the target's references and options. Host compiler
+plugins can still run, but their host assemblies do not become target metadata
+references in that mode.
+
 ### Explicit metadata project graphs
 
 The MSBuild service delegates build ordering, reference collection and

@@ -409,6 +409,22 @@ internal static class MsBuildProjectEvaluator {
         }
     }
 
+    internal static func CanOpenProject(projectFilePath: string) -> bool {
+        if !File.Exists(projectFilePath) {
+            return false
+        }
+
+        let document: XDocument = ReadProjectDocument(projectFilePath) else {
+            return false
+        }
+
+        if string.Equals(Path.GetExtension(projectFilePath), ".rvnproj", StringComparison.OrdinalIgnoreCase) {
+            return string.Equals(document.Root?.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase)
+        }
+
+        return IsRavenMsBuildProject(document)
+    }
+
     internal static func IsRavenMsBuildProject(document: XDocument) -> bool {
         let root: XElement = document.Root else {
             return false
