@@ -22,7 +22,8 @@ internal static class AnalyzerDiagnosticIdValidator
         ArgumentNullException.ThrowIfNull(analyzer);
         ArgumentNullException.ThrowIfNull(diagnostic);
 
-        Validate(analyzer.GetType().FullName ?? analyzer.GetType().Name, diagnostic.Descriptor.Id, isInternalAnalyzer);
+        var analyzerType = analyzer.GetType();
+        Validate(analyzerType.FullName ?? analyzerType.Name, diagnostic.Descriptor.Id, isInternalAnalyzer);
     }
 
     internal static void Validate(string analyzerName, string diagnosticId, bool isInternalAnalyzer)
@@ -42,5 +43,4 @@ internal static class AnalyzerDiagnosticIdValidator
                 $"Internal analyzer '{analyzerName}' cannot report diagnostic '{diagnosticId}' because it is already defined by Raven compiler diagnostics.");
         }
     }
-
 }

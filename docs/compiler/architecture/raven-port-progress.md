@@ -17,6 +17,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port analyzer ID policy and workspace event contracts (2026-12-29)
+
+Ported reserved analyzer ID validation, the event sink, workspace events
+and change kinds. The validator reads the reporting type once in both
+implementations. Ten shared cases check assembly identity, ID collisions,
+failure messages, event values and change numbering. All 39 adjacent C#
+tests passed. The .NET 11 component built by `6bfaa20f4` passed ILVerify.
+All 8,215 C# cases matched the Raven run plus 64 Raven-specific tests.
+
 ## Port project metadata contracts and evaluation counters (2026-12-29)
 
 Ported IProjectMetadataProvider, ProjectMetadataConfiguration, reference

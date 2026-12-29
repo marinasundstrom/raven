@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis
+
+public interface IWorkspaceEventSink {
+    func Report(workspaceEvent: WorkspaceEvent)
+}
+
+public record class WorkspaceEvent(
+    Operation: string,
+    ProjectName: string?,
+    DocumentPath: string?,
+    ElapsedMilliseconds: double,
+    Detail: string)
