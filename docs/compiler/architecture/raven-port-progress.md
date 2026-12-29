@@ -22,6 +22,16 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Verify emitted programs in both .NET parity hosts (2026-12-30)
+
+Linked driver verification and dependency helpers from source. Stack samples
+showed two blocked async entry points in each parallel parity host. Both
+hosts now copy the original suite's serial runner settings. The original C#
+project, C# parity and standalone Raven library at 6e8be086a passed the
+same 76 cases on .NET 11 with 38 successful ILVerify checks in each log.
+This covers emitted programs, including async closures, cleanup, generic
+conversions and struct receivers. It does not verify the entire compiler DLL.
+
 ## Exercise standard macro code generation on .NET (2026-12-30)
 
 Linked ten original C# suites for compilation, embedded files, error

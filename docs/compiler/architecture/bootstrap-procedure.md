@@ -1045,6 +1045,19 @@ metadata. The shared text bootstrap test compiles the independent text sources
 against framework references alone, loads the resulting assembly and executes
 it. A full rebuild of the compiler library is a separate qualification step.
 
+### Runtime parity on .NET
+
+Keep the original test project's xunit.runner.json in both parity outputs,
+including isolated copies. Tests redirect process-wide console output and
+invoke generated async entry points synchronously. Two concurrent entry
+points blocked both xUnit workers in the two-worker parity host.
+The original serial configuration lets the continuations run.
+
+Compile IlVerifyRunner against the implementation under test. Restore the
+local ILVerify tool and check the successful verification count in each log.
+A passing runtime test alone does not establish verification when the tool
+is optional.
+
 ### Macro contract identity on .NET
 
 Build the standard macro plugin against the compiler that will load it.

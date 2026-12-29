@@ -504,6 +504,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Documentation/DocumentationCommentValueTests.cs" Link="DocumentationCommentValueTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/DocumentationCommentTriviaTests.cs" Link="DocumentationCommentTriviaTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SymbolDisplayFormatValueTests.cs" Link="SymbolDisplayFormatValueTests.cs" />
+    <!-- Runtime tests invoke async entry points and share process-wide console state. -->
+    <None Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
     <PackageReference Include="xunit" Version="2.4.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.4.0" />
@@ -836,6 +838,26 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MethodClauseMacroTests.cs" Link="Macros/MethodClauseMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MinimalDslMacroToolingAcceptanceTests.cs" Link="Macros/MinimalDslMacroToolingAcceptanceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/StronglyTypedExpressionMacroTests.cs" Link="Macros/StronglyTypedExpressionMacroTests.cs" />
+    <PackageReference Include="Spectre.Console" Version="0.54.0" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.Compiler/IlVerifyRunner.cs" Link="Driver/IlVerifyRunner.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.Compiler/RepositoryDependencyCandidates.cs" Link="Driver/RepositoryDependencyCandidates.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ArrayLengthEmissionTests.cs" Link="CodeGen/ArrayLengthEmissionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Async/AsyncFunctionExpressionStateMachineTests.cs" Link="CodeGen/Async/AsyncFunctionExpressionStateMachineTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Async/AsyncPatternReceiverCodeGenTests.cs" Link="CodeGen/Async/AsyncPatternReceiverCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Async/AsyncTryAwaitCodeGenTests.cs" Link="CodeGen/Async/AsyncTryAwaitCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CallArgumentLoweringTests.cs" Link="CodeGen/CallArgumentLoweringTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ConstructorClosureExecutionTests.cs" Link="CodeGen/ConstructorClosureExecutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/GenericConstraintConversionTests.cs" Link="CodeGen/GenericConstraintConversionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/GenericReferenceEmissionTests.cs" Link="CodeGen/GenericReferenceEmissionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/InterfaceCoalesceExecutionTests.cs" Link="CodeGen/InterfaceCoalesceExecutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/InterfaceConditionalExecutionTests.cs" Link="CodeGen/InterfaceConditionalExecutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/NullBlockResultExecutionTests.cs" Link="CodeGen/NullBlockResultExecutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/StructInitializationExecutionTests.cs" Link="CodeGen/StructInitializationExecutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/StructReceiverCaptureTests.cs" Link="CodeGen/StructReceiverCaptureTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/UntypedCatchFilterTests.cs" Link="CodeGen/UntypedCatchFilterTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/IlVerifyTestHelper.cs" Link="Utilities/IlVerifyTestHelper.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IlVerifyRunnerTests.cs" Link="Workspaces/IlVerifyRunnerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RepositoryDependencyCandidatesTests.cs" Link="Workspaces/RepositoryDependencyCandidatesTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CompileMacroCodeGenTests.cs" Link="CodeGen/CompileMacroCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmbedFileContentMacroTests.cs" Link="CodeGen/EmbedFileContentMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ErrorMacroCodeGenTests.cs" Link="CodeGen/ErrorMacroCodeGenTests.cs" />
