@@ -17,6 +17,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port analyzer registration and callback contexts (2026-12-29)
+
+Ported the five callback contexts, registration API, action records, scope,
+options interface and generated-code flags. Both implementations snapshot
+single-kind registrations without sorting or allocating a distinct set.
+Four shared tests cover callback dispatch, configuration, validation and
+caller array mutation.
+
+On .NET 11 all 7,748 C# cases matched the Raven run, which also passed
+64 Raven-specific cases. The Raven-built compiler emitted the new files as
+a separate assembly alongside the existing Raven library. ILVerify passed
+for that assembly. The next whole-library self-build must include these files.
+All 47 adjacent C# analyzer tests matched baseline with the recent test
+binary. Mixing the older December 26 test binary with the new compiler
+produced five callback failures.
+
 ## Rebuild the compiler core with the Raven implementation (2026-12-29)
 
 At 8c1f712be the normal .NET 11 project build produced the first-generation

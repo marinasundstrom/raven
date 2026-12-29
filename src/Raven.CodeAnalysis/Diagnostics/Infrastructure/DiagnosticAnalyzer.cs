@@ -434,8 +434,7 @@ public sealed class AnalysisContext
     /// <summary>Registers an action executed once for the compilation being analyzed.</summary>
     public void RegisterCompilationAction(Action<CompilationAnalysisContext> action)
     {
-        if (action is null)
-            throw new ArgumentNullException(nameof(action));
+        ArgumentNullException.ThrowIfNull(action);
 
         _compilationActions.Add(action);
     }
@@ -443,8 +442,7 @@ public sealed class AnalysisContext
     /// <summary>Registers an action executed for each syntax tree in a compilation.</summary>
     public void RegisterSyntaxTreeAction(Action<SyntaxTreeAnalysisContext> action)
     {
-        if (action is null)
-            throw new ArgumentNullException(nameof(action));
+        ArgumentNullException.ThrowIfNull(action);
 
         _syntaxTreeActions.Add(action);
     }
@@ -452,18 +450,14 @@ public sealed class AnalysisContext
     /// <summary>Registers an action executed for symbols whose <see cref="Symbol.Kind"/> matches one of the provided kinds.</summary>
     public void RegisterSymbolAction(Action<SymbolAnalysisContext> action, params SymbolKind[] symbolKinds)
     {
-        if (action is null)
-            throw new ArgumentNullException(nameof(action));
+        ArgumentNullException.ThrowIfNull(action);
 
         if (symbolKinds is null || symbolKinds.Length == 0)
             throw new ArgumentException("At least one symbol kind must be provided.", nameof(symbolKinds));
 
         _symbolActions.Add(new SymbolActionRegistration(
             action,
-            symbolKinds
-                .Distinct()
-                .OrderBy(static kind => (int)kind)
-                .ToImmutableArray()));
+            NormalizeKinds(symbolKinds)));
     }
 
     /// <summary>
@@ -482,8 +476,7 @@ public sealed class AnalysisContext
         SyntaxNodeAnalysisScope scope,
         params SyntaxKind[] syntaxKinds)
     {
-        if (action is null)
-            throw new ArgumentNullException(nameof(action));
+        ArgumentNullException.ThrowIfNull(action);
 
         if (syntaxKinds is null || syntaxKinds.Length == 0)
             throw new ArgumentException("At least one syntax kind must be provided.", nameof(syntaxKinds));
@@ -494,10 +487,7 @@ public sealed class AnalysisContext
         _syntaxNodeActions.Add(new SyntaxNodeActionRegistration(
             action,
             scope,
-            syntaxKinds
-                .Distinct()
-                .OrderBy(static kind => (int)kind)
-                .ToImmutableArray()));
+            NormalizeKinds(syntaxKinds)));
     }
 
     /// <summary>
@@ -506,19 +496,18 @@ public sealed class AnalysisContext
     /// </summary>
     public void RegisterOperationAction(Action<OperationAnalysisContext> action, params OperationKind[] operationKinds)
     {
-        if (action is null)
-            throw new ArgumentNullException(nameof(action));
+        ArgumentNullException.ThrowIfNull(action);
 
         if (operationKinds is null || operationKinds.Length == 0)
             throw new ArgumentException("At least one operation kind must be provided.", nameof(operationKinds));
 
         _operationActions.Add(new OperationActionRegistration(
             action,
-            operationKinds
-                .Distinct()
-                .OrderBy(static kind => (int)kind)
-                .ToImmutableArray()));
+            NormalizeKinds(operationKinds)));
     }
+
+    private static ImmutableArray<T> NormalizeKinds<T>(T[] kinds)
+        => kinds.Length == 1 ? [kinds[0]] : kinds.Distinct().Order().ToImmutableArray();
 }
 
 /// <summary>Context for analyzing a compilation.</summary>

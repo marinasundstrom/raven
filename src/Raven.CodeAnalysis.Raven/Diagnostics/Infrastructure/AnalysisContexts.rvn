@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Syntax.*
+
+public readonly struct CompilationAnalysisContext {
+    private readonly field _reportDiagnostic: (Diagnostic) -> unit
+
+    internal init(
+        compilation: Compilation,
+        syntaxTree: SyntaxTree?,
+        reportDiagnostic: (Diagnostic) -> unit,
+        cancellationToken: CancellationToken
+    ) {
+        Compilation = compilation
+        SyntaxTree = syntaxTree
+        _reportDiagnostic = reportDiagnostic
+        CancellationToken = cancellationToken
+    }
+
+    val Compilation: Compilation { get; }
+
+    val SyntaxTree: SyntaxTree? { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func ReportDiagnostic(diagnostic: Diagnostic) {
+        _reportDiagnostic(diagnostic)
+    }
+}
+
+public readonly struct SymbolAnalysisContext {
+    private readonly field _reportDiagnostic: (Diagnostic) -> unit
+
+    internal init(
+        symbol: Symbol,
+        compilation: Compilation,
+        reportDiagnostic: (Diagnostic) -> unit,
+        cancellationToken: CancellationToken
+    ) {
+        Symbol = symbol
+        Compilation = compilation
+        _reportDiagnostic = reportDiagnostic
+        CancellationToken = cancellationToken
+    }
+
+    val Symbol: Symbol { get; }
+
+    val Compilation: Compilation { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func ReportDiagnostic(diagnostic: Diagnostic) {
+        _reportDiagnostic(diagnostic)
+    }
+}
+
+public readonly struct SyntaxTreeAnalysisContext {
+    private readonly field _reportDiagnostic: (Diagnostic) -> unit
+
+    internal init(
+        syntaxTree: SyntaxTree,
+        compilation: Compilation,
+        reportDiagnostic: (Diagnostic) -> unit,
+        cancellationToken: CancellationToken
+    ) {
+        SyntaxTree = syntaxTree
+        Compilation = compilation
+        _reportDiagnostic = reportDiagnostic
+        CancellationToken = cancellationToken
+    }
+
+    val SyntaxTree: SyntaxTree { get; }
+
+    val Compilation: Compilation { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func ReportDiagnostic(diagnostic: Diagnostic) {
+        _reportDiagnostic(diagnostic)
+    }
+}
+
+public readonly struct SyntaxNodeAnalysisContext {
+    private readonly field _reportDiagnostic: (Diagnostic) -> unit
+
+    internal init(
+        node: SyntaxNode,
+        semanticModel: SemanticModel,
+        compilation: Compilation,
+        reportDiagnostic: (Diagnostic) -> unit,
+        cancellationToken: CancellationToken
+    ) {
+        Node = node
+        SemanticModel = semanticModel
+        Compilation = compilation
+        _reportDiagnostic = reportDiagnostic
+        CancellationToken = cancellationToken
+    }
+
+    val Node: SyntaxNode { get; }
+
+    val SemanticModel: SemanticModel { get; }
+
+    val Compilation: Compilation { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func ReportDiagnostic(diagnostic: Diagnostic) {
+        _reportDiagnostic(diagnostic)
+    }
+}
+
+public readonly struct OperationAnalysisContext {
+    private readonly field _reportDiagnostic: (Diagnostic) -> unit
+
+    internal init(
+        operation: Operation,
+        semanticModel: SemanticModel,
+        compilation: Compilation,
+        reportDiagnostic: (Diagnostic) -> unit,
+        cancellationToken: CancellationToken
+    ) {
+        Operation = operation
+        SemanticModel = semanticModel
+        Compilation = compilation
+        _reportDiagnostic = reportDiagnostic
+        CancellationToken = cancellationToken
+    }
+
+    val Operation: Operation { get; }
+
+    val SemanticModel: SemanticModel { get; }
+
+    val SyntaxTree: SyntaxTree => Operation.Syntax.SyntaxTree!
+
+    val Compilation: Compilation { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func ReportDiagnostic(diagnostic: Diagnostic) {
+        _reportDiagnostic(diagnostic)
+    }
+}
