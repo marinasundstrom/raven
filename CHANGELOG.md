@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Conditional member completion now suppresses suggestions for calls
+  returning `unit` or `void` even when the method symbol is unavailable.
+
 - Member and pipe completion now hide members of a `fileprivate` extension
   outside its declaring file, even when the member itself is public.
 

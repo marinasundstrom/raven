@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Ordinary and conditional member completion (2026-12-29)
+
+Combined the two member access paths and ported caret selection,
+namespace, static, constrained and instance lookup, private self access
+and extension dispatch. The provider still resolves the initial receiver
+and recovered imports. Conditional access uses the binder's carrier lookup.
+Both paths suppress members for calls returning unit or void even if
+only the result type is known. See [receiver lookup](../development/completion-service.md#receiver-and-member-lookup).
+
+On .NET 11, 446 shared cases matched by name including 16 new tests.
+The wider C# suite retained all 556 baseline cases and passed 572, including
+framework projections and constrained static lookup. The 70-input Raven
+component passed IL verification and ran against the prior hybrid library.
+This was a component run without a whole-library rebuild or native neoCLR run.
+
 ## Extension member completion (2026-12-29)
 
 Ported extension lookup and suggestion filtering for member and pipe

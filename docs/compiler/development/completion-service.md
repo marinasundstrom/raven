@@ -75,6 +75,13 @@ type when available. Conditional access uses the binder's lookup type.
 For `Optional<T>` and `Result<T, E>` that is the non-nullable payload
 type. An incomplete type argument list does not supply a payload.
 
+Both `.` and `?.` match the prefix before the caret and replace the
+whole identifier when editing a name. At the start of the name they
+insert at the caret. For a call, the method return type takes precedence
+over any argument type. Calls returning `unit` or `void` contribute no
+members even when only their result type is available. An unresolved
+receiver does not trigger a global symbol search.
+
 Instance lookup visits the receiver and its base classes before interfaces.
 It keeps the first occurrence of each symbol across these paths. Property
 patterns consider fields and readable properties without parameters.

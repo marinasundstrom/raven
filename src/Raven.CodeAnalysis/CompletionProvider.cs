@@ -77,16 +77,7 @@ public static class CompletionProvider
         foreach (var completion in completions)
             seen.Add(completion.DisplayText);
 
-        bool IsAccessible(Symbol symbol)
-        {
-            if (symbol is null)
-                return false;
-
-            if (symbol.DeclaredAccessibility == Accessibility.NotApplicable)
-                return true;
-
-            return binder.IsSymbolAccessible(symbol);
-        }
+        bool IsAccessible(Symbol symbol) => MemberAccessCompletion.IsAccessible(binder, symbol);
 
         bool IsInSemanticModel(SyntaxNode node)
             => ReferenceEquals(node.SyntaxTree, model.SyntaxTree);
@@ -96,40 +87,6 @@ public static class CompletionProvider
 
         TypeSymbol? GetContextualType(ExpressionSyntax node)
             => IsInSemanticModel(node) ? model.GetTypeInfo(node).Type : null;
-
-        bool CanAccessPrivateSelfMembers()
-        {
-            for (Binder? current = binder; current is not null; current = current.ParentBinder)
-            {
-                if (current.ContainingSymbol is MethodSymbol method)
-                {
-                    if (method.IsExtensionMethod)
-                        return false;
-
-                    if (!method.IsStatic)
-                        return true;
-
-                    if (method is not LambdaSymbol)
-                        return false;
-                }
-            }
-
-            return token.GetAncestor<BaseMethodDeclarationSyntax>() is not null ||
-                token.GetAncestor<ConstructorDeclarationSyntax>() is not null;
-        }
-
-        bool IsAccessibleOnSelf(Symbol symbol, TypeSymbol selfType)
-        {
-            if (IsAccessible(symbol))
-                return true;
-
-            if (!CanAccessPrivateSelfMembers())
-                return false;
-
-            return symbol.DeclaredAccessibility == Accessibility.Private &&
-                symbol.ContainingType is { } containingType &&
-                SymbolEqualityComparer.Default.Equals(containingType, selfType);
-        }
 
         TypeSymbol? GetSelfType()
         {
@@ -885,86 +842,8 @@ public static class CompletionProvider
                left.Span == right.Span &&
                ReferenceEquals(left.SyntaxTree, right.SyntaxTree);
 
-        static bool NeedsReceiverFallback(Symbol? symbol, TypeSymbol? type)
-        {
-            if (symbol is null)
-                return true;
-
-            if (symbol.Kind is SymbolKind.Error or SymbolKind.ErrorType)
-                return true;
-
-            if (type is null)
-                return true;
-
-            return type.TypeKind == TypeKind.Error;
-        }
-
-        IEnumerable<Symbol> GetTypeAccessMembers(TypeSymbol typeAccessSymbol)
-        {
-            if (typeAccessSymbol is NamedTypeSymbol namedType)
-            {
-                var staticMembers = namedType.GetMembers().Where(m =>
-                    IsTypeCompletionMember(m) &&
-                    IsAccessible(m) &&
-                    !(model.Compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard &&
-                      FrameworkProjectionCatalog.TryGetStandard(namedType, m.Name, out var descriptor) &&
-                      model.Compilation.GetTypeByMetadataName(descriptor.ProjectedContainer) is { } projectedContainer &&
-                      projectedContainer.GetMembers(m.Name).OfType<MethodSymbol>().Any()));
-                if (model.Compilation.Options.FrameworkProjectionMode == FrameworkProjectionMode.Standard)
-                    staticMembers = staticMembers.Concat(FrameworkProjectionCatalog.GetStandardMethods(model.Compilation, namedType));
-                return namedType is UnionSymbol union
-                    ? staticMembers.Concat(union.Variants.Where(IsAccessible))
-                    : staticMembers;
-            }
-
-            if (typeAccessSymbol is not TypeParameterSymbol typeParameter)
-                return Array.Empty<Symbol>();
-
-            binder.EnsureTypeParameterConstraintTypesResolved(ImmutableArray.Create(typeParameter));
-
-            var members = new List<Symbol>();
-            var seen = new HashSet<Symbol>(SymbolEqualityComparer.Default);
-            var visitedTypeParameters = new HashSet<TypeParameterSymbol>(SymbolEqualityComparer.Default);
-
-            void AddConstraintMembers(TypeSymbol constraintType)
-            {
-                if (constraintType is NamedTypeSymbol namedConstraint)
-                {
-                    foreach (var member in namedConstraint.GetMembers())
-                    {
-                        if (!member.IsStatic || !IsAccessible(member) || !seen.Add(member))
-                            continue;
-
-                        members.Add(member);
-                    }
-
-                    return;
-                }
-
-                if (constraintType is TypeParameterSymbol nestedTypeParameter &&
-                    visitedTypeParameters.Add(nestedTypeParameter))
-                {
-                    foreach (var nestedConstraint in nestedTypeParameter.ConstraintTypes)
-                        AddConstraintMembers(nestedConstraint);
-                }
-            }
-
-            visitedTypeParameters.Add(typeParameter);
-            foreach (var constraintType in typeParameter.ConstraintTypes)
-                AddConstraintMembers(constraintType);
-
-            return members;
-        }
-
-        IEnumerable<Symbol> GetNamespaceCompletionMembers(NamespaceSymbol namespaceSymbol)
-        {
-            var includeNamespaceMembers = model.Compilation.Options.AllowNamespaceMembers &&
-                                          model.Compilation.Options.AllowNamespaceMemberImports;
-
-            return namespaceSymbol.GetMembers()
-                .Concat(model.Compilation.GetNamespaceMembers(namespaceSymbol, includeNamespaceMembers))
-                .Where(IsAccessible);
-        }
+        IEnumerable<Symbol> GetNamespaceCompletionMembers(NamespaceSymbol scope)
+            => MemberAccessCompletion.NamespaceMembers(model.Compilation, binder, scope);
 
         void AddCompletionItem(Symbol symbol, TextSpan replacementSpan)
         {
@@ -1580,230 +1459,42 @@ public static class CompletionProvider
             return completions;
         }
 
-        // Conditional member access: value?.Member
-        var memberBinding = token.GetAncestor<MemberBindingExpressionSyntax>();
-        if (memberBinding is not null &&
-            (!forceInsertionAtCaret || memberBinding.Name.Identifier.IsMissing) &&
-            memberBinding.Parent is ConditionalAccessExpressionSyntax conditionalAccess)
+        if (MemberAccessCompletion.Create(token, position, forceInsertionAtCaret) is { } access)
         {
-            var operatorToken = memberBinding.OperatorToken;
-
-            if (position >= operatorToken.Span.End)
+            if (access.OrdinaryAccess is { } ordinary && IsImportLineCompletionContext(ordinary))
             {
-                var (symbol, type) = ResolveReceiver(conditionalAccess.Expression);
-                IEnumerable<Symbol>? members = null;
-                TypeSymbol? instanceTypeForExtensions = null;
-
-                if (NeedsReceiverFallback(symbol, type) && conditionalAccess.Expression is IdentifierNameSyntax receiverIdentifier)
+                if (access.Receiver is NameSyntax importReceiver &&
+                    TryResolveImportNamespaceOrType(importReceiver) is { } importSymbol)
                 {
-                    symbol = TryResolveReceiverSymbol(receiverIdentifier);
-                    type = GetTypeFromSymbol(symbol) ?? type;
+                    AddImportDirectiveMemberCompletions(importSymbol, access.Prefix, access.ReplacementSpan);
                 }
 
-                // For invocation expressions, prefer the invoked method return type.
-                // This avoids leaking argument/literal types into completion and
-                // correctly suppresses member access on unit/void returns.
-                if (conditionalAccess.Expression is InvocationExpressionSyntax &&
-                    symbol is MethodSymbol invokedMethod)
-                {
-                    type = invokedMethod.ReturnType;
-                    if (type.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-                        return completions;
-                }
-
-                if (symbol is NamespaceSymbol ns)
-                {
-                    members = GetNamespaceCompletionMembers(ns);
-                }
-                else if (conditionalAccess.Expression is SelfExpressionSyntax && GetSelfType() is { } currentSelfType)
-                {
-                    var completionType = ConditionalAccessBinding.LookupType(currentSelfType) ?? currentSelfType.GetNonNullableType();
-                    members = GetInstanceMembersIncludingBase(completionType)
-                        .Where(member => IsAccessibleOnSelf(member, completionType));
-                    instanceTypeForExtensions = completionType switch
-                    {
-                        NamedTypeSymbol named => named,
-                        ArrayTypeSymbol array => array,
-                        LiteralTypeSymbol literal => literal.UnderlyingType as TypeSymbol,
-                        _ => null
-                    };
-                }
-                else if (TryGetTypeAccessSymbol(symbol, type) is { } typeAccessSymbol)
-                {
-                    members = GetTypeAccessMembers(typeAccessSymbol);
-                }
-                else if (type is TypeSymbol instanceType)
-                {
-                    var completionType = ConditionalAccessBinding.LookupType(instanceType) ?? instanceType.GetNonNullableType();
-                    members = GetInstanceMembersIncludingBase(completionType).Where(IsAccessible);
-                    instanceTypeForExtensions = completionType switch
-                    {
-                        NamedTypeSymbol named => named,
-                        ArrayTypeSymbol array => array,
-                        LiteralTypeSymbol literal => literal.UnderlyingType as TypeSymbol,
-                        _ => null
-                    };
-                }
-                if (members is not null)
-                {
-                    var hasNameAtCaret = !memberBinding.Name.Identifier.IsMissing &&
-                        position > memberBinding.Name.Identifier.Span.Start;
-                    var prefix = hasNameAtCaret
-                        ? GetCompletionPrefix(memberBinding.Name.Identifier)
-                        : string.Empty;
-                    var nameSpan = hasNameAtCaret
-                        ? memberBinding.Name.Identifier.Span
-                        : new TextSpan(position, 0);
-
-                    foreach (var member in members.Where(m => NameMatchesPrefix(m.Name, prefix)))
-                        AddCompletionItem(member, nameSpan);
-
-                    if (TryGetTypeAccessSymbol(symbol, type) is { } staticExtensionReceiver)
-                        AddExtensionMemberCompletions(staticExtensionReceiver, prefix, nameSpan, ExtensionMemberKinds.StaticMethods | ExtensionMemberKinds.StaticProperties);
-
-                    if (instanceTypeForExtensions is not null)
-                        AddExtensionMemberCompletions(instanceTypeForExtensions, prefix, nameSpan, ExtensionMemberKinds.InstanceMethods | ExtensionMemberKinds.InstanceProperties);
-
-                    return completions;
-                }
-
-                // In conditional member-access context, avoid broad/global
-                // completions when the receiver cannot be resolved.
                 return completions;
             }
-        }
 
-        // Member access: Console.Wri
-        var memberAccess = token.GetAncestor<MemberAccessExpressionSyntax>();
-        if (memberAccess is not null && (!forceInsertionAtCaret || memberAccess.Name.Identifier.IsMissing))
-        {
-            var dotToken = memberAccess.OperatorToken;
-
-            if (position >= dotToken.Span.End)
+            Symbol? symbol;
+            TypeSymbol? type;
+            if (access.OrdinaryAccess is not null && access.Receiver is NameSyntax name &&
+                TryResolveNamespaceOrType(name) is { } namespaceOrType)
             {
-                Symbol? symbol = null;
-                TypeSymbol? type = null;
-                IEnumerable<Symbol>? members = null;
-                TypeSymbol? instanceTypeForExtensions = null;
-
-                var isRecoveredImportCompletion = IsImportLineCompletionContext(memberAccess);
-                if (isRecoveredImportCompletion)
-                {
-                    if (memberAccess.Expression is NameSyntax importReceiver &&
-                        TryResolveImportNamespaceOrType(importReceiver) is { } importReceiverSymbol)
-                    {
-                        var hasNameAtCaret = !memberAccess.Name.Identifier.IsMissing &&
-                            position > memberAccess.Name.Identifier.Span.Start;
-                        var prefix = hasNameAtCaret
-                            ? GetCompletionPrefix(memberAccess.Name.Identifier)
-                            : string.Empty;
-                        var nameSpan = hasNameAtCaret
-                            ? memberAccess.Name.Identifier.Span
-                            : new TextSpan(position, 0);
-
-                        AddImportDirectiveMemberCompletions(importReceiverSymbol, prefix, nameSpan);
-                    }
-
-                    return completions;
-                }
-
-                if (memberAccess.Expression is NameSyntax nameReceiver &&
-                    TryResolveNamespaceOrType(nameReceiver) is { } namespaceOrTypeReceiver)
-                {
-                    symbol = namespaceOrTypeReceiver;
-                    type = namespaceOrTypeReceiver as TypeSymbol;
-                }
-                else
-                {
-                    (symbol, type) = ResolveReceiver(memberAccess.Expression);
-                }
-
-                if (NeedsReceiverFallback(symbol, type) && memberAccess.Expression is IdentifierNameSyntax receiverIdentifier)
-                {
-                    symbol = TryResolveReceiverSymbol(receiverIdentifier);
-                    type = GetTypeFromSymbol(symbol) ?? type;
-                }
-
-                // For invocation expressions, prefer the invoked method return type.
-                // This avoids leaking argument/literal types into completion and
-                // correctly suppresses member access on unit/void returns.
-                if (memberAccess.Expression is InvocationExpressionSyntax &&
-                    symbol is MethodSymbol invokedMethod)
-                {
-                    type = invokedMethod.ReturnType;
-                    if (type.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-                        return completions;
-                }
-                else if (memberAccess.Expression is InvocationExpressionSyntax &&
-                    type?.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-                {
-                    return completions;
-                }
-
-                if (symbol is NamespaceSymbol ns)
-                {
-                    // Namespace or namespace alias: list its public members
-                    members = GetNamespaceCompletionMembers(ns);
-                }
-                else if (memberAccess.Expression is SelfExpressionSyntax && GetSelfType() is { } currentSelfType)
-                {
-                    var completionType = currentSelfType.GetNonNullableType();
-                    members = GetInstanceMembersIncludingBase(completionType)
-                        .Where(member => IsAccessibleOnSelf(member, completionType));
-                    instanceTypeForExtensions = completionType switch
-                    {
-                        NamedTypeSymbol named => named,
-                        ArrayTypeSymbol array => array,
-                        LiteralTypeSymbol literal => literal.UnderlyingType as TypeSymbol,
-                        _ => null
-                    };
-                }
-                else if (TryGetTypeAccessSymbol(symbol, type) is { } typeAccessSymbol)
-                {
-                    // Accessing a type-like receiver (named type or constrained type parameter):
-                    // show static members.
-                    members = GetTypeAccessMembers(typeAccessSymbol);
-                }
-                else if (type is TypeSymbol instanceType)
-                {
-                    var completionType = instanceType.GetNonNullableType();
-                    // Accessing an instance: show instance members
-                    members = GetInstanceMembersIncludingBase(completionType).Where(IsAccessible);
-                    instanceTypeForExtensions = completionType switch
-                    {
-                        NamedTypeSymbol named => named,
-                        ArrayTypeSymbol array => array,
-                        LiteralTypeSymbol literal => literal.UnderlyingType as TypeSymbol,
-                        _ => null
-                    };
-                }
-                if (members is not null)
-                {
-                    var hasNameAtCaret = !memberAccess.Name.Identifier.IsMissing &&
-                        position > memberAccess.Name.Identifier.Span.Start;
-                    var prefix = hasNameAtCaret
-                        ? GetCompletionPrefix(memberAccess.Name.Identifier)
-                        : string.Empty;
-                    var nameSpan = hasNameAtCaret
-                        ? memberAccess.Name.Identifier.Span
-                        : new TextSpan(position, 0);
-
-                    foreach (var member in members.Where(m => NameMatchesPrefix(m.Name, prefix)))
-                        AddCompletionItem(member, nameSpan);
-
-                    if (TryGetTypeAccessSymbol(symbol, type) is { } staticExtensionReceiver)
-                        AddExtensionMemberCompletions(staticExtensionReceiver, prefix, nameSpan, ExtensionMemberKinds.StaticMethods | ExtensionMemberKinds.StaticProperties);
-
-                    if (instanceTypeForExtensions is not null)
-                        AddExtensionMemberCompletions(instanceTypeForExtensions, prefix, nameSpan, ExtensionMemberKinds.InstanceMethods | ExtensionMemberKinds.InstanceProperties);
-
-                    return completions;
-                }
-
-                // In member-access context, avoid falling back to broad/global
-                // completions when the receiver cannot be resolved.
-                return completions;
+                symbol = namespaceOrType;
+                type = namespaceOrType as TypeSymbol;
             }
+            else
+            {
+                (symbol, type) = ResolveReceiver(access.Receiver);
+            }
+
+            if (access.Receiver is IdentifierNameSyntax identifier && MemberAccessCompletion.NeedsReceiverFallback(symbol, type))
+            {
+                symbol = TryResolveReceiverSymbol(identifier);
+                type = GetTypeFromSymbol(symbol) ?? type;
+            }
+
+            access.AddItems(model, binder, token, symbol, type,
+                access.Receiver is SelfExpressionSyntax ? GetSelfType() : null, hasExistingArgumentList, seen, completions);
+            // Unresolved receivers must not fall through to global suggestions.
+            return completions;
         }
 
         var qualifiedName = token.GetAncestor<QualifiedNameSyntax>();
