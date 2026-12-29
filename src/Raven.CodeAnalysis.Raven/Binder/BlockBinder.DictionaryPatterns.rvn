@@ -1,0 +1,58 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : DictionaryPatternServices {
+    val DictionaryPatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+
+    func DictionaryPatternServices.ResolveReceiver(type: TypeSymbol, matching: bool) -> NamedTypeSymbol? {
+        let named: NamedTypeSymbol = type else {
+            return null
+        }
+        let collection = if matching then Compilation!.PatternCollection(named, keyed: true) else null
+        return collection ?? DictionaryExpressionBinding.Receiver(named)
+    }
+
+    func DictionaryPatternServices.BindKey(syntax: ExpressionSyntax, keyType: TypeSymbol) -> BoundExpression {
+        if keyType.TypeKind == TypeKind.Error {
+            return BindExpression(syntax)
+        }
+
+        let key = BindExpressionWithTargetType(syntax, keyType)
+        let type: TypeSymbol = key.Type else {
+            return key
+        }
+        if type.TypeKind == TypeKind.Error || !ShouldAttemptConversion(key) {
+            return key
+        }
+
+        if IsAssignable(keyType, type, out let conversion) {
+            return ApplyConversion(key, keyType, conversion, syntax)
+        }
+
+        ReportCannotConvertFromTypeToType(
+            type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            keyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation())
+        return key
+    }
+
+    func DictionaryPatternServices.IsChecked(expression: BoundExpression) -> bool =>
+        IsCheckedContext(SemanticModel!.GetSyntax(expression), defaultValue: true)
+
+    func DictionaryPatternServices.BindValue(syntax: PatternSyntax,
+        type: TypeSymbol, keyword: SyntaxKind?) -> BoundPattern =>
+        if let binding: SyntaxKind = keyword {
+            BindPatternForAssignment(syntax, type, syntax, binding)
+        } else {
+            BindPattern(syntax, type)
+        }
+
+    func DictionaryPatternServices.BindDesignation(syntax: VariableDesignationSyntax?,
+        type: TypeSymbol) -> BoundDesignator? =>
+        BindWholePatternDesignation(syntax, type)
+
+    func DictionaryPatternServices.ReportInvalidDeconstruction(type: TypeSymbol, location: Location) =>
+        _diagnostics.ReportDictionaryDeconstructionRequiresDictionaryType(GetPatternTypeDisplay(type), location)
+}

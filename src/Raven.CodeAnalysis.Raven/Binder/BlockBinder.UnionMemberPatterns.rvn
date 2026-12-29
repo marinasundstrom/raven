@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : NominalPatternDispatchServices {
+    val NominalPatternDispatchServices.UnionCases: UnionCasePatternServices => self
+
+    val NominalPatternDispatchServices.ContainingSymbol: Symbol? => _containingSymbol
+
+    val NominalPatternDispatchServices.ObjectType: TypeSymbol =>
+        Compilation!.GetSpecialType(SpecialType.System_Object)
+
+    func NominalPatternDispatchServices.BindType(syntax: TypeSyntax) -> BoundExpression =>
+        BindTypeSyntaxAsExpression(syntax)
+
+    func NominalPatternDispatchServices.HasCase(name: string, arity: int?) -> bool => HasUnionCase(name, arity)
+
+    func UnionMemberLookupServices.Candidates(name: string) -> IEnumerable<NamedTypeSymbol> =>
+        LookupNamedTypeCandidates(name)
+
+    func UnionMemberLookupServices.ResolveMemberType(syntax: TypeSyntax) -> TypeSymbol {
+        // A namespace can qualify a type but cannot itself be a pattern type.
+        let expression = BindTypeSyntaxAsExpression(syntax)
+        return if let type: TypeSymbol = expression.Type {
+            EnsureTypeAccessible(type, syntax.GetLocation())
+        } else {
+            BindTypeSyntaxAndReport(syntax)
+        }
+    }
+}

@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : PropertyPatternServices {
+    val PropertyPatternServices.ObjectType: TypeSymbol =>
+        Compilation!.GetSpecialType(SpecialType.System_Object)
+
+    val PropertyPatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+
+    val PropertyPatternServices.ErrorSymbol: Symbol => Compilation!.ErrorSymbol
+
+    func PropertyPatternServices.CanMatch(input: TypeSymbol, target: TypeSymbol) -> bool =>
+        CanPatternMatchInputType(input, target)
+
+    func PropertyPatternServices.Members(receiver: TypeSymbol, name: string) -> IEnumerable<Symbol> {
+        let resolved = EnsureSourceMemberSignatureDeclaredForExactLookup(receiver, name)
+        return SymbolQuery(name, resolved, IsStatic: false).Lookup(self)
+    }
+
+    func PropertyPatternServices.CanRead(member: Symbol, location: Location) -> bool => match member {
+        PropertySymbol { GetMethod: MethodSymbol getter } property =>
+            EnsureMemberAccessible(property, location, "property") && EnsureMemberAccessible(getter, location, "getter")
+        FieldSymbol storage => EnsureMemberAccessible(storage, location, "field")
+        _ => false
+    }
+
+    func PropertyPatternServices.AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol =>
+        EnsureTypeAccessible(type, location)
+
+    func PropertyPatternServices.BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern =>
+        BindPattern(syntax, expected)
+
+    func PropertyPatternServices.BindDesignation(syntax: VariableDesignationSyntax?,
+        type: TypeSymbol) -> BoundDesignator? =>
+        BindWholePatternDesignation(syntax, type)
+}

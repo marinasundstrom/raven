@@ -1,0 +1,34 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : VariablePatternServices {
+    val VariablePatternServices.AmbientKeyword: SyntaxKind => _ambientPatternDeclarationBindingKeyword
+
+    val VariablePatternServices.Positional: PositionalPatternServices => self
+
+    func VariablePatternServices.ResolveAnnotation(syntax: TypeSyntax) -> TypeSymbol =>
+        EnsureTypeAccessible(BindTypeSyntaxAndReport(syntax), syntax.GetLocation())
+
+    func VariablePatternServices.PatternMatches(input: TypeSymbol, declared: TypeSymbol) -> bool =>
+        PatternCanMatch(input, declared)
+
+    func VariablePatternServices.ReportMismatch(input: TypeSymbol, declared: TypeSymbol, location: Location) =>
+        ReportCannotConvertFromTypeToType(input, declared, location)
+
+    func VariablePatternServices.CacheDesignation(syntax: VariableDesignationSyntax, designator: BoundDesignator) =>
+        CacheBoundNode(syntax, designator)
+
+    private func BindVariableDesignation(syntax: VariableDesignationSyntax,
+        isMutable: bool, expectedType: TypeSymbol?) -> BoundPattern =>
+        VariablePatternBinding.BindVariable(self, _diagnostics, syntax, isMutable, expectedType)
+
+    private func BindPositionalPatternElementDesignation(element: PositionalPatternElementSyntax,
+        pattern: BoundPattern) -> BoundPattern =>
+        VariablePatternBinding.BindNamedElement(self, _diagnostics, element, pattern)
+
+    private func BindWholePatternDesignation(designation: VariableDesignationSyntax?,
+        expectedType: TypeSymbol) -> BoundDesignator? =>
+        VariablePatternBinding.BindWhole(self, designation, expectedType)
+}

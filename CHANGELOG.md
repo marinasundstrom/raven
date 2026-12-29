@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a compiler crash when a property pattern used a namespace as its
+  type. Simple and qualified namespace names now produce RAV0103.
+
 - Block binders now allocate the recursion guard for incomplete local
   declarations only when a lookup needs to retry binding.
 

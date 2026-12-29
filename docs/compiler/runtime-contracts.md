@@ -1,3 +1,8 @@
+**Pattern type lookup.** A namespace can qualify a type in a pattern.
+When the final name resolves to a namespace, the binder reports the
+ordinary type lookup diagnostic (RAV0103) and continues with an error
+type. Accessibility checking only runs on a resolved type.
+
 **Freestanding macro queries.** Bind the replacement under its declared
 result constraint before applying the caller's conversion. If a macro
 promises `int` and expands to `default` in a `long` initializer,

@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block pattern binding (2026-12-29)
+
+Thirteen Raven block binder partials now connect the existing pattern
+algorithms to name resolution, conversion, variable capture and the
+bound-node cache. They cover constant, declaration, operator, parameter,
+property, sequence, dictionary, union and deconstruction patterns.
+The hybrid redirects 99 methods and property getters to Raven using an
+explicit binder receiver. The host still supplies assignment state,
+specialized expression binders and the pattern algorithms behind those
+service calls.
+
+A namespace expression has no type. Passing it to accessibility checking
+crashed the seed on both `value is System { }` and a qualified namespace.
+Both sources now use the ordinary type diagnostic path when the resolved
+expression lacks a type. The two regression cases reproduce the original
+exception and check RAV0103 after the fix.
+
+The deconstruction lookup declares its member sequence as
+`IEnumerable<Symbol>`. Without that context Raven rejected the conditional
+between an interface sequence and an implementing immutable array.
+Review inference when one branch already has the desired interface type
+and the other requires boxing.
+
+The C# seed and both hybrids passed the same 1,779 focused tests and
+7,709 parity tests. Both Raven assemblies passed IL verification. Each
+host compiled a neoCLR sequence pattern with two captures and an enum
+match. Both the interpreter and JIT printed 8 and 6.
+
 ## Port block symbol queries and identifier binding (2026-12-29)
 
 The Raven block binder now implements the declaration and reference

@@ -13,6 +13,18 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class IsPatternSemanticTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("System")]
+    [InlineData("System.Collections")]
+    public void NamespaceInPropertyPattern_ReportsInvalidType(string name)
+    {
+        var tree = Raven.CodeAnalysis.Syntax.SyntaxTree.ParseText($"func Test(value: object) -> bool => value is {name} {{ }}");
+        var compilation = Compilation.Create("NamespacePattern", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV0103", diagnostic.Id);
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData("nuint", "-1")]

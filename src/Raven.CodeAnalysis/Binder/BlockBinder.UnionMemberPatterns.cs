@@ -22,5 +22,11 @@ partial class BlockBinder : NominalPatternDispatchServices
         => LookupNamedTypeCandidates(name);
 
     TypeSymbol UnionMemberLookupServices.ResolveMemberType(TypeSyntax syntax)
-        => EnsureTypeAccessible(BindTypeSyntaxAsExpression(syntax).Type, syntax.GetLocation());
+    {
+        // A namespace can qualify a type but cannot itself be a pattern type.
+        var expression = BindTypeSyntaxAsExpression(syntax);
+        return expression.Type is { } type
+            ? EnsureTypeAccessible(type, syntax.GetLocation())
+            : BindTypeSyntaxAndReport(syntax);
+    }
 }

@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : SequencePatternServices {
+    val SequencePatternServices.ErrorType: TypeSymbol => Compilation!.ErrorTypeSymbol
+
+    func SequencePatternServices.GetElementType(input: TypeSymbol) -> TypeSymbol? =>
+        SequencePatternTypes.Element(Compilation!, input)
+
+    func SequencePatternServices.GetSliceType(input: TypeSymbol, element: TypeSymbol, length: int?) -> TypeSymbol =>
+        SequencePatternTypes.Slice(Compilation!, input, element, length)
+
+    func SequencePatternServices.BindElement(syntax: PatternSyntax,
+        type: TypeSymbol, keyword: SyntaxKind?) -> BoundPattern =>
+        if let binding: SyntaxKind = keyword {
+            BindPatternForAssignment(syntax, type, syntax, binding)
+        } else {
+            BindPositionalPatternElement(syntax, type)
+        }
+
+    func SequencePatternServices.BindDesignation(syntax: VariableDesignationSyntax?,
+        type: TypeSymbol) -> BoundDesignator? =>
+        BindWholePatternDesignation(syntax, type)
+
+    func SequencePatternServices.ReportInvalidDeconstruction(type: TypeSymbol, location: Location) =>
+        ReportSequenceDeconstructionRequiresSequenceType(type, location)
+}
