@@ -1,14 +1,24 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : InvocationCalleeServices
+partial class BlockBinder : InvocationCalleeServices, UnionInvocationServices
 {
+    private BoundExpression BindInvocationExpression(InvocationExpressionSyntax syntax)
+    {
+        return ApplyConditionalCallPolicy(BindInvocationExpressionCore(syntax), syntax);
+    }
+
+    private BoundExpression ApplyConditionalCallPolicy(BoundExpression expression, SyntaxNode syntax)
+        => ConditionalCallBinding.Apply(this, expression, syntax);
+
+    BoundExpression UnionInvocationServices.FieldValue(ExpressionSyntax expression, TypeSymbol? target)
+        => ((ObjectInitializerServices)this).Right(expression, target);
+
     private BoundExpression BindInvocationExpressionCore(InvocationExpressionSyntax syntax)
         => InvocationCalleeBinding.Bind(this, syntax);
 
@@ -51,7 +61,8 @@ partial class BlockBinder : InvocationCalleeServices
         if (syntax.Expression is not MemberAccessExpressionSyntax memberAccess)
             return invocation;
 
-        if (methodGroup.Receiver is BoundTypeExpression typeReceiver &&
+        var receiver = methodGroup.Receiver;
+        if (receiver is BoundTypeExpression typeReceiver &&
             invocation is BoundInvocationExpression selectedCall)
         {
             if (selectedCall.Method.IsStatic)
@@ -69,7 +80,7 @@ partial class BlockBinder : InvocationCalleeServices
                 }
                 var valueReceiver = BindIdentifierName(sameNamedReceiver);
                 CacheBoundNode(sameNamedReceiver, valueReceiver);
-                if (IsErrorExpression(valueReceiver))
+                if (valueReceiver is BoundErrorExpression)
                     return valueReceiver;
                 ReportNullableValueMemberAccess(valueReceiver, sameNamedReceiver);
                 invocation = new BoundInvocationExpression(selectedCall.Method, selectedCall.Arguments,
@@ -77,10 +88,10 @@ partial class BlockBinder : InvocationCalleeServices
                     selectedCall.IsConditionallyOmitted);
             }
         }
-        if (methodGroup.Receiver?.Type is { IsNullable: true } nullableType &&
+        if (receiver?.Type is { IsNullable: true } nullableType &&
             !(invocation is BoundInvocationExpression call && MemberReceiverBinding.AcceptsNullableExtensionReceiver(call.Method)) &&
             Compilation.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null)
-            ReportNullableValueMemberAccess(methodGroup.Receiver, memberAccess.Expression);
+            ReportNullableValueMemberAccess(receiver, memberAccess.Expression);
         return invocation;
     }
 

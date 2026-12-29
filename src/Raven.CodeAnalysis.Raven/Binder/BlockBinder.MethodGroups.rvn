@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : MethodGroupServices {
+    private field _invocationResolver: MethodGroupBinding?
+
+    private func BindInvocationOnMethodGroup(methodGroup: BoundMethodGroupExpression, syntax: InvocationExpressionSyntax) -> BoundExpression {
+        _invocationResolver ??= MethodGroupBinding(self)
+        return _invocationResolver!.Bind(_diagnostics, methodGroup, syntax)
+    }
+
+    func MethodGroupServices.Target(syntax: InvocationExpressionSyntax) -> TypeSymbol? => GetScopedTargetType(syntax)
+
+    func MethodGroupServices.TypeArgument(syntax: TypeSyntax) -> TypeSymbol =>
+        BindTypeSyntaxAsExpression(syntax).Type ?? Compilation!.ErrorTypeSymbol
+
+    func MethodGroupServices.Construct(type: NamedTypeSymbol, syntax: InvocationExpressionSyntax) -> BoundExpression =>
+        BindConstructorInvocation(type, syntax, receiverSyntax: syntax.Expression, receiver: null)
+
+    func MethodGroupServices.Invoke(method: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression?,
+        extension: BoundExpression?, receiverSyntax: SyntaxNode, syntax: InvocationExpressionSyntax) -> BoundInvocationExpression {
+        let converted = ConvertInvocationArguments(method, arguments, extension, receiverSyntax, syntax, out let source)
+        ReportMemberUseDiagnostics(method, syntax.Expression.GetLocation())
+        return BoundInvocationExpression(method, converted, receiver, source)
+    }
+
+    private func FilterInvocationCandidatesForArgumentBinding(methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, receiver: BoundExpression? = null) -> ImmutableArray<MethodSymbol> =>
+        MethodGroupBinding.Filter(Compilation!, methods, arguments.Count, receiver)
+
+    protected func BindInvocationArgumentsWithCandidateTargetTypes(methods: ImmutableArray<MethodSymbol>,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>, out hasErrors: bool, receiver: BoundExpression? = null,
+        pipeReceiverType: TypeSymbol? = null, explicitTypeArguments: ImmutableArray<TypeSymbol> = default) -> BoundArgument[] =>
+        InvocationArgumentBinding.Bind(self, methods, arguments, out hasErrors, receiver, pipeReceiverType, explicitTypeArguments)
+
+    val InvocationArgumentServices.Scope: Binder => self
+
+    func InvocationArgumentServices.NormalizeTarget(type: TypeSymbol) -> TypeSymbol => UnwrapAlias(UnwrapTaskLikeTargetType(type))
+
+    func InvocationArgumentServices.IsNaturalValue(expression: ExpressionSyntax) -> bool {
+        let value = {
+            use scope = _diagnostics.CreateNonReportingScope()
+            BindExpression(expression)
+        }
+        RemoveCachedBoundNode(expression)
+        return value is not BoundMethodGroupExpression && !HasExpressionErrors(value)
+    }
+
+    func InvocationArgumentServices.BindArgument(argument: ArgumentSyntax, target: TypeSymbol?, kind: RefKind) -> BoundExpression =>
+        InvocationOperandBinding.Bind(self, _diagnostics, argument, target, kind)
+
+    func InvocationArgumentServices.Forget(expression: ExpressionSyntax) => RemoveCachedBoundNode(expression)
+
+    func InvocationArgumentServices.RecordTargets(lambda: FunctionExpressionSyntax, methods: ImmutableArray<MethodSymbol>,
+        index: int, extension: bool, receiver: TypeSymbol?, pipe: bool, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) =>
+        RecordLambdaTargets(lambda, methods, index, extension, receiver, pipe, substitutions)
+
+    func InvocationResolutionServices.Compatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool =>
+        EnsureLambdaCompatible(parameter, lambda)
+
+    func InvocationResolutionServices.ReportUse(method: MethodSymbol, location: Location) => ReportMemberUseDiagnostics(method, location)
+
+    func InvocationResolutionServices.ConstraintFailure(result: OverloadResolutionResult, location: Location) -> bool =>
+        ReportTypeArgumentConstraintFailureIfPresent(result, location)
+}

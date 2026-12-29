@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : InvocationOperandServices {
+    func InvocationOperandServices.BindStorage(identifier: IdentifierNameSyntax, target: TypeSymbol?) -> BoundExpression {
+        use scope = PushTargetType(target, identifier)
+        return BindIdentifierName(identifier, applyFlowNarrowing: false)
+    }
+
+    func InvocationOperandServices.BindValue(expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if let type: TypeSymbol = target {
+            BindExpressionWithTargetType(expression, type)
+        } else {
+            BindExpression(expression)
+        }
+
+    func InvocationOperandServices.HasOperandErrors(expression: BoundExpression) -> bool => HasExpressionErrors(expression)
+
+    func InvocationOperandServices.CurrentLocal(name: string) -> LocalSymbol? =>
+        if _locals.TryGetValue(name, out let existing) && existing.Depth == _scopeDepth then existing.Symbol else null
+
+    func InvocationOperandServices.Lookup(name: string) -> Symbol? => LookupSymbol(name)
+
+    func InvocationOperandServices.Declare(identifier: IdentifierNameSyntax, name: string, mutable: bool,
+        type: TypeSymbol, previous: LocalSymbol?) -> LocalSymbol {
+        let local = CreateLocalSymbol(identifier, name, mutable, type, recordDeclaration: previous is null)
+        if let prior: LocalSymbol = previous {
+            _declarationState.ReplaceDeclaredLocal(prior, local, identifier)
+        }
+        return local
+    }
+
+    func InvocationOperandServices.Remember(identifier: IdentifierNameSyntax, access: BoundLocalAccess) =>
+        CacheBoundNode(identifier, access)
+
+    private func BindInvocationArguments(arguments: SeparatedSyntaxList<ArgumentSyntax>, out hasErrors: bool) -> BoundArgument[] =>
+        InvocationOperandBinding.BindList(self, _diagnostics, arguments, null, null, out hasErrors)
+
+    private func BindInvocationArguments(arguments: SeparatedSyntaxList<ArgumentSyntax>,
+        method: MethodSymbol, receiver: BoundExpression?, out hasErrors: bool) -> BoundArgument[] =>
+        InvocationOperandBinding.BindList(self, _diagnostics, arguments, method, receiver, out hasErrors)
+}

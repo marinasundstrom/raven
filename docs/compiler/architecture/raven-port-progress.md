@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port invocation dispatch and method group services (2026-12-29)
+
+Five block binder partials now connect callee lookup, receiver selection,
+argument binding and method group resolution. A symbol query binds the
+callee before conditional omission. Binding the whole invocation also
+applies the conditional call policy. Both implementations retain the
+resolver per binder and reuse the receiver, nullable type and compilation
+within their respective lookups.
+
+The .NET 11 harness redirects another 57 methods and getters. It checks
+calls into the Raven callee, conditional call, union invocation, dispatch,
+operand and candidate argument helpers alongside the conversion helpers.
+It passes the binder explicitly. The host still provides the resolver
+field and the C# method group resolver, member access, constructors and
+lambda services. The separately tested Raven resolver has yet to run
+inside a complete Raven binder. The new non-null assertion reads the
+resolver immediately after lazy initialization.
+
+The updated C# reference, hybrid and rebuilt hybrid matched the baseline
+by name on 1,395 focused cases and 7,709 parity cases each. Coverage
+includes same-named receivers, ambiguous union cases, out declarations
+and omitted conditional calls with side effects. Both Raven assemblies
+passed IL verification. Each host compiled an overloaded instance call
+for neoCLR. The interpreter and JIT printed 8 with an optional argument
+omitted and 6 with named arguments in reverse order.
+
 ## Port block argument conversion and optional arguments (2026-12-29)
 
 Five partials connect the block binder to argument conversion, caller

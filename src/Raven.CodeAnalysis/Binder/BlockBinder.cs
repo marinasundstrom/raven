@@ -12,10 +12,8 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
-    private MethodGroupBinding? _invocationResolver;
-
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
 
@@ -117,20 +115,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     {
         var types = MethodCandidates.TypeArguments(this, generic);
         return types.IsDefault ? null : types;
-    }
-
-    private static string GetSymbolKindForDiagnostic(Symbol symbol)
-    {
-        return symbol switch
-        {
-            MethodSymbol method when method.MethodKind == MethodKind.Constructor => "constructor",
-            MethodSymbol => "method",
-            PropertySymbol => "property",
-            FieldSymbol => "field",
-            EventSymbol => "event",
-            NamedTypeSymbol => "type",
-            _ => "member"
-        };
     }
 
     internal ImmutableArray<LocalSymbol> GetDeclaredLocalsForTesting()
@@ -528,16 +512,8 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return failed ? null : bound;
     }
 
-    bool InvocationResolutionServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
-        EnsureLambdaCompatible(parameter, lambda);
-
     bool PipelineServices.Accessible(MethodSymbol method, Location location) =>
         EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method));
-
-    void InvocationResolutionServices.ReportUse(MethodSymbol method, Location location) => ReportMemberUseDiagnostics(method, location);
-
-    bool InvocationResolutionServices.ConstraintFailure(OverloadResolutionResult result, Location location) =>
-        ReportTypeArgumentConstraintFailureIfPresent(result, location);
 
     private BoundInvocationExpression CreateStringConcatInvocation(
         MethodSymbol method, BoundExpression left, BoundExpression right, SyntaxNode? syntax)
@@ -674,56 +650,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
         => HasExpressionErrors(condition) ? condition : TruthOperatorBinding.Condition(this, condition, syntax);
-
-    private BoundExpression BindInvocationExpression(InvocationExpressionSyntax syntax)
-    {
-        return ApplyConditionalCallPolicy(BindInvocationExpressionCore(syntax), syntax);
-    }
-
-    private BoundExpression ApplyConditionalCallPolicy(BoundExpression expression, SyntaxNode syntax)
-        => ConditionalCallBinding.Apply(this, expression, syntax);
-
-    BoundExpression UnionInvocationServices.FieldValue(ExpressionSyntax expression, TypeSymbol? target)
-        => ((ObjectInitializerServices)this).Right(expression, target);
-
-    private bool ReportAmbiguousUnionCase(SyntaxNode call, string name, int? typeArgumentCount = null)
-    {
-        if (UnionCaseLookup.FindAmbiguity(this, _containingSymbol, name, typeArgumentCount) is not { } pair)
-            return false;
-
-        var (first, second) = UnionSymbolExtensions.FormatAmbiguousCasePair(pair.First, pair.Second);
-        _diagnostics.ReportCallIsAmbiguous(first, second, call.GetLocation());
-        return true;
-    }
-
-    private void ReportNullableValueMemberAccess(BoundExpression? receiver, SyntaxNode receiverSyntax)
-    {
-        if (receiver is null or BoundTypeExpression or BoundNamespaceExpression ||
-            receiver.Type is null ||
-            !receiver.Type.IsNullable)
-        {
-            return;
-        }
-
-        _diagnostics.ReportNullableValueMemberAccess(
-            receiver.Type.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            receiverSyntax.GetLocation());
-    }
-
-    private static bool IsErrorExpression(BoundExpression expression)
-        => expression is BoundErrorExpression;
-
-    private static bool HasExpressionErrors(BoundExpression expression)
-        => ArgumentDiagnostics.HasExpressionErrors(expression);
-
-    private BoundErrorExpression AsErrorExpression(BoundExpression expression)
-    {
-        return expression as BoundErrorExpression
-            ?? new BoundErrorExpression(
-                expression.Type ?? Compilation.ErrorTypeSymbol,
-                null,
-                BoundExpressionReason.OtherError);
-    }
 
     private string GetPatternTypeDisplay(TypeSymbol type)
     {

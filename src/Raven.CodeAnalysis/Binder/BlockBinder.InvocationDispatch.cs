@@ -22,8 +22,11 @@ partial class BlockBinder : InvocationDispatchServices
         => GetAccessibleMethods(methods, location);
 
     ImmutableArray<MethodSymbol> InvocationDispatchServices.NamespaceMethods(NamespaceSymbol owner, string name)
-        => MethodCandidates.Distinct(Compilation.GetNamespaceMembers(owner, name, Compilation.Options.AllowNamespaceMemberImports)
+    {
+        var compilation = Compilation;
+        return MethodCandidates.Distinct(compilation.GetNamespaceMembers(owner, name, compilation.Options.AllowNamespaceMemberImports)
             .OfType<MethodSymbol>().ToImmutableArray());
+    }
 
     bool InvocationDispatchServices.AmbiguousCase(InvocationExpressionSyntax syntax, string name)
         => ReportAmbiguousUnionCase(syntax, name);
