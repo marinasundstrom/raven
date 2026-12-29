@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -7,6 +6,14 @@ namespace Raven.CodeAnalysis.Diagnostics;
 
 internal static class AnalyzerContractFacts
 {
+    public static Symbol GetDeclaration(Symbol symbol)
+        => symbol.UnderlyingSymbol switch
+        {
+            MethodSymbol method => method.OriginalDefinition?.UnderlyingSymbol ?? method,
+            PropertySymbol property => property.OriginalDefinition?.UnderlyingSymbol ?? property,
+            var other => other,
+        };
+
     public static bool IsContractMethod(MethodSymbol method)
     {
         method = UnwrapMethod(method);
@@ -49,14 +56,14 @@ internal static class AnalyzerContractFacts
 
     private static bool ImplementsInterfaceMethod(MethodSymbol method)
     {
-        if (method.ContainingType is null)
+        if (method.ContainingType is not { } owner)
             return false;
 
-        foreach (var interfaceType in method.ContainingType.AllInterfaces)
+        foreach (var interfaceType in owner.AllInterfaces)
         {
-            foreach (var interfaceMember in interfaceType.GetMembers(method.Name).OfType<MethodSymbol>())
+            foreach (var member in interfaceType.GetMembers(method.Name))
             {
-                if (interfaceMember.MethodKind != MethodKind.Ordinary)
+                if (member is not MethodSymbol { MethodKind: MethodKind.Ordinary } interfaceMember)
                     continue;
 
                 if (HasSameSignature(method, interfaceMember))
@@ -69,14 +76,14 @@ internal static class AnalyzerContractFacts
 
     private static bool ImplementsInterfaceProperty(PropertySymbol property)
     {
-        if (property.ContainingType is null)
+        if (property.ContainingType is not { } owner)
             return false;
 
-        foreach (var interfaceType in property.ContainingType.AllInterfaces)
+        foreach (var interfaceType in owner.AllInterfaces)
         {
-            foreach (var interfaceMember in interfaceType.GetMembers(property.Name).OfType<PropertySymbol>())
+            foreach (var member in interfaceType.GetMembers(property.Name))
             {
-                if (interfaceMember.IsIndexer != property.IsIndexer)
+                if (member is not PropertySymbol interfaceMember || interfaceMember.IsIndexer != property.IsIndexer)
                     continue;
 
                 if (SymbolEqualityComparer.Default.Equals(property.Type, interfaceMember.Type))
@@ -89,7 +96,7 @@ internal static class AnalyzerContractFacts
 
     private static bool HasSameSignature(MethodSymbol candidate, MethodSymbol contract)
     {
-        if (!SymbolEqualityComparer.Default.Equals(candidate.ReturnType, contract.ReturnType))
+        if (candidate.Arity != contract.Arity || !SymbolEqualityComparer.Default.Equals(candidate.ReturnType, contract.ReturnType))
             return false;
 
         return HasSameParameters(candidate.Parameters, contract.Parameters);

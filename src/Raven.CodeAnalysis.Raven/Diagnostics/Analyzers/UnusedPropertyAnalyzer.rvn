@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class UnusedPropertyAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9018"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Property is never used",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Property '{0}' is never used.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) {
+        context.EnableConcurrentExecution()
+        context.RegisterCompilationAction(AnalyzeCompilation)
+    }
+
+    private static func AnalyzeCompilation(context: CompilationAnalysisContext) {
+        let includePublic = context.Compilation.Options.OutputKind == OutputKind.ConsoleApplication
+        let candidates = CollectCandidates(context.Compilation, includePublic, context.SyntaxTree, context.CancellationToken)
+        if candidates.Count == 0 {
+            return
+        }
+
+        let remaining = HashSet<Symbol>(SymbolEqualityComparer.Default)
+        let names = HashSet<string>(StringComparer.Ordinal)
+        for candidate in candidates {
+            remaining.Add(candidate.Symbol)
+            names.Add(candidate.Symbol.Name)
+        }
+        RemoveReferences(context.Compilation, remaining, names, context.CancellationToken)
+        for candidate in candidates {
+            if remaining.Contains(candidate.Symbol) {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, candidate.Location, candidate.Symbol.Name))
+            }
+        }
+    }
+
+    private static func CollectCandidates(
+        compilation: Compilation,
+        includePublic: bool,
+        targetTree: SyntaxTree?,
+        cancellationToken: CancellationToken
+    ) -> List<Candidate> {
+        let candidates = List<Candidate>()
+        let trees: IEnumerable<SyntaxTree> = if let selected: SyntaxTree = targetTree {
+            [selected]
+        } else {
+            compilation.SyntaxTrees
+        }
+        for tree in trees {
+            let model = compilation.GetSemanticModel(tree)
+            let root = tree.GetRoot(cancellationToken)
+            for declaration in root.DescendantNodesAndSelf().OfType<TypeDeclarationSyntax>() {
+                cancellationToken.ThrowIfCancellationRequested()
+                if declaration.Kind is not (SyntaxKind.ClassDeclaration or SyntaxKind.StructDeclaration) {
+                    continue
+                }
+                for member in declaration.Members {
+                    let property: PropertyDeclarationSyntax = member else {
+                        continue
+                    }
+                    let symbol: PropertySymbol = model.GetDeclaredSymbol(property) else {
+                        continue
+                    }
+                    if symbol.IsImplicitlyDeclared || symbol.IsIndexer ||
+                        (!includePublic && symbol.DeclaredAccessibility == Accessibility.Public) ||
+                        AnalyzerContractFacts.IsContractProperty(symbol) {
+                        continue
+                    }
+
+                    candidates.Add(Candidate(AnalyzerContractFacts.GetDeclaration(symbol), property.Identifier.GetLocation()))
+                }
+            }
+        }
+        return candidates
+    }
+
+    private static func RemoveReferences(
+        compilation: Compilation,
+        remaining: HashSet<Symbol>,
+        names: HashSet<string>,
+        cancellationToken: CancellationToken
+    ) {
+        // References may come from any tree, even when reporting for just one.
+        for tree in compilation.SyntaxTrees {
+            let model = compilation.GetSemanticModel(tree)
+            for node in tree.GetRoot(cancellationToken).DescendantNodesAndSelf() {
+                let target = match node {
+                    InvocationExpressionSyntax invocation => invocation.Expression
+                    _ => node
+                }
+                if !CanReferenceCandidate(target, names) {
+                    continue
+                }
+
+                cancellationToken.ThrowIfCancellationRequested()
+                try {
+                    if let symbol: Symbol = model.GetSymbolInfo(target).Symbol {
+                        if remaining.Remove(AnalyzerContractFacts.GetDeclaration(symbol)) && remaining.Count == 0 {
+                            return
+                        }
+                    }
+                } catch (Exception ex) when ex is not OperationCanceledException {
+                    continue
+                }
+            }
+        }
+    }
+
+    private static func CanReferenceCandidate(node: SyntaxNode, names: HashSet<string>) -> bool =>
+        match node {
+            IdentifierNameSyntax identifier => names.Contains(identifier.Identifier.ValueText)
+            MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } => names.Contains(name.Identifier.ValueText)
+            _ => false
+        }
+
+    private readonly record struct Candidate(Symbol: Symbol, Location: Location)
+}

@@ -17,6 +17,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port unused method and property analysis (2026-12-29)
+
+Ported RAV9018 and RAV9019 with the shared interface contract checks.
+Three new checks failed on the original C# library. Both implementations
+now distinguish interface methods by generic arity and map references
+on constructed members to their declarations. A single set tracks
+remaining candidates and permits an early exit when all have been used.
+Local and member invocation scans share the same cancellation behavior.
+
+All 20 new .NET 11 cases passed on both versions, including overloads,
+generic receivers, entry points, local functions and filtered tree analysis
+with references in other files. The 35 adjacent C# cases matched baseline.
+All 7,906 shared cases matched and the Raven run passed another 64. ILVerify
+passed for the analyzer component. These additions postdate the whole-library
+build at 8ad3f560b.
+
 ## Port disposable ownership checks and correct implicit returns (2026-12-29)
 
 The original C# analyzer reported RAV9033 for a returned local and its

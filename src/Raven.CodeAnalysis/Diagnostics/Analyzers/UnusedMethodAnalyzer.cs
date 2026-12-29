@@ -52,16 +52,21 @@ public sealed class UnusedMethodAnalyzer : DiagnosticAnalyzer
         var candidateNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var candidate in candidates)
         {
-            candidateSymbols.Add(candidate.Symbol.UnderlyingSymbol);
+            candidateSymbols.Add(candidate.Symbol);
             candidateNames.Add(candidate.Symbol.Name);
         }
 
-        var invoked = new HashSet<Symbol>(SymbolEqualityComparer.Default);
-        MarkInvokedMethods(context.Compilation, candidateSymbols, candidateNames, invoked, context.CancellationToken);
+        foreach (var tree in context.Compilation.SyntaxTrees)
+        {
+            var model = context.Compilation.GetSemanticModel(tree);
+            RemoveInvocations(model, tree.GetRoot(context.CancellationToken), candidateSymbols, candidateNames, context.CancellationToken);
+            if (candidateSymbols.Count == 0)
+                return;
+        }
 
         foreach (var candidate in candidates)
         {
-            if (invoked.Contains(candidate.Symbol.UnderlyingSymbol))
+            if (!candidateSymbols.Contains(candidate.Symbol))
                 continue;
 
             context.ReportDiagnostic(Diagnostic.Create(
@@ -127,7 +132,7 @@ public sealed class UnusedMethodAnalyzer : DiagnosticAnalyzer
                     if (!CanReport(methodSymbol, entryPointSymbols, includePublic))
                         continue;
 
-                    candidates.Add(new Candidate(methodSymbol, methodDecl.Identifier.GetLocation()));
+                    candidates.Add(new Candidate(AnalyzerContractFacts.GetDeclaration(methodSymbol), methodDecl.Identifier.GetLocation()));
                 }
             }
         }
@@ -177,12 +182,12 @@ public sealed class UnusedMethodAnalyzer : DiagnosticAnalyzer
 
         var candidateSymbols = new HashSet<Symbol>(SymbolEqualityComparer.Default);
         foreach (var candidate in candidates)
-            candidateSymbols.Add(candidate.Symbol.UnderlyingSymbol);
+            candidateSymbols.Add(candidate.Symbol);
 
-        var invoked = GetInvokedMethods(context.SemanticModel, body, candidateSymbols);
+        RemoveInvocations(context.SemanticModel, body, candidateSymbols, null, context.CancellationToken);
         foreach (var candidate in candidates)
         {
-            if (invoked.Contains(candidate.Symbol.UnderlyingSymbol))
+            if (!candidateSymbols.Contains(candidate.Symbol))
                 continue;
 
             context.ReportDiagnostic(new Diagnostic(
@@ -210,7 +215,7 @@ public sealed class UnusedMethodAnalyzer : DiagnosticAnalyzer
             if (methodSymbol.MethodKind != MethodKind.Ordinary || methodSymbol.IsExtern)
                 continue;
 
-            candidates.Add(new Candidate(methodSymbol, function.Identifier.GetLocation()));
+            candidates.Add(new Candidate(AnalyzerContractFacts.GetDeclaration(methodSymbol), function.Identifier.GetLocation()));
         }
 
         return candidates;
@@ -230,45 +235,32 @@ public sealed class UnusedMethodAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static void MarkInvokedMethods(
-        Compilation compilation,
-        HashSet<Symbol> candidateSymbols,
-        HashSet<string> candidateNames,
-        HashSet<Symbol> invoked,
+    private static void RemoveInvocations(
+        SemanticModel model,
+        SyntaxNode root,
+        HashSet<Symbol> remaining,
+        HashSet<string>? names,
         CancellationToken cancellationToken)
     {
-        foreach (var tree in compilation.SyntaxTrees)
+        foreach (var invocation in root.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
         {
-            var model = compilation.GetSemanticModel(tree);
-            var root = tree.GetRoot(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (names is not null &&
+                (!TryGetInvokedSourceName(invocation.Expression, out var invokedName) || !names.Contains(invokedName)))
+                continue;
 
-            foreach (var invocation in root.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
+            Symbol? symbol;
+            try
             {
-                if (!TryGetInvokedSourceName(invocation.Expression, out var invokedName) ||
-                    !candidateNames.Contains(invokedName))
-                {
-                    continue;
-                }
-
-                Symbol? symbol = null;
-                try
-                {
-                    symbol = model.GetSymbolInfo(invocation.Expression).Symbol?.UnderlyingSymbol;
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    continue;
-                }
-
-                if (symbol is null || !candidateSymbols.Contains(symbol))
-                    continue;
-
-                invoked.Add(symbol);
+                symbol = model.GetSymbolInfo(invocation.Expression).Symbol;
             }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                continue;
+            }
+
+            if (symbol is not null && remaining.Remove(AnalyzerContractFacts.GetDeclaration(symbol)) && remaining.Count == 0)
+                return;
         }
     }
 
@@ -288,41 +280,5 @@ public sealed class UnusedMethodAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static HashSet<Symbol> GetInvokedMethods(
-        SemanticModel semanticModel,
-        SyntaxNode root,
-        HashSet<Symbol> candidateSymbols)
-    {
-        var invoked = new HashSet<Symbol>(SymbolEqualityComparer.Default);
-
-        foreach (var invocation in root.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>())
-        {
-            Symbol? symbol = null;
-            try
-            {
-                symbol = semanticModel.GetSymbolInfo(invocation.Expression).Symbol?.UnderlyingSymbol;
-            }
-            catch
-            {
-                continue;
-            }
-
-            if (symbol is not null && candidateSymbols.Contains(symbol))
-                invoked.Add(symbol);
-        }
-
-        return invoked;
-    }
-
-    private readonly struct Candidate
-    {
-        public Candidate(Symbol symbol, Location location)
-        {
-            Symbol = symbol;
-            Location = location;
-        }
-
-        public Symbol Symbol { get; }
-        public Location Location { get; }
-    }
+    private readonly record struct Candidate(Symbol Symbol, Location Location);
 }

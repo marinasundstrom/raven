@@ -22,6 +22,12 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+Unused property and method checks (`RAV9018` and `RAV9019`) consider references
+from all files in the compilation even when reporting on one file. A call
+through `Box<int>` counts as a use of the corresponding member on `Box<T>`.
+Interface implementations are exempt. If an interface declares `Run(x: int)`,
+a separate overload `Run<T>(x: int)` still needs its own use.
+
 ## Configure a rule
 
 Set severity by diagnostic ID in the nearest `.editorconfig`:

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unused-member diagnostics for references through constructed generic
+  types. A generic method overload with a different number of type parameters
+  from an interface member is now checked independently.
+
 - Fixed a false `RAV9033` warning when a function implicitly returns a
   disposable local, including a parenthesized local.
 
