@@ -443,7 +443,10 @@ After each benchmark, record the results in the
 revisions, host and target, build configuration, reproduction command, warmup
 and sample counts, units, and parity checks. Keep regressions and neutral
 results alongside gains. Distinguish measured allocation changes from timing
-changes and component runs from whole-compiler runs.
+changes and component runs from whole-compiler runs. Link the raw samples
+and the relevant port progress entry so the comparison can be audited.
+The [workspace syntax diagnostics benchmark](../api/performance.md#workspace-syntax-diagnostics)
+shows how to separate first queries from repeated queries in both implementations.
 
 Fix confirmed issues before translating the affected component, rather than
 copying them into the port and scheduling a second repair. Add a regression test
