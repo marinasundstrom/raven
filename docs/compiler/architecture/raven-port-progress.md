@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member visibility and static analysis (2026-12-29)
+
+Ported RAV9016 and RAV9017. Both implementations use the shared interface
+signature and constructed member checks. The visibility pass tracks internal
+uses and discards candidates on outside references. It resolves the callee
+of a delegate field invocation to retain the field identity. Static analysis
+distinguishes inherited state from members selected on other instances.
+
+On .NET 11, 27 shared cases cover overloads, generic calls, primary
+constructors, inherited state, events, delegate fields and selected-tree
+analysis. All 14 adjacent C# analyzer and fix tests passed. The Raven
+component compiled with the self-built compiler at `8ad3f560b` passed
+ILVerify. All 8,074 C# parity cases matched the Raven run, which also
+passed 64 Raven-specific cases.
+
 ## Port target-typed union case suggestions (2026-12-29)
 
 Both suggestion analyzers now share case access and formatting. RAV9011

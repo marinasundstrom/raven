@@ -34,6 +34,14 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+The opt-in member checks protect interface implementations while checking
+other overloads independently. The private suggestion (`RAV9016`) checks for
+uses outside the declaring type across all source files, including calls
+through delegate fields and constructed generic types. The static suggestion
+(`RAV9017`) treats access through `self`, `base` or an implicit receiver as
+instance use. Reading `other.Value` through a parameter alone does not require
+the current instance, even when the parameter has the same type.
+
 When suggestions are enabled, `RAV9010` and `RAV9011` check the declared
 cases of the union before proposing a shorter form. For example, a local
 with type `Shape` can use `.Circle(2)` for the case `Shape.Circle(2)`.

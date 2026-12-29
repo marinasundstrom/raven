@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed member suggestions for generic overloads and constructed types.
+  `RAV9016` now counts calls through delegate fields. `RAV9017` recognizes
+  inherited instance access and distinguishes calls on another receiver.
+
 - Fixed `RAV9011` suggesting target-typed union case syntax for static
   factory methods and missing members.
 
