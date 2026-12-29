@@ -20,6 +20,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port NuGet global-cache lookup and restore (2026-12-29)
+
+Completed the .NET workspace NuGet resolver. The C# baseline selected a
+cached 1.0.0 for both (1.0.0, 2.0.0] and (, 1.0.0). Both implementations
+now defer ranges without an included lower bound to restore. They preserve
+the distinction between reference assemblies and plugin implementations,
+enumerate lib once, skip dependency indexing when there are no macros and
+build the final result without intermediate immutable path arrays. No
+performance benchmark was run for these changes.
+
+The temporary restore project is written with XmlWriter. Both output streams
+are drained concurrently and temporary directory cleanup covers project
+creation and restore failures. See [cache and restore](../workspace-snapshots.md#global-package-cache-and-restore-on-the-net-host)
+and [native host planning](neoclr-host-api-inventory.md#project-loading-on-a-native-host).
+
+On .NET 11, 22 focused shared cases passed on each implementation, including
+successful and failed restores against a temporary local feed. The nine C#
+integration cases passed before and after the change, as did a separate
+post-change installed framework check. IL verification passed for the
+58-source Raven component against the previous self-built library. All
+8,431 C# cases matched by name in the Raven run, which also passed 64
+additional cases. No new whole-library self-build or native neoCLR run was
+performed. Project graph loading remains to be ported.
+
 ## Port NuGet asset parsing and reference construction (2026-12-29)
 
 Shared three existing C# asset tests, including the test that emits a macro

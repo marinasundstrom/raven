@@ -174,6 +174,27 @@ to the plugin loader. A runtime dependency alone does not grant the consuming
 project a compile reference. Analyzer DLLs under `analyzers/dotnet/` are
 selected from direct packages.
 
+### Global package cache and restore on the .NET host
+
+The loader first tries `obj/project.assets.json` if it is at least as new
+as the project file. Without fresh assets or framework references it can
+resolve complete packages directly from `NUGET_PACKAGES` or the user's
+`.nuget/packages` directory. This shortcut requires a specific version or
+an included lower bound. For example, `[1.0.0, 2.0.0)` can use a cached
+1.0.0, while `(1.0.0, 2.0.0]` and `(, 1.0.0)` require NuGet selection.
+
+Direct resolution prefers `ref/<tfm>` for compilation and scans `lib/<tfm>`
+once for fallback compile references and plugin implementations. The loader
+checks assembly dependencies when it finds a plugin. Missing plugin
+dependencies, unreadable manifests and declared package dependencies require
+restore. When restore is disabled, an incomplete result yields no references.
+
+Restore writes an SDK project under `.raven/nuget-restore` in the project
+directory. The child process keeps the selected package cache and clears
+inherited MSBuild paths so the SDK can locate its own tools. The loader
+reads both output streams concurrently and attempts to remove the temporary
+directory on success or failure.
+
 ### NuGet framework references on the .NET host
 
 The project loader reads reference pack requests from the selected framework

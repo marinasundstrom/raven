@@ -35,6 +35,23 @@ still need native contract tests.
 | Host integration · high | `File`, `Path`, streams, encoding, environment and assembly discovery | Keep a host service for paths and discovery. Evaluate `IO/FileInputStream.Open` and its result-based reads. Test missing files, permissions, partial reads, BOMs, cancellation and cleanup. An in-memory test can supply inputs directly. |
 | Tooling · review by caller | `Type`, reflection, regex, XML, JSON and loader services | Inspect consumers individually. For syntax inspection consider generated node information. Isolate macro/plugin loading and project configuration behind host contracts. Dynamic lookups need source review. |
 
+## Project loading on a native host
+
+The later workspace port adds .NET host dependencies outside the measurement
+snapshot below. MSBuild project evaluation uses Microsoft.Build and
+MSBuildLocator. NuGet resolution uses JsonDocument for assets, XDocument for
+manifests, XmlWriter for temporary projects and ProcessStartInfo with redirected
+streams to run dotnet restore. Keep this workflow behind the project service.
+A first native compiler can accept resolved source files and references
+without implementing MSBuild or spawning the .NET SDK.
+
+For a native project loader, preserve separate compile references, plugin
+implementations, private plugin dependencies and analyzer paths. Check the
+same dependency graph with and without a missing private assembly. A native
+resolver can report failure through Result. Keep package selection and
+restore outside parsing, binding and the assembly reader. See the
+[.NET host behavior](../workspace-snapshots.md#global-package-cache-and-restore-on-the-net-host).
+
 ## Separate assembly library
 
 Track neoCLR assembly input and output as an independent library project with

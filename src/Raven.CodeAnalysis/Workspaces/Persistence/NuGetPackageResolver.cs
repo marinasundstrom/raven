@@ -4,7 +4,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text;
+using System.Xml;
 using System.Xml.Linq;
 
 using Raven.CodeAnalysis.Macros;
@@ -26,84 +26,35 @@ internal static partial class NuGetPackageResolver
         if (packageReferences.IsDefaultOrEmpty && frameworkReferences.IsDefaultOrEmpty)
             return PackageResolutionResult.Empty;
 
-        var globalPackagesFolder = GetGlobalPackagesFolder();
-        var resolvedPaths = ImmutableArray.CreateBuilder<string>();
-        var resolvedMacroPaths = ImmutableArray.CreateBuilder<string>();
-        var resolvedMacroDependencyPaths = ImmutableArray.CreateBuilder<string>();
-        var resolvedAnalyzerPaths = ImmutableArray.CreateBuilder<string>();
-
-        if (TryResolveFromExistingAssets(
-                projectFilePath,
-                globalPackagesFolder,
-                targetFramework,
-                out var existingAssetsResolution))
-        {
-            resolvedPaths.AddRange(existingAssetsResolution.PackageReferencePaths);
-            resolvedPaths.AddRange(existingAssetsResolution.FrameworkPackReferencePaths);
-            resolvedMacroPaths.AddRange(existingAssetsResolution.MacroReferencePaths);
-            resolvedMacroDependencyPaths.AddRange(existingAssetsResolution.MacroDependencyPaths);
-            resolvedAnalyzerPaths.AddRange(existingAssetsResolution.AnalyzerReferencePaths);
-        }
-        else if (frameworkReferences.IsDefaultOrEmpty &&
-            TryResolveDirectlyFromGlobalCache(globalPackagesFolder, targetFramework, packageReferences, out var directReferences))
-        {
-            resolvedPaths.AddRange(directReferences.PackageReferencePaths);
-            resolvedMacroPaths.AddRange(directReferences.MacroReferencePaths);
-            resolvedMacroDependencyPaths.AddRange(directReferences.MacroDependencyPaths);
-            resolvedAnalyzerPaths.AddRange(directReferences.AnalyzerReferencePaths);
-        }
-        else if (allowRestore)
-        {
-            var restoreResult = RestoreAndResolveReferencesFromAssets(
-                projectFilePath,
-                globalPackagesFolder,
-                targetFramework,
-                packageReferences,
-                frameworkReferences);
-
-            resolvedPaths.AddRange(restoreResult.PackageReferencePaths);
-            resolvedPaths.AddRange(restoreResult.FrameworkPackReferencePaths);
-            resolvedMacroPaths.AddRange(restoreResult.MacroReferencePaths);
-            resolvedMacroDependencyPaths.AddRange(restoreResult.MacroDependencyPaths);
-            resolvedAnalyzerPaths.AddRange(restoreResult.AnalyzerReferencePaths);
-        }
-
-        return CreatePackageResolution(
-            resolvedPaths,
-            resolvedMacroPaths,
-            resolvedMacroDependencyPaths,
-            resolvedAnalyzerPaths);
+        return ResolveInFolder(projectFilePath, GetGlobalPackagesFolder(), targetFramework, packageReferences, frameworkReferences, allowRestore);
     }
 
-    private static bool TryResolveFromExistingAssets(
+    internal static PackageResolutionResult ResolveInFolder(
         string projectFilePath,
         string globalPackagesFolder,
         string targetFramework,
-        out RestoreResolutionResult resolution)
+        ImmutableArray<PackageReferenceInfo> packageReferences,
+        ImmutableArray<FrameworkReferenceInfo> frameworkReferences,
+        bool allowRestore)
     {
         var projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory;
         var assetsPath = Path.Combine(projectDirectory, "obj", "project.assets.json");
-        if (!File.Exists(assetsPath))
-        {
-            resolution = RestoreResolutionResult.Empty;
-            return false;
-        }
+        if (File.Exists(assetsPath) && File.GetLastWriteTimeUtc(assetsPath) >= File.GetLastWriteTimeUtc(projectFilePath))
+            return ResolveReferencesFromAssets(assetsPath, globalPackagesFolder, targetFramework);
 
-        if (File.GetLastWriteTimeUtc(assetsPath) < File.GetLastWriteTimeUtc(projectFilePath))
-        {
-            resolution = RestoreResolutionResult.Empty;
-            return false;
-        }
+        if (frameworkReferences.IsDefaultOrEmpty &&
+            ResolveDirectlyFromGlobalCache(globalPackagesFolder, targetFramework, packageReferences) is { } direct)
+            return direct;
 
-        resolution = ParseResolutionFromAssets(assetsPath, globalPackagesFolder, targetFramework);
-        return true;
+        return allowRestore
+            ? RestoreAndResolveReferencesFromAssets(projectFilePath, globalPackagesFolder, targetFramework, packageReferences, frameworkReferences)
+            : PackageResolutionResult.Empty;
     }
 
-    private static bool TryResolveDirectlyFromGlobalCache(
+    private static PackageResolutionResult? ResolveDirectlyFromGlobalCache(
         string globalPackagesFolder,
         string targetFramework,
-        ImmutableArray<PackageReferenceInfo> packageReferences,
-        out RestoreResolutionResult references)
+        ImmutableArray<PackageReferenceInfo> packageReferences)
     {
         var resolved = ImmutableArray.CreateBuilder<string>();
         var resolvedMacros = ImmutableArray.CreateBuilder<string>();
@@ -112,61 +63,40 @@ internal static partial class NuGetPackageResolver
 
         foreach (var package in packageReferences)
         {
-            var packageVersion = NuGetFrameworkPackResolver.NormalizeVersionRange(package.Version);
-            var packageRoot = Path.Combine(
-                globalPackagesFolder,
-                package.Id.ToLowerInvariant(),
-                packageVersion.ToLowerInvariant());
+            // Only an included lower bound can identify the cached package directly.
+            var range = package.Version.Trim();
+            if (range.StartsWith('(') || (range.StartsWith('[') && range[1..].TrimStart().StartsWith(',')))
+                return null;
 
-            if (HasPackageDependencies(packageRoot))
-            {
-                references = RestoreResolutionResult.Empty;
-                return false;
-            }
+            var version = NuGetFrameworkPackResolver.NormalizeVersionRange(range);
+            if (string.IsNullOrWhiteSpace(version))
+                return null;
 
-            var packageReferencesForTarget = ResolvePackageAssemblies(packageRoot, targetFramework);
-            var analyzerAssemblies = ResolveAnalyzerAssemblies(packageRoot);
-            if (packageReferencesForTarget.IsDefaultOrEmpty && analyzerAssemblies.IsDefaultOrEmpty)
-            {
-                references = RestoreResolutionResult.Empty;
-                return false;
-            }
+            var packageRoot = Path.Combine(globalPackagesFolder, package.Id.ToLowerInvariant(), version.ToLowerInvariant());
+            if (!Directory.Exists(packageRoot) || HasPackageDependencies(packageRoot))
+                return null;
 
-            resolved.AddRange(packageReferencesForTarget);
-            var implementationAssemblies = ResolveAssembliesFromGroupFolder(
-                packageRoot,
-                "lib",
-                targetFramework);
-            resolvedMacros.AddRange(
-                implementationAssemblies.Where(
-                    MacroAssemblyMetadata.HasCompilerPluginMarker));
-            resolvedMacroDependencies.AddRange(implementationAssemblies);
-            resolvedAnalyzers.AddRange(analyzerAssemblies);
+            var references = ResolveAssembliesFromGroupFolder(packageRoot, "ref", targetFramework);
+            var implementations = ResolveAssembliesFromGroupFolder(packageRoot, "lib", targetFramework);
+            var analyzers = ResolveAnalyzerAssemblies(packageRoot);
+            if (references.IsDefaultOrEmpty && implementations.IsDefaultOrEmpty && analyzers.IsDefaultOrEmpty)
+                return null;
+
+            resolved.AddRange(references.IsDefaultOrEmpty ? implementations : references);
+            resolvedMacros.AddRange(implementations.Where(MacroAssemblyMetadata.HasCompilerPluginMarker));
+            resolvedMacroDependencies.AddRange(implementations);
+            resolvedAnalyzers.AddRange(analyzers);
         }
 
-        if (!CanResolveMacroDependenciesDirectly(
-                resolvedMacros,
-                resolvedMacroDependencies))
-        {
-            references = RestoreResolutionResult.Empty;
-            return false;
-        }
+        if (resolvedMacros.Count > 0 && !CanResolveMacroDependenciesDirectly(resolvedMacros, resolvedMacroDependencies))
+            return null;
 
-        references = new RestoreResolutionResult(
-            resolved.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedMacros.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedMacroDependencies.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            resolvedAnalyzers.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-            ImmutableArray<string>.Empty);
-
-        return true;
+        return CreatePackageResolution(resolved, resolvedMacros, resolvedMacroDependencies, resolvedAnalyzers);
     }
 
     private static bool HasPackageDependencies(string packageRoot)
     {
-        var nuspecPath = Directory.Exists(packageRoot)
-            ? Directory.EnumerateFiles(packageRoot, "*.nuspec", SearchOption.TopDirectoryOnly).FirstOrDefault()
-            : null;
+        var nuspecPath = Directory.EnumerateFiles(packageRoot, "*.nuspec", SearchOption.TopDirectoryOnly).FirstOrDefault();
         if (nuspecPath is null)
             return false;
 
@@ -188,16 +118,14 @@ internal static partial class NuGetPackageResolver
         IEnumerable<string> macroAssemblyPaths,
         IEnumerable<string> dependencyAssemblyPaths)
     {
-        var availableAssemblyPaths = dependencyAssemblyPaths
-            .Select(path => (
-                Name: MacroAssemblyMetadata.GetAssemblyName(path),
-                Path: path))
-            .Where(static item => !string.IsNullOrWhiteSpace(item.Name))
-            .GroupBy(static item => item.Name!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(
-                static group => group.Key,
-                static group => group.First().Path,
-                StringComparer.OrdinalIgnoreCase);
+        var availableAssemblyPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in dependencyAssemblyPaths)
+        {
+            var name = MacroAssemblyMetadata.GetAssemblyName(path);
+            if (!string.IsNullOrWhiteSpace(name))
+                availableAssemblyPaths.TryAdd(name, path);
+        }
+
         var pending = new Queue<string>(macroAssemblyPaths);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -246,7 +174,7 @@ internal static partial class NuGetPackageResolver
             .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static RestoreResolutionResult RestoreAndResolveReferencesFromAssets(
+    private static PackageResolutionResult RestoreAndResolveReferencesFromAssets(
         string projectFilePath,
         string globalPackagesFolder,
         string targetFramework,
@@ -259,18 +187,16 @@ internal static partial class NuGetPackageResolver
         Directory.CreateDirectory(scratchDir);
 
         var tempProjectPath = Path.Combine(scratchDir, "Restore.csproj");
-        var tempProjectXml = BuildTemporaryRestoreProject(targetFramework, packageReferences, frameworkReferences);
-        File.WriteAllText(tempProjectPath, tempProjectXml);
-
         try
         {
+            WriteTemporaryRestoreProject(tempProjectPath, targetFramework, packageReferences, frameworkReferences);
             Restore(tempProjectPath, projectDirectory, globalPackagesFolder);
 
             var assetsPath = Path.Combine(scratchDir, "obj", "project.assets.json");
             if (!File.Exists(assetsPath))
                 throw new InvalidOperationException($"Restore succeeded but '{assetsPath}' was not generated.");
 
-            return ParseResolutionFromAssets(assetsPath, globalPackagesFolder, targetFramework);
+            return ResolveReferencesFromAssets(assetsPath, globalPackagesFolder, targetFramework);
         }
         finally
         {
@@ -285,24 +211,36 @@ internal static partial class NuGetPackageResolver
         }
     }
 
-    private static string BuildTemporaryRestoreProject(
+    private static void WriteTemporaryRestoreProject(
+        string path,
         string targetFramework,
         ImmutableArray<PackageReferenceInfo> packageReferences,
         ImmutableArray<FrameworkReferenceInfo> frameworkReferences)
     {
-        var sb = new StringBuilder();
-        sb.AppendLine("<Project Sdk=\"Microsoft.NET.Sdk\">");
-        sb.AppendLine("  <PropertyGroup>");
-        sb.AppendLine($"    <TargetFramework>{targetFramework}</TargetFramework>");
-        sb.AppendLine("  </PropertyGroup>");
-        sb.AppendLine("  <ItemGroup>");
+        using var writer = XmlWriter.Create(path);
+        writer.WriteStartElement("Project");
+        writer.WriteAttributeString("Sdk", "Microsoft.NET.Sdk");
+        writer.WriteStartElement("PropertyGroup");
+        writer.WriteElementString("TargetFramework", targetFramework);
+        writer.WriteEndElement();
+        writer.WriteStartElement("ItemGroup");
         foreach (var package in packageReferences)
-            sb.AppendLine($"    <PackageReference Include=\"{package.Id}\" Version=\"{package.Version}\" />");
+        {
+            writer.WriteStartElement("PackageReference");
+            writer.WriteAttributeString("Include", package.Id);
+            writer.WriteAttributeString("Version", package.Version);
+            writer.WriteEndElement();
+        }
+
         foreach (var framework in frameworkReferences)
-            sb.AppendLine($"    <FrameworkReference Include=\"{framework.Name}\" />");
-        sb.AppendLine("  </ItemGroup>");
-        sb.AppendLine("</Project>");
-        return sb.ToString();
+        {
+            writer.WriteStartElement("FrameworkReference");
+            writer.WriteAttributeString("Include", framework.Name);
+            writer.WriteEndElement();
+        }
+
+        writer.WriteEndElement();
+        writer.WriteEndElement();
     }
 
     private static void Restore(string tempProjectPath, string workingDirectory, string globalPackagesFolder)
@@ -325,9 +263,11 @@ internal static partial class NuGetPackageResolver
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Unable to start 'dotnet restore'.");
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
+        var outputTask = process.StandardOutput.ReadToEndAsync();
+        var errorTask = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
+        var stdout = outputTask.GetAwaiter().GetResult();
+        var stderr = errorTask.GetAwaiter().GetResult();
 
         if (process.ExitCode != 0)
         {
@@ -353,18 +293,6 @@ internal static partial class NuGetPackageResolver
         startInfo.Environment.Remove("DOTNET_MSBUILD_SDK_RESOLVER_SDKS_VER");
     }
 
-    private static ImmutableArray<string> ResolvePackageAssemblies(string packageRoot, string targetFramework)
-    {
-        if (!Directory.Exists(packageRoot))
-            return ImmutableArray<string>.Empty;
-
-        var fromRef = ResolveAssembliesFromGroupFolder(packageRoot, "ref", targetFramework);
-        if (!fromRef.IsDefaultOrEmpty)
-            return fromRef;
-
-        return ResolveAssembliesFromGroupFolder(packageRoot, "lib", targetFramework);
-    }
-
     private static ImmutableArray<string> ResolveAnalyzerAssemblies(string packageRoot)
     {
         var analyzerRoot = Path.Combine(packageRoot, "analyzers", "dotnet");
@@ -377,11 +305,7 @@ internal static partial class NuGetPackageResolver
 
     private static ImmutableArray<string> ResolveAssembliesFromGroupFolder(string packageRoot, string groupFolder, string targetFramework)
     {
-        var root = Path.Combine(packageRoot, groupFolder);
-        if (!Directory.Exists(root))
-            return ImmutableArray<string>.Empty;
-
-        var targetDirectory = Path.Combine(root, targetFramework);
+        var targetDirectory = Path.Combine(packageRoot, groupFolder, targetFramework);
         if (!Directory.Exists(targetDirectory))
             return ImmutableArray<string>.Empty;
 

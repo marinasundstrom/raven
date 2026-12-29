@@ -9,18 +9,6 @@ import System.Text.Json.*
 import Raven.CodeAnalysis.Macros.*
 
 internal static partial class NuGetPackageResolver {
-    internal static func ResolveReferencesFromAssets(
-        assetsPath: string,
-        globalPackagesFolder: string,
-        targetFramework: string) -> PackageResolutionResult {
-        let resolution = ParseResolutionFromAssets(assetsPath, globalPackagesFolder, targetFramework)
-        return CreatePackageResolution(
-            resolution.PackageReferencePaths.Concat(resolution.FrameworkPackReferencePaths),
-            resolution.MacroReferencePaths,
-            resolution.MacroDependencyPaths,
-            resolution.AnalyzerReferencePaths)
-    }
-
     private static func CreatePackageResolution(
         resolvedPaths: IEnumerable<string>,
         resolvedMacroPaths: IEnumerable<string>,
@@ -47,8 +35,8 @@ internal static partial class NuGetPackageResolver {
         return PackageResolutionResult(metadataReferences, macroReferences, analyzerReferencePaths)
     }
 
-    private static func ParseResolutionFromAssets(
-        assetsPath: string, globalPackagesFolder: string, targetFramework: string) -> RestoreResolutionResult {
+    internal static func ResolveReferencesFromAssets(
+        assetsPath: string, globalPackagesFolder: string, targetFramework: string) -> PackageResolutionResult {
         use stream = File.OpenRead(assetsPath)
         use document = JsonDocument.Parse(stream)
         let root = document.RootElement
@@ -150,12 +138,11 @@ internal static partial class NuGetPackageResolver {
         }
 
         let frameworkPacks = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots())
-        return RestoreResolutionResult(
-            resolvedPackagePaths.ToImmutable(),
-            resolvedMacroPaths.ToImmutable(),
-            resolvedMacroDependencyPaths.ToImmutable(),
-            resolvedAnalyzerPaths.ToImmutable(),
-            frameworkPacks)
+        return CreatePackageResolution(
+            resolvedPackagePaths.Concat(frameworkPacks),
+            resolvedMacroPaths,
+            resolvedMacroDependencyPaths,
+            resolvedAnalyzerPaths)
     }
 
     private static func GetDirectPackageIds(root: JsonElement, targetFramework: string) -> ImmutableHashSet<string> {
@@ -210,15 +197,6 @@ internal static partial class NuGetPackageResolver {
         }
 
         return fallback
-    }
-
-    private record class RestoreResolutionResult(
-        PackageReferencePaths: ImmutableArray<string>,
-        MacroReferencePaths: ImmutableArray<string>,
-        MacroDependencyPaths: ImmutableArray<string>,
-        AnalyzerReferencePaths: ImmutableArray<string>,
-        FrameworkPackReferencePaths: ImmutableArray<string>) {
-        static val Empty: RestoreResolutionResult { get; } = RestoreResolutionResult([], [], [], [], [])
     }
 
     internal record class PackageResolutionResult(

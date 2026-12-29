@@ -11,22 +11,6 @@ namespace Raven.CodeAnalysis;
 
 internal static partial class NuGetPackageResolver
 {
-    internal static PackageResolutionResult ResolveReferencesFromAssets(
-        string assetsPath,
-        string globalPackagesFolder,
-        string targetFramework)
-    {
-        var resolution = ParseResolutionFromAssets(
-            assetsPath,
-            globalPackagesFolder,
-            targetFramework);
-        return CreatePackageResolution(
-            resolution.PackageReferencePaths.Concat(resolution.FrameworkPackReferencePaths),
-            resolution.MacroReferencePaths,
-            resolution.MacroDependencyPaths,
-            resolution.AnalyzerReferencePaths);
-    }
-
     private static PackageResolutionResult CreatePackageResolution(
         IEnumerable<string> resolvedPaths,
         IEnumerable<string> resolvedMacroPaths,
@@ -55,7 +39,7 @@ internal static partial class NuGetPackageResolver
         return new PackageResolutionResult(metadataReferences, macroReferences, analyzerReferencePaths);
     }
 
-    private static RestoreResolutionResult ParseResolutionFromAssets(string assetsPath, string globalPackagesFolder, string targetFramework)
+    internal static PackageResolutionResult ResolveReferencesFromAssets(string assetsPath, string globalPackagesFolder, string targetFramework)
     {
         using var stream = File.OpenRead(assetsPath);
         using var document = JsonDocument.Parse(stream);
@@ -118,11 +102,12 @@ internal static partial class NuGetPackageResolver
             {
                 foreach (var compileAsset in compileAssets.EnumerateObject())
                 {
-                    if (!compileAsset.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    var name = compileAsset.Name;
+                    if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                         continue;
                     var fullPath = Path.Combine(
                         packageRoot,
-                        compileAsset.Name.Replace('/', Path.DirectorySeparatorChar));
+                        name.Replace('/', Path.DirectorySeparatorChar));
                     if (File.Exists(fullPath))
                         resolvedPackagePaths.Add(fullPath);
                 }
@@ -133,12 +118,13 @@ internal static partial class NuGetPackageResolver
             {
                 foreach (var runtimeAsset in runtimeAssets.EnumerateObject())
                 {
-                    if (!runtimeAsset.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                    var name = runtimeAsset.Name;
+                    if (!name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
                         continue;
 
                     var fullPath = Path.Combine(
                         packageRoot,
-                        runtimeAsset.Name.Replace('/', Path.DirectorySeparatorChar));
+                        name.Replace('/', Path.DirectorySeparatorChar));
                     if (!File.Exists(fullPath))
                         continue;
 
@@ -151,12 +137,11 @@ internal static partial class NuGetPackageResolver
 
         var resolvedFrameworkPackPaths = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots());
 
-        return new RestoreResolutionResult(
-            resolvedPackagePaths.ToImmutable(),
-            resolvedMacroPaths.ToImmutable(),
-            resolvedMacroDependencyPaths.ToImmutable(),
-            resolvedAnalyzerPaths.ToImmutable(),
-            resolvedFrameworkPackPaths);
+        return CreatePackageResolution(
+            resolvedPackagePaths.Concat(resolvedFrameworkPackPaths),
+            resolvedMacroPaths,
+            resolvedMacroDependencyPaths,
+            resolvedAnalyzerPaths);
     }
 
     private static ImmutableHashSet<string> GetDirectPackageIds(JsonElement root, string targetFramework)
@@ -207,21 +192,6 @@ internal static partial class NuGetPackageResolver
         }
 
         return fallback;
-    }
-
-    private sealed record RestoreResolutionResult(
-        ImmutableArray<string> PackageReferencePaths,
-        ImmutableArray<string> MacroReferencePaths,
-        ImmutableArray<string> MacroDependencyPaths,
-        ImmutableArray<string> AnalyzerReferencePaths,
-        ImmutableArray<string> FrameworkPackReferencePaths)
-    {
-        public static RestoreResolutionResult Empty { get; } = new(
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty,
-            ImmutableArray<string>.Empty);
     }
 
     internal sealed record PackageResolutionResult(

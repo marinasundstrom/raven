@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The .NET project loader no longer selects an excluded lower bound or
+  mistakes an upper bound for a minimum version in the NuGet global cache.
+  These ranges use NuGet restore when allowed. Nested restore now escapes
+  project XML values and drains both output streams concurrently.
+
 - When a NuGet assets file lists a runtime-specific target before a matching
   portable target, the .NET project loader now uses the portable entry for
   framework-only requests. This prevents missing compile references.
