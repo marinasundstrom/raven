@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct ValueCompletion(Prefix: string, ReplacementSpan: TextSpan,
+    EnableCharKeyword: bool, HasArgumentList: bool) {
+    static func IsValueStart(token: SyntaxToken) -> bool => match token.Parent {
+        ArgumentListSyntax list => list.OpenParenToken == token && list.Parent is InvocationExpressionSyntax
+        BracketedArgumentListSyntax list => list.OpenBracketToken == token &&
+            list.Parent is ElementAccessExpressionSyntax or ElementBindingExpressionSyntax
+        EqualsValueClauseSyntax clause => clause.EqualsToken == token
+        AssignmentStatementSyntax statement => statement.OperatorToken == token
+        AssignmentExpressionSyntax expression => expression.OperatorToken == token
+        _ => false
+    }
+
+    static func GetAnnotation(declaration: SyntaxNode?) -> TypeSyntax? => match declaration {
+        VariableDeclaratorSyntax variable => variable.TypeAnnotation?.Type
+        ParameterSyntax parameter => parameter.TypeAnnotation?.Type
+        PropertyDeclarationSyntax property => property.Type.Type
+        EventDeclarationSyntax eventDeclaration => eventDeclaration.Type.Type
+        IndexerDeclarationSyntax indexer => indexer.Type.Type
+        _ => null
+    }
+
+    // Only descend into alternatives of the target itself. Array lengths and
+    // nested element types do not describe values of the enclosing type.
+    static func HasNullAlternative(type: TypeSyntax) -> bool => match type {
+        NullTypeSyntax => true
+        ParenthesizedTypeSyntax group => HasNullAlternative(group.Type)
+        UnionTypeSyntax alternatives => alternatives.Types.Any(HasNullAlternative)
+        _ => false
+    }
+
+    static func GetAssignmentLeft(token: SyntaxToken, position: int) -> ExpressionSyntax? {
+        if let expression: AssignmentExpressionSyntax = token.GetAncestor<AssignmentExpressionSyntax>() {
+            return if position >= expression.OperatorToken.Span.End then expression.Left as ExpressionSyntax else null
+        }
+
+        if let statement: AssignmentStatementSyntax = token.GetAncestor<AssignmentStatementSyntax>() {
+            return if position >= statement.OperatorToken.Span.End then statement.Left as ExpressionSyntax else null
+        }
+
+        return null
+    }
+
+    static func GetLiteralItem(type: TypeSymbol?, position: int) -> CompletionItem? {
+        let target: TypeSymbol = type else {
+            return null
+        }
+
+        let literal = CompletionMembers.UnwrapAliases(target)
+        if literal is not (LiteralTypeSymbol or NullTypeSymbol) {
+            return null
+        }
+
+        return CompletionItem(literal.Name, literal.Name, TextSpan(position, 0),
+            Description: CompletionText.SafeToDisplayString(literal), Symbol: literal)
+    }
+
+    val AllowsTypes: bool {
+        get {
+            var index = 0
+            while index < Prefix.Length && Prefix[index] == '@' {
+                index++
+            }
+            return index < Prefix.Length && char.IsUpper(Prefix[index])
+        }
+    }
+
+    static func IsValueSymbol(symbol: Symbol, allowTypes: bool) -> bool =>
+        symbol is LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol or EventSymbol
+            or MethodSymbol { IsConstructor: false } or NamespaceSymbol || allowTypes && symbol is TypeSymbol
+
+    func AddSymbol(symbol: Symbol, seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        if !CompletionText.NameMatchesPrefix(symbol.Name, Prefix) {
+            return
+        }
+
+        let (display, insertion, key) = CompletionText.CreateParts(symbol, EnableCharKeyword, HasArgumentList)
+        if seen.Add(key) {
+            items.Add(CompletionItem(display, insertion, ReplacementSpan,
+                CompletionMembers.GetDefaultCursorOffset(symbol, insertion), CompletionText.SafeToDisplayString(symbol), symbol))
+        }
+    }
+
+    func AddKeywords(seen: HashSet<string>, items: List<CompletionItem>) -> () {
+        for keyword in CompletionSite.BasicKeywords {
+            if keyword.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && seen.Add(keyword) {
+                items.Add(CompletionItem(keyword, keyword, ReplacementSpan))
+            }
+        }
+    }
+}

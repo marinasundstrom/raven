@@ -642,20 +642,6 @@ public static class CompletionProvider
         var replacementSpan = forceInsertionAtCaret
             ? new TextSpan(position, 0)
             : token.Span;
-        var literalReplacementSpan = new TextSpan(position, 0);
-        var isInvocationArgumentStartToken =
-            token.Parent is ArgumentListSyntax argumentList &&
-            argumentList.OpenParenToken == token &&
-            argumentList.Parent is InvocationExpressionSyntax;
-        var isElementArgumentStartToken =
-            token.Parent is BracketedArgumentListSyntax bracketedArgumentList &&
-            bracketedArgumentList.OpenBracketToken == token &&
-            bracketedArgumentList.Parent is ElementAccessExpressionSyntax or ElementBindingExpressionSyntax;
-        var isArgumentStartToken = isInvocationArgumentStartToken || isElementArgumentStartToken;
-        var argumentStartReplacementSpan = isArgumentStartToken
-            ? new TextSpan(position, 0)
-            : replacementSpan;
-
         bool ShouldOfferSelfCompletion()
         {
             if (semanticContext is not null && token.Kind == SyntaxKind.None)
@@ -1283,139 +1269,49 @@ public static class CompletionProvider
                 ExtensionMemberKinds.InstanceMethods);
         }
 
-        TypeSymbol? TryGetExplicitlyAnnotatedType(Symbol? symbol)
+        TypeSymbol? GetAnnotatedTarget(TypeSyntax annotation)
         {
-            if (symbol is null)
-                return null;
+            if (ValueCompletion.HasNullAlternative(annotation))
+                return model.Compilation.NullTypeSymbol;
 
-            foreach (var syntaxRef in symbol.DeclaringSyntaxReferences)
-            {
-                ExpressionSyntax? typeSyntax = syntaxRef.GetSyntax() switch
-                {
-                    VariableDeclaratorSyntax { TypeAnnotation: { } annotation } => annotation.Type as ExpressionSyntax,
-                    ParameterSyntax { TypeAnnotation: { } annotation } => annotation.Type as ExpressionSyntax,
-                    PropertyDeclarationSyntax { Type: { Type: { } propertyType } } => propertyType as ExpressionSyntax,
-                    EventDeclarationSyntax { Type: { Type: { } eventType } } => eventType as ExpressionSyntax,
-                    IndexerDeclarationSyntax { Type: { Type: { } indexerType } } => indexerType as ExpressionSyntax,
-                    _ => null
-                };
-
-                if (typeSyntax is null)
-                    continue;
-
-                var declaredTypeSymbol = model.GetTypeInfo(typeSyntax).Type
-                    ?? (TryGetPreferredSymbolInfo(typeSyntax, out var symbolInfo)
-                        ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                        : null);
-                if (declaredTypeSymbol is not null)
-                    return declaredTypeSymbol;
-            }
-
-            return null;
+            return model.GetTypeInfo(annotation).Type ?? (TryGetPreferredSymbolInfo(annotation, out var symbolInfo)
+                ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
+                : null);
         }
 
-        bool IsValueCompletionSymbol(Symbol symbol, bool allowTypes)
-            => symbol switch
-            {
-                LocalSymbol => true,
-                ParameterSymbol => true,
-                FieldSymbol => true,
-                PropertySymbol => true,
-                EventSymbol => true,
-                MethodSymbol { IsConstructor: false } => true,
-                TypeSymbol when allowTypes => true,
-                NamespaceSymbol => true,
-                _ => false
-            };
-
-        TypeSymbol? TryGetLiteralCompletionTargetType(SyntaxToken currentToken)
+        TypeSymbol? TryGetValueTargetType(SyntaxToken currentToken)
         {
-            if (currentToken.GetAncestor<EqualsValueClauseSyntax>() is { } equalsClause)
+            if (currentToken.GetAncestor<EqualsValueClauseSyntax>() is { } clause)
             {
-                if (position < equalsClause.EqualsToken.Span.End)
+                if (position < clause.EqualsToken.Span.End || clause.Parent is not { } declaration)
                     return null;
 
-                return equalsClause.Parent switch
-                {
-                    VariableDeclaratorSyntax declarator => declarator.TypeAnnotation?.Type is ExpressionSyntax declaratorType
-                        ? model.GetTypeInfo(declaratorType).Type ?? (TryGetPreferredSymbolInfo(declaratorType, out var symbolInfo)
-                            ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                            : null)
-                        : model.GetDeclaredSymbol(declarator) switch
-                        {
-                            LocalSymbol local => local.Type,
-                            FieldSymbol field => field.Type,
-                            _ => null
-                        },
-                    PropertyDeclarationSyntax property => property.Type.Type is ExpressionSyntax propertyType
-                        ? model.GetTypeInfo(propertyType).Type ?? (TryGetPreferredSymbolInfo(propertyType, out var symbolInfo)
-                            ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                            : null)
-                        : (model.GetDeclaredSymbol(property) as PropertySymbol)?.Type,
-                    EventDeclarationSyntax @event => @event.Type.Type is ExpressionSyntax eventType
-                        ? model.GetTypeInfo(eventType).Type ?? (TryGetPreferredSymbolInfo(eventType, out var symbolInfo)
-                            ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                            : null)
-                        : (model.GetDeclaredSymbol(@event) as EventSymbol)?.Type,
-                    IndexerDeclarationSyntax indexer => indexer.Type.Type is ExpressionSyntax indexerType
-                        ? model.GetTypeInfo(indexerType).Type ?? (TryGetPreferredSymbolInfo(indexerType, out var symbolInfo)
-                            ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                            : null)
-                        : (model.GetDeclaredSymbol(indexer) as PropertySymbol)?.Type,
-                    ParameterSyntax parameter => parameter.TypeAnnotation?.Type is ExpressionSyntax parameterType
-                        ? model.GetTypeInfo(parameterType).Type ?? (TryGetPreferredSymbolInfo(parameterType, out var symbolInfo)
-                            ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                            : null)
-                        : (model.GetDeclaredSymbol(parameter) as ParameterSymbol)?.Type,
-                    EnumMemberDeclarationSyntax enumMember => (model.GetDeclaredSymbol(enumMember) as FieldSymbol)?.Type,
-                    _ => null
-                };
+                if (ValueCompletion.GetAnnotation(declaration) is { } annotation)
+                    return GetAnnotatedTarget(annotation);
+
+                return declaration is VariableDeclaratorSyntax or PropertyDeclarationSyntax or EventDeclarationSyntax
+                    or IndexerDeclarationSyntax or ParameterSyntax or EnumMemberDeclarationSyntax
+                    ? GetTypeFromSymbol(model.GetDeclaredSymbol(declaration))
+                    : null;
             }
 
-            if (currentToken.GetAncestor<AssignmentExpressionSyntax>() is { } assignment)
-            {
-                if (position < assignment.OperatorToken.Span.End)
-                    return null;
-
-                if (assignment.Left is ExpressionSyntax left)
-                {
-                    var leftSymbol = TryGetPreferredSymbolInfo(left, out var symbolInfo)
-                        ? symbolInfo.Symbol?.UnderlyingSymbol
-                        : TryResolveReceiverSymbol(left);
-                    return TryGetExplicitlyAnnotatedType(leftSymbol)
-                        ?? GetTypeFromSymbol(leftSymbol)
-                        ?? GetContextualType(left);
-                }
+            if (ValueCompletion.GetAssignmentLeft(currentToken, position) is not { } left)
                 return null;
-            }
 
-            if (currentToken.GetAncestor<AssignmentStatementSyntax>() is { } assignmentStatement)
+            var symbol = TryGetPreferredSymbolInfo(left, out var info)
+                ? info.Symbol?.UnderlyingSymbol
+                : TryResolveReceiverSymbol(left);
+            if (symbol is not null)
             {
-                if (position < assignmentStatement.OperatorToken.Span.End)
-                    return null;
-
-                if (assignmentStatement.Left is ExpressionSyntax left)
+                foreach (var reference in symbol.DeclaringSyntaxReferences)
                 {
-                    var leftSymbol = TryGetPreferredSymbolInfo(left, out var symbolInfo)
-                        ? symbolInfo.Symbol?.UnderlyingSymbol
-                        : TryResolveReceiverSymbol(left);
-                    return TryGetExplicitlyAnnotatedType(leftSymbol)
-                        ?? GetTypeFromSymbol(leftSymbol)
-                        ?? GetContextualType(left);
+                    if (ValueCompletion.GetAnnotation(reference.GetSyntax()) is { } typeSyntax &&
+                        GetAnnotatedTarget(typeSyntax) is { } target)
+                        return target;
                 }
-                return null;
             }
 
-            return null;
-        }
-
-        TypeSymbol? TryGetTargetTypedMemberCompletionType(MemberBindingExpressionSyntax memberBinding)
-        {
-            var targetType = TryGetLiteralCompletionTargetType(memberBinding.Name.Identifier);
-            if (targetType is not null)
-                return targetType;
-
-            return TryGetAttributeArgumentTargetType(memberBinding);
+            return GetTypeFromSymbol(symbol) ?? GetContextualType(left);
         }
 
         TypeSymbol? TryGetAttributeArgumentTargetType(MemberBindingExpressionSyntax memberBinding)
@@ -1448,151 +1344,6 @@ public static class CompletionProvider
 
             return binder.LookupType(attributeName) as NamedTypeSymbol
                 ?? model.Compilation.GetTypeByMetadataName(attributeName) as NamedTypeSymbol;
-        }
-
-        bool TryCollectLiteralMembers(TypeSymbol? type, List<Symbol> results)
-        {
-            if (type is null)
-                return false;
-
-            type = UnwrapAliases(type);
-
-            switch (type)
-            {
-                case LiteralTypeSymbol literal:
-                    results.Add(literal);
-                    return true;
-
-                case NullTypeSymbol nullType:
-                    results.Add(nullType);
-                    return true;
-
-                default:
-                    return false;
-            }
-        }
-
-        static bool IsLiteralCandidateToken(SyntaxToken token)
-            => token.Kind is SyntaxKind.StringLiteralToken
-                or SyntaxKind.MultiLineStringLiteralToken
-                or SyntaxKind.CharacterLiteralToken
-                or SyntaxKind.NumericLiteralToken
-                or SyntaxKind.TrueKeyword
-                or SyntaxKind.FalseKeyword
-                or SyntaxKind.NullKeyword;
-
-        static void CollectLiteralTextsFromNode(SyntaxNode? node, List<string> results)
-        {
-            if (node is null)
-                return;
-
-            foreach (var child in node.ChildNodesAndTokens())
-            {
-                if (child.TryGetToken(out var token))
-                {
-                    if (IsLiteralCandidateToken(token))
-                    {
-                        var text = token.Text;
-                        if (!string.IsNullOrEmpty(text))
-                            results.Add(text);
-                    }
-
-                    continue;
-                }
-
-                CollectLiteralTextsFromNode(child.AsNode(), results);
-            }
-        }
-
-        static SyntaxNode? TryGetAnnotatedTypeNode(EqualsValueClauseSyntax equalsClause)
-            => equalsClause.Parent switch
-            {
-                VariableDeclaratorSyntax { TypeAnnotation: { } annotation } => annotation.Type,
-                ParameterSyntax { TypeAnnotation: { } annotation } => annotation.Type,
-                PropertyDeclarationSyntax { Type: { Type: { } propertyType } } => propertyType,
-                EventDeclarationSyntax { Type: { Type: { } eventType } } => eventType,
-                IndexerDeclarationSyntax { Type: { Type: { } indexerType } } => indexerType,
-                _ => null
-            };
-
-        bool TryGetExplicitLiteralCandidates(SyntaxToken currentToken, out ImmutableArray<string> candidates)
-        {
-            candidates = [];
-            var equalsClause = currentToken.GetAncestor<EqualsValueClauseSyntax>();
-            if (equalsClause is null || position < equalsClause.EqualsToken.Span.End)
-                return false;
-
-            var typeNode = TryGetAnnotatedTypeNode(equalsClause);
-            if (typeNode is null)
-                return false;
-
-            var buffer = new List<string>();
-            CollectLiteralTextsFromNode(typeNode, buffer);
-            if (buffer.Count == 0)
-                return false;
-
-            candidates = buffer
-                .Distinct(StringComparer.Ordinal)
-                .ToImmutableArray();
-            return candidates.Length > 0;
-        }
-
-        static SyntaxNode? TryGetDeclaredTypeNodeFromSymbol(Symbol? symbol)
-            => symbol?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() switch
-            {
-                VariableDeclaratorSyntax { TypeAnnotation: { } annotation } => annotation.Type,
-                ParameterSyntax { TypeAnnotation: { } annotation } => annotation.Type,
-                PropertyDeclarationSyntax { Type: { Type: { } propertyType } } => propertyType,
-                EventDeclarationSyntax { Type: { Type: { } eventType } } => eventType,
-                IndexerDeclarationSyntax { Type: { Type: { } indexerType } } => indexerType,
-                _ => null
-            };
-
-        bool TryGetDeclaredLiteralCandidatesFromSymbol(Symbol? symbol, out ImmutableArray<string> candidates)
-        {
-            candidates = [];
-            var typeNode = TryGetDeclaredTypeNodeFromSymbol(symbol);
-            if (typeNode is null)
-                return false;
-
-            var buffer = new List<string>();
-            CollectLiteralTextsFromNode(typeNode, buffer);
-            if (buffer.Count == 0)
-                return false;
-
-            candidates = buffer
-                .Distinct(StringComparer.Ordinal)
-                .ToImmutableArray();
-            return candidates.Length > 0;
-        }
-
-        Symbol? TryGetAssignmentTargetSymbol(SyntaxToken currentToken)
-        {
-            if (currentToken.GetAncestor<AssignmentExpressionSyntax>() is { } assignmentExpr)
-            {
-                if (position < assignmentExpr.OperatorToken.Span.End)
-                    return null;
-
-                return assignmentExpr.Left is ExpressionSyntax leftExpr
-                    ? TryGetPreferredSymbolInfo(leftExpr, out var symbolInfo)
-                        ? symbolInfo.Symbol?.UnderlyingSymbol
-                        : TryResolveReceiverSymbol(leftExpr)
-                    : null;
-            }
-
-            if (currentToken.GetAncestor<AssignmentStatementSyntax>() is { } assignmentStmt)
-            {
-                if (position < assignmentStmt.OperatorToken.Span.End)
-                    return null;
-
-                return assignmentStmt.Left is ExpressionSyntax leftExpr
-                    ? TryGetPreferredSymbolInfo(leftExpr, out var symbolInfo)
-                        ? symbolInfo.Symbol?.UnderlyingSymbol
-                        : TryResolveReceiverSymbol(leftExpr)
-                    : null;
-            }
-
-            return null;
         }
 
         bool TryAddPropertyPatternMemberCompletions()
@@ -1691,88 +1442,26 @@ public static class CompletionProvider
         if (TryAddPropertyPatternMemberCompletions())
             return completions;
 
-        ImmutableArray<string> explicitLiteralCandidates = [];
-        if (!TryGetExplicitLiteralCandidates(token, out explicitLiteralCandidates))
+        var tokenTarget = TryGetValueTargetType(token);
+        var valueTarget = tokenTarget;
+        if (valueTarget is null && token.SyntaxTree is { } valueTree && token.Span.Start > 0)
         {
-            var syntaxTree = token.SyntaxTree;
-            if (syntaxTree is not null && token.Span.Start > 0)
-            {
-                var previousToken = syntaxTree.GetRoot().FindToken(token.Span.Start - 1);
-                if (previousToken != token)
-                    _ = TryGetExplicitLiteralCandidates(previousToken, out explicitLiteralCandidates);
-            }
+            var previousToken = valueTree.GetRoot().FindToken(token.Span.Start - 1);
+            if (previousToken != token)
+                valueTarget = TryGetValueTargetType(previousToken);
         }
 
-        if (explicitLiteralCandidates.Length == 0)
+        if (ValueCompletion.GetLiteralItem(valueTarget, position) is { } literalItem && seen.Add(literalItem.DisplayText))
         {
-            var assignmentTarget = TryGetAssignmentTargetSymbol(token);
-            if (assignmentTarget is null)
-            {
-                var syntaxTree = token.SyntaxTree;
-                if (syntaxTree is not null && token.Span.Start > 0)
-                {
-                    var previousToken = syntaxTree.GetRoot().FindToken(token.Span.Start - 1);
-                    if (previousToken != token)
-                        assignmentTarget = TryGetAssignmentTargetSymbol(previousToken);
-                }
-            }
-
-            if (assignmentTarget is not null)
-                _ = TryGetDeclaredLiteralCandidatesFromSymbol(assignmentTarget, out explicitLiteralCandidates);
+            completions.Add(literalItem);
+            return completions;
         }
 
-        if (explicitLiteralCandidates.Length > 0)
+        TypeSymbol? TryGetTargetTypedMemberCompletionType(MemberBindingExpressionSyntax memberBinding)
         {
-            foreach (var candidate in explicitLiteralCandidates)
-            {
-                if (seen.Add(candidate))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: candidate,
-                        InsertionText: candidate,
-                        ReplacementSpan: literalReplacementSpan,
-                        Description: candidate));
-                }
-            }
-
-            if (completions.Count > 0)
-                return completions;
-        }
-
-        var literalTargetType = TryGetLiteralCompletionTargetType(token);
-        if (literalTargetType is null)
-        {
-            var syntaxTree = token.SyntaxTree;
-            if (syntaxTree is not null && token.Span.Start > 0)
-            {
-                var previousToken = syntaxTree.GetRoot().FindToken(token.Span.Start - 1);
-                if (previousToken != token)
-                    literalTargetType = TryGetLiteralCompletionTargetType(previousToken);
-            }
-        }
-        if (literalTargetType is not null)
-        {
-            var literalMembers = new List<Symbol>();
-            if (TryCollectLiteralMembers(literalTargetType, literalMembers))
-            {
-                foreach (var literal in literalMembers)
-                {
-                    var display = literal.Name;
-                    if (seen.Add(display))
-                    {
-                        completions.Add(new CompletionItem(
-                            DisplayText: display,
-                            InsertionText: display,
-                            ReplacementSpan: literalReplacementSpan,
-                            Description: SafeToDisplayString(literal),
-                            Symbol: literal
-                        ));
-                    }
-                }
-
-                if (completions.Count > 0)
-                    return completions;
-            }
+            var identifier = memberBinding.Name.Identifier;
+            var target = identifier == token ? tokenTarget : TryGetValueTargetType(identifier);
+            return target ?? TryGetAttributeArgumentTargetType(memberBinding);
         }
 
         var targetTypedMemberBinding = token.GetAncestor<MemberBindingExpressionSyntax>();
@@ -2432,124 +2121,50 @@ public static class CompletionProvider
         }
 
         // Visible symbols (locals, globals, etc.)
+        var isValueStart = ValueCompletion.IsValueStart(token);
+        var values = new ValueCompletion(isValueStart ? string.Empty : tokenValueText,
+            isValueStart ? new TextSpan(position, 0) : replacementSpan,
+            model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
         var offerValueCompletions = forceInsertionAtCaret
             || token.Parent is IdentifierNameSyntax { Parent: BlockStatementSyntax or ExpressionStatementSyntax }
             || token.IsKind(SyntaxKind.IdentifierToken)
             || token.IsKind(SyntaxKind.EndOfFileToken)
             || (semanticContext is not null && token.Kind == SyntaxKind.None)
-            || isArgumentStartToken;
+            || isValueStart;
 
         if (offerValueCompletions)
         {
-            var valuePrefix = isArgumentStartToken ? string.Empty : tokenValueText;
-            var prefixWithoutEscape = valuePrefix.TrimStart('@');
-            var allowTypesInValuePosition = prefixWithoutEscape.Length > 0 && char.IsUpper(prefixWithoutEscape[0]);
             var contextNode = semanticContext ?? token.Parent ?? model.SyntaxTree.GetRoot();
-
             foreach (var symbol in fragmentLocalSymbols)
-            {
-                if (!string.IsNullOrEmpty(valuePrefix) &&
-                    !NameMatchesPrefix(symbol.Name, valuePrefix))
-                {
-                    continue;
-                }
+                values.AddSymbol(symbol, seen, completions);
 
-                var (displayText, insertText, dedupKey) = CreateCompletionParts(symbol);
-                if (seen.Add(dedupKey))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: displayText,
-                        InsertionText: insertText,
-                        ReplacementSpan: argumentStartReplacementSpan,
-                        CursorOffset: GetDefaultCursorOffset(symbol, insertText),
-                        Description: SafeToDisplayString(symbol),
-                        Symbol: symbol));
-                }
+            foreach (var symbol in model.GetVisibleValueSymbols(contextNode, allowBindingFallback: semanticContext is not null))
+            {
+                if (IsAccessible(symbol) && ValueCompletion.IsValueSymbol(symbol, allowTypes: false))
+                    values.AddSymbol(symbol, seen, completions);
             }
 
-            foreach (var symbol in model.GetVisibleValueSymbols(
-                contextNode,
-                allowBindingFallback: semanticContext is not null))
-            {
-                if (!IsAccessible(symbol))
-                    continue;
-
-                if (!IsValueCompletionSymbol(symbol, allowTypes: false))
-                    continue;
-
-                if (!string.IsNullOrEmpty(valuePrefix) &&
-                    !NameMatchesPrefix(symbol.Name, valuePrefix))
-                    continue;
-
-                var (displayText, insertText, dedupKey) = CreateCompletionParts(symbol);
-                var cursorOffset = GetDefaultCursorOffset(symbol, insertText);
-
-                if (seen.Add(dedupKey))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: displayText,
-                        InsertionText: insertText,
-                        ReplacementSpan: argumentStartReplacementSpan,
-                        CursorOffset: cursorOffset,
-                        Description: SafeToDisplayString(symbol),
-                        Symbol: symbol
-                    ));
-                }
-            }
-
+            var allowTypes = values.AllowsTypes;
             foreach (var symbol in binder.LookupAvailableSymbols())
             {
-                if (!IsAccessible(symbol))
-                    continue;
-
-                if (!IsValueCompletionSymbol(symbol, allowTypesInValuePosition))
+                if (!IsAccessible(symbol) || !ValueCompletion.IsValueSymbol(symbol, allowTypes))
                     continue;
 
                 if (symbol is MethodSymbol method && IsSuppressedCompletionMethod(method))
                     continue;
 
-                if (!string.IsNullOrEmpty(valuePrefix) &&
-                    !NameMatchesPrefix(symbol.Name, valuePrefix))
-                    continue;
-
-                var (displayText, insertText, dedupKey) = CreateCompletionParts(symbol);
-                var cursorOffset = GetDefaultCursorOffset(symbol, insertText);
-
-                if (seen.Add(dedupKey))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: displayText,
-                        InsertionText: insertText,
-                        ReplacementSpan: argumentStartReplacementSpan,
-                        CursorOffset: cursorOffset,
-                        Description: SafeToDisplayString(symbol),
-                        Symbol: symbol
-                    ));
-                }
+                values.AddSymbol(symbol, seen, completions);
             }
         }
 
-        // Language keywords (added after symbol completions so escaped identifiers win on duplicates)
+        // Add keywords last so escaped identifiers win on duplicates.
         var shouldOfferKeywords = forceInsertionAtCaret ||
             token.GetAncestor<MemberAccessExpressionSyntax>() is null &&
             token.GetAncestor<QualifiedNameSyntax>() is null &&
             !token.IsKind(SyntaxKind.DotToken);
 
         if (shouldOfferKeywords)
-        {
-            var keywordPrefix = isArgumentStartToken ? string.Empty : tokenValueText;
-            foreach (var keyword in CompletionSite.BasicKeywords)
-            {
-                if (keyword.StartsWith(keywordPrefix, StringComparison.OrdinalIgnoreCase) && seen.Add(keyword))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: keyword,
-                        InsertionText: keyword,
-                        ReplacementSpan: argumentStartReplacementSpan
-                    ));
-                }
-            }
-        }
+            values.AddKeywords(seen, completions);
 
         return completions;
     }

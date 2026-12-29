@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Completion after an initializer or assignment operator now offers visible
+  values and preserves the operator. Fixed array lengths no longer replace
+  the suggestion list with a single number. Local functions in the implicit
+  entry point now appear alongside other visible values.
+
 - Attribute argument completion now offers enum members after a leading dot
   when overloads include a single enum type alongside non-enum alternatives.
 

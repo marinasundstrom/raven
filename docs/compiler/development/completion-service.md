@@ -18,6 +18,16 @@ generic arities remain separate completion entries. Type insertion uses the bare
 identifier; method insertion retains the existing call parentheses. Overloads with
 the same name and generic arity remain grouped.
 
+At the start of an initializer or assignment, accepting a value suggestion
+inserts it at the caret and preserves the operator. The binder includes
+functions declared in the current block, including local functions in an
+implicit entry point, even when there are no other local declarations.
+In `let values: int[42] = `,
+the length belongs to the array type. It does not contribute a suggestion
+for the value. The same applies to later assignments. A direct `null`
+alternative in a union can contribute a suggestion, but a `null` nested in
+an array element type cannot supply a value for the whole array.
+
 Attribute name completion filters on the text before the caret and replaces
 the entire identifier under it. For example, accepting `Obsolete` at
 `[System.Obs|cure]` produces `[System.Obsolete]`. The qualifier stays intact.

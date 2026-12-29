@@ -20,6 +20,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port value completion and fix fixed-length array suggestions (2026-12-29)
+
+In both an initializer and a later assignment, the original provider
+returned only `42` for an `int[42]` target. It recursively collected every
+literal token inside the annotation. The C# and Raven value completion
+components now follow parenthesized and union alternatives for explicit
+`null` and leave array sizes and element types alone. The provider reuses
+the target lookup for member binding, and emits a single semantic literal
+directly without a temporary list. Value suggestions at the start of an
+assignment insert at the caret.
+
+The service regressions also exposed a second gap. The top-level binder
+registered the local function, but block completion skipped its function
+table. Both implementations now include the overloads, even in a scope
+containing only functions. Existing completion grouping still applies.
+
+On .NET 11, 366 shared cases matched by name in C# and Raven, including
+217 statement declaration cases. The temporary Raven test project used
+an assembly alias for the new block declaration binder to distinguish it
+from the older one in the hybrid library. The test bodies were unchanged.
+ILVerify passed on the 67-input assembly. All 479 wider C# cases passed,
+retaining 466 baseline cases. The two fixed-length cases now suggest
+`MakeValues()` at the caret without replacing the assignment operator.
+Full Raven provider integration, a fresh self-build and native neoCLR
+execution remain separate checks.
+
 ## Share attribute argument targets with completion (2026-12-29)
 
 C# and Raven now resolve the ordinary parameter type and the unique enum

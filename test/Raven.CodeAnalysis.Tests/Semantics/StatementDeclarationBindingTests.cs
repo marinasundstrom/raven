@@ -15,6 +15,20 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "Shared")]
 public sealed class StatementDeclarationBindingTests
 {
+    [Fact]
+    public void CompletionIncludesFunctionsWhenTheScopeHasNoOtherDeclarations()
+    {
+        var scope = new Scope();
+        Assert.Empty(scope.CompletionDeclarations(scope));
+
+        scope.AddOuterFunction("Read");
+        scope.AddOuterFunction("Read");
+        var functions = scope.CompletionDeclarations(scope).ToArray();
+        Assert.Equal(2, functions.Length);
+        Assert.All(functions, symbol => Assert.Equal("Read", Assert.IsAssignableFrom<MethodSymbol>(symbol).Name));
+        Assert.NotSame(functions[0], functions[1]);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

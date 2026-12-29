@@ -6,7 +6,8 @@ import System.Collections.Generic.*
 internal abstract partial class BlockDeclarationBinder {
     internal func CompletionDeclarations(origin: BlockDeclarationBinder) -> IEnumerable<Symbol> {
         let includeLabels = ReferenceEquals(_containingSymbol, origin._containingSymbol)
-        if _locals.Count == 0 && _localTypes.Count == 0 && (!includeLabels || _labelsByName.Count == 0) {
+        if _locals.Count == 0 && _localTypes.Count == 0 && _functions.Count == 0 &&
+            (!includeLabels || _labelsByName.Count == 0) {
             return Array.Empty<Symbol>()
         }
 
@@ -20,6 +21,12 @@ internal abstract partial class BlockDeclarationBinder {
 
         for type in _localTypes.Values {
             yield type.Symbol
+        }
+
+        for overloads in _functions.Values {
+            for function in overloads {
+                yield function
+            }
         }
 
         if includeLabels {
