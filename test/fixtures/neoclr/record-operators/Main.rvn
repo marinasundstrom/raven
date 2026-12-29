@@ -1,0 +1,17 @@
+import System.*
+
+record struct Number(Value: int) {
+    val DoubleValue: int => Value + Value
+
+    static func +(left: int, right: Number) -> Number => Number(left + right.Value)
+
+    static func -(value: Number) -> Number => Number(-value.Value)
+}
+
+func Main() {
+    let n = (45 + -Number(3)).Value
+    let twice = checked(Number(n).DoubleValue)
+    if n == 42 && twice > n {
+        Console.WriteLine("value=$n, twice=$twice")
+    }
+}

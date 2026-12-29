@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port operator, checked expression and interpolation binding (2026-12-29)
+
+Six Raven partials connect unary and binary expressions, checked contexts,
+operator candidates, user-defined operators and interpolation to the
+block binder. In both implementations, constant lookup walks through
+conversions iteratively. String overload resolution reuses its candidate
+array for fallback scoring. A formatted object array still counts as a
+single value.
+
+The .NET 11 harness redirects 50 more methods and getters, bringing the
+total to 391 across 44 partials. It passes the binder as an explicit
+receiver and retains C# service interfaces, overload resolution and the
+semantic model. Call checks cover expression dispatch into Raven prefix,
+postfix, binary, checked and interpolation binding, candidate discovery
+for user-defined operators and truth testing. The initial and rebuilt
+Raven assemblies passed IL verification and both linked hosts passed
+the type-loading check.
+
+The C# reference, hybrid and rebuilt hybrid matched the baseline by name
+on 1,662 focused cases and 7,709 parity cases each. These sets overlap.
+The [record operator fixture](../../../test/fixtures/neoclr/record-operators/README.md)
+printed `value=42, twice=84` on both neoCLR engines with all four builds.
+Operators on an ordinary class with an explicit constructor also passed.
+The native emitter rejected class primary constructors and operators
+declared in extensions during the initial comparison.
+
 ## Port conditional access, element access, indexers and ranges (2026-12-29)
 
 Four more Raven block binder partials connect conditional chains, indexed

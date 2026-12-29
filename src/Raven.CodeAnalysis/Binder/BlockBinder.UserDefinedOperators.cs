@@ -56,4 +56,22 @@ partial class BlockBinder : TruthOperatorServices
             left.Type.ToDisplayString(), right.Type.ToDisplayString(), location ?? Location.None);
         return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
     }
+
+    private static ImmutableArray<Symbol> AsSymbolCandidates(ImmutableArray<MethodSymbol> methods)
+    {
+        if (methods.IsDefaultOrEmpty)
+            return ImmutableArray<Symbol>.Empty;
+
+        return ImmutableArray<Symbol>.CastUp(methods);
+    }
+
+    private BoundLiteralExpression CreateBoolLiteral(bool value)
+    {
+        var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
+        var kind = value ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral;
+        return new BoundLiteralExpression(kind, value, boolType);
+    }
+
+    protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
+        => HasExpressionErrors(condition) ? condition : TruthOperatorBinding.Condition(this, condition, syntax);
 }

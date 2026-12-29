@@ -430,7 +430,17 @@ execution passes. The corrected backend also preserves generic-union type metada
 the unchanged client/server workflow passes JIT and AOT. Full editor
 and release-package qualification remain separate from these semantic API checks.
 
-Positional record structs on neoCLR can declare expression-bodied getters and binary operators alongside synthesized equality. Computed readings do not add record components.
+Positional record structs on neoCLR can declare expression-bodied getters
+and unary and binary operators alongside synthesized equality. A computed
+getter adds no record component. The [record operator fixture](../../test/fixtures/neoclr/record-operators/README.md)
+checks unary negation, addition, a getter and interpolated output on the
+interpreter and JIT.
+
+The native emitter currently rejects primary constructors on ordinary
+classes and operator declarations in extensions with NEOMETA001. These
+are emitter limitations. The shared binder accepts those forms. An
+ordinary class with an explicit constructor and operators declared on
+the class passes the same arithmetic check.
 
 For a generic call with a unique associated type binding, diagnostic RAV0481
 names the type required by the receiver and the type supplied by the caller.

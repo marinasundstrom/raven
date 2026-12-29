@@ -30,4 +30,36 @@ partial class BlockBinder : BinaryExpressionServices
 
     Conversion BinaryExpressionServices.StandardConversion(BoundExpression operand, TypeSymbol type)
         => BoundExpressionConversions.Classify(Compilation, operand, type, this, includeUserDefined: false);
+
+    private static bool TryGetExpressionConstantValue(BoundExpression expression, out object? value)
+    {
+        while (expression is BoundConversionExpression conversion)
+            expression = conversion.Expression;
+
+        switch (expression)
+        {
+            case BoundLiteralExpression literal:
+                value = literal.Value;
+                return true;
+            case BoundLocalAccess localAccess:
+                value = localAccess.Local.ConstantValue;
+                return value is not null;
+            case BoundFieldAccess fieldAccess:
+                value = fieldAccess.Field.GetConstantValue();
+                return value is not null;
+            default:
+                value = null;
+                return false;
+        }
+    }
+
+    private BoundInvocationExpression CreateStringConcatInvocation(
+        MethodSymbol method, BoundExpression left, BoundExpression right, SyntaxNode? syntax)
+    {
+        // Synthesized calls have the same argument conversion contract as source
+        // invocations. Portable emitters consume these conversions directly.
+        var arguments = ConvertArguments(method.Parameters,
+            [new BoundArgument(left, RefKind.None, null), new BoundArgument(right, RefKind.None, null)], syntax);
+        return new BoundInvocationExpression(method, arguments);
+    }
 }

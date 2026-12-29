@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : InterpolationHandlerServices {
+    val InterpolationHandlerServices.Scope: Binder => self
+
+    func InterpolationHandlerServices.Temp(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal(name, type, syntax)
+
+    func StringInterpolationServices.Target(syntax: InterpolatedStringExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
+
+    func StringInterpolationServices.CaptureValue(syntax: ExpressionSyntax, type: TypeSymbol) -> BoundExpression {
+        let value = BindExpression(syntax)
+        if value is BoundErrorExpression {
+            return value
+        }
+        if value.Type is NamedTypeSymbol { IsRefLikeType: true } || !IsAssignable(type, value, out let conversion) {
+            ReportCannotConvertExpressionToType(value, type, syntax.GetLocation())
+            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+        }
+        return ApplyConversion(value, type, conversion, syntax)
+    }
+
+    func StringInterpolationServices.StringMethod(left: BoundExpression, right: BoundExpression, name: string) -> MethodSymbol? =>
+        ResolveBinaryStringMethod(left, right, name)
+
+    func StringInterpolationServices.Provider(receiver: NamedTypeSymbol, name: string) -> TypeSymbol =>
+        EnsureSourceMemberSignatureDeclaredForExactLookup(receiver, name)
+
+    func StringInterpolationServices.Arguments(method: MethodSymbol, arguments: BoundArgument[], syntax: SyntaxNode) -> BoundExpression[] =>
+        ConvertArguments(method.Parameters, arguments, syntax)
+
+    private func ResolveBinaryStringMethod(left: BoundExpression, right: BoundExpression, name: string = "Concat") -> MethodSymbol? {
+        let compilation = Compilation!
+        let stringType = compilation.GetSpecialType(SpecialType.System_String)
+        let provider = EnsureSourceMemberSignatureDeclaredForExactLookup(stringType, name)
+        var candidates = provider.GetMembers(name).OfType<MethodSymbol>()
+
+        // A formatted hole always supplies one value, even if it is an object array.
+        if name == "Format" {
+            candidates = candidates.Where(func(m) => m.IsStatic && m.Parameters.Length == 2 &&
+                m.Parameters[0].Type.SpecialType == SpecialType.System_String &&
+                m.Parameters[1].Type.GetNonNullableType().SpecialType == SpecialType.System_Object)
+        }
+
+        let methods = candidates.ToArray()
+        let arguments: BoundArgument[] = [BoundArgument(left, RefKind.None, null), BoundArgument(right, RefKind.None, null)]
+        let resolution = OverloadResolver.ResolveOverload(methods, arguments, compilation, binder: self,
+            canBindLambda: EnsureLambdaCompatible)
+        if resolution.Success && resolution.Method is not null {
+            return resolution.Method
+        }
+
+        let leftType: TypeSymbol = left.Type else {
+            return null
+        }
+        let rightType: TypeSymbol = right.Type else {
+            return null
+        }
+        var fallback: MethodSymbol? = null
+        var bestScore = int.MaxValue
+
+        for candidate in methods {
+            if candidate.Parameters.Length != 2 {
+                continue
+            }
+
+            let leftConversion = compilation.ClassifyConversion(leftType, candidate.Parameters[0].Type)
+            let rightConversion = compilation.ClassifyConversion(rightType, candidate.Parameters[1].Type)
+            if !leftConversion.IsImplicit || !rightConversion.IsImplicit {
+                continue
+            }
+
+            let score = GetConversionScore(leftConversion) + GetConversionScore(rightConversion)
+            if score >= bestScore {
+                continue
+            }
+
+            fallback = candidate
+            bestScore = score
+        }
+        return fallback
+    }
+
+    private static func GetConversionScore(conversion: Conversion) -> int => match conversion {
+        { Exists: false } => int.MaxValue
+        { IsIdentity: true } => 0
+        { IsReference: true } => 1
+        { IsBoxing: true } => 2
+        { IsNumeric: true } => 3
+        { IsUserDefined: true } => 4
+        { IsUnboxing: true } => 5
+        _ => 10
+    }
+}

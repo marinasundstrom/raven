@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
@@ -224,17 +224,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return value;
     }
 
-    Binder UnaryExpressionServices.Scope => this;
-
-    BoundExpression UnaryExpressionServices.Operand(ExpressionSyntax syntax, TypeSymbol? target) =>
-        target is null ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, target);
-
-    TypeSymbol? UnaryExpressionServices.Expected(PostfixOperatorExpressionSyntax syntax) => GetTargetType(syntax);
-
-    BoundExpression? UnaryExpressionServices.InstanceMutation(BoundExpression operand, ExpressionSyntax syntax,
-        SyntaxKind kind, bool returnInvocation) =>
-        TryBindInstanceCompoundAssignment(operand, null, syntax, kind, returnInvocation);
-
     protected override bool IsAwaitExpressionAllowed() => AwaitExpressionBinding.Allowed(this);
 
     TypeSymbol? ConversionExpressionServices.Expected(ExpressionSyntax syntax) => GetTargetType(syntax);
@@ -281,14 +270,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
             return methodGroup;
 
         return DelegateBinding.Convert(this, methodGroup, delegateType, syntax);
-    }
-
-    private static ImmutableArray<Symbol> AsSymbolCandidates(ImmutableArray<MethodSymbol> methods)
-    {
-        if (methods.IsDefaultOrEmpty)
-            return ImmutableArray<Symbol>.Empty;
-
-        return ImmutableArray<Symbol>.CastUp(methods);
     }
 
     protected override TypeSymbol GetAbruptExpressionType(ExpressionSyntax expression)
@@ -479,110 +460,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
     bool PipelineServices.Accessible(MethodSymbol method, Location location) =>
         EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method));
 
-    private BoundInvocationExpression CreateStringConcatInvocation(
-        MethodSymbol method, BoundExpression left, BoundExpression right, SyntaxNode? syntax)
-    {
-        // Synthesized calls have the same argument conversion contract as source
-        // invocations. Portable emitters consume these conversions directly.
-        var arguments = ConvertArguments(method.Parameters,
-            [new BoundArgument(left, RefKind.None, null), new BoundArgument(right, RefKind.None, null)], syntax);
-        return new BoundInvocationExpression(method, arguments);
-    }
-
-    private MethodSymbol? ResolveBinaryStringMethod(BoundExpression left, BoundExpression right, string name = "Concat")
-    {
-        var stringType = Compilation.GetSpecialType(SpecialType.System_String);
-        var provider = EnsureSourceMemberSignatureDeclaredForExactLookup(stringType, name);
-        var candidates = provider.GetMembers(name).OfType<MethodSymbol>();
-
-        // A formatted hole always supplies one value, even if it is an object array.
-        if (name == "Format")
-            candidates = candidates.Where(m => m.IsStatic && m.Parameters.Length == 2 &&
-                m.Parameters[0].Type.SpecialType == SpecialType.System_String &&
-                m.Parameters[1].Type.GetNonNullableType().SpecialType == SpecialType.System_Object);
-
-        var resolution = OverloadResolver.ResolveOverload(
-            candidates.ToArray(),
-            new[]
-            {
-                new BoundArgument(left, RefKind.None, null),
-                new BoundArgument(right, RefKind.None, null)
-            },
-            Compilation,
-            binder: this,
-            canBindLambda: EnsureLambdaCompatible);
-
-        if (resolution.Success && resolution.Method is not null)
-            return resolution.Method;
-
-        MethodSymbol? fallback = null;
-        var bestScore = int.MaxValue;
-
-        foreach (var candidate in candidates)
-        {
-            if (candidate.Parameters.Length != 2)
-                continue;
-
-            if (left.Type is null || right.Type is null)
-                continue;
-
-            var leftConversion = Compilation.ClassifyConversion(left.Type, candidate.Parameters[0].Type);
-            var rightConversion = Compilation.ClassifyConversion(right.Type, candidate.Parameters[1].Type);
-
-            if (!leftConversion.IsImplicit || !rightConversion.IsImplicit)
-                continue;
-
-            var score = GetConversionScore(leftConversion) + GetConversionScore(rightConversion);
-
-            if (score >= bestScore)
-                continue;
-
-            fallback = candidate;
-            bestScore = score;
-        }
-
-        return fallback;
-
-        static int GetConversionScore(Conversion conversion)
-        {
-            if (!conversion.Exists)
-                return int.MaxValue;
-
-            if (conversion.IsIdentity)
-                return 0;
-
-            if (conversion.IsReference)
-                return 1;
-
-            if (conversion.IsBoxing)
-                return 2;
-
-            if (conversion.IsNumeric)
-                return 3;
-
-            if (conversion.IsUserDefined)
-                return 4;
-
-            if (conversion.IsUnboxing)
-                return 5;
-
-            return 10;
-        }
-    }
-
-    private BoundLiteralExpression CreateBoolLiteral(bool value)
-    {
-        var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-        var kind = value ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral;
-        return new BoundLiteralExpression(kind, value, boolType);
-    }
-
     protected override bool EnableIsNotNullNarrowing => Compilation.Options.EnableIsNotNullNarrowing;
 
     protected override bool HasBranchErrors(BoundExpression expression) => HasExpressionErrors(expression);
-
-    protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
-        => HasExpressionErrors(condition) ? condition : TruthOperatorBinding.Condition(this, condition, syntax);
 
     private string GetPatternTypeDisplay(TypeSymbol type)
     {
@@ -675,27 +555,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
         _diagnostics.ReportArrayLengthTooLarge(syntax.GetLocation());
         return null;
-    }
-
-    private static bool TryGetExpressionConstantValue(BoundExpression expression, out object? value)
-    {
-        switch (expression)
-        {
-            case BoundLiteralExpression literal:
-                value = literal.Value;
-                return true;
-            case BoundConversionExpression conversion:
-                return TryGetExpressionConstantValue(conversion.Expression, out value);
-            case BoundLocalAccess localAccess:
-                value = localAccess.Local.ConstantValue;
-                return value is not null;
-            case BoundFieldAccess fieldAccess:
-                value = fieldAccess.Field.GetConstantValue();
-                return value is not null;
-            default:
-                value = null;
-                return false;
-        }
     }
 
     TypeSymbol CommonTypeServices.NumericType(SpecialType kind) => Compilation.GetSpecialType(kind);

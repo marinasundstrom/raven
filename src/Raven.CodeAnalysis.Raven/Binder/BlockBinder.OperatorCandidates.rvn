@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal open partial class BlockBinder : OperatorCandidateServices {
+    func OperatorCandidateServices.Constrained(name: string, operand: TypeParameterSymbol) -> IEnumerable<MethodSymbol> =>
+        SymbolQuery(name, operand, IsStatic: true).LookupMethods(self)
+
+    func OperatorCandidateServices.Extensions(name: string, operand: TypeSymbol) -> IEnumerable<MethodSymbol> =>
+        LookupExtensionStaticMethods(name, operand)
+
+    func OperatorCandidateServices.Accessible(methods: ImmutableArray<MethodSymbol>, location: Location?) -> ImmutableArray<MethodSymbol> =>
+        GetAccessibleMethods(methods, location ?? Location.None, reportIfInaccessible: true)
+}

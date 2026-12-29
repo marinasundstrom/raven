@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : UnaryExpressionServices {
+    val UnaryExpressionServices.Scope: Binder => self
+
+    func UnaryExpressionServices.Operand(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression =>
+        if let type: TypeSymbol = target {
+            BindExpressionWithTargetType(syntax, type)
+        } else {
+            BindExpression(syntax)
+        }
+
+    func UnaryExpressionServices.Expected(syntax: PostfixOperatorExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
+
+    func UnaryExpressionServices.InstanceMutation(operand: BoundExpression, syntax: ExpressionSyntax,
+        kind: SyntaxKind, returnInvocation: bool) -> BoundExpression? =>
+        TryBindInstanceCompoundAssignment(operand, null, syntax, kind, returnInvocation)
+}

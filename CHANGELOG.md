@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reused string overload candidates during fallback binding and removed
+  recursion when looking up constants under nested conversions.
+
 - Moved mixed-error `Result` chain selection into the neoCLR runtime
   contract. .NET keeps distinct errors nested. Native neoCLR chains
   require a unique most specific shared error interface.
