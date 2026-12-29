@@ -63,6 +63,15 @@ internal static class CompletionText
             : identifier;
     }
 
+    internal static string GetPrefix(SyntaxToken identifier, int position)
+    {
+        if (position < identifier.SpanStart || position >= identifier.Span.End)
+            return identifier.ValueText;
+
+        var prefix = identifier.Text[..(position - identifier.SpanStart)];
+        return prefix.StartsWith('@') || prefix.StartsWith('`') ? prefix[1..] : prefix;
+    }
+
     internal static bool NameMatchesPrefix(string symbolName, string prefix)
     {
         if (string.IsNullOrEmpty(prefix))

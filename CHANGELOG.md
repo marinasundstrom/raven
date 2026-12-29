@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Qualified import completion now filters on the prefix before the caret
+  and replaces the whole identifier. The fast path accepts tabs after
+  `import`, and the wildcard no longer hides a type named `__import_wildcard`.
+
 - Import completion now inserts `char` without an unnecessary `@` when
   the importing file disables the `char` keyword.
 

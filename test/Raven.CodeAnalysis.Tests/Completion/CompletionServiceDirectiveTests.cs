@@ -16,6 +16,29 @@ public class CompletionServiceDirectiveTests
 {
     [Theory]
     [Trait("Target", "Shared")]
+    [InlineData("import Library.Ch|aff", "Choice", 5)]
+    [InlineData("import Library.|Chaff", "Choice", 5)]
+    [InlineData("import\tLibrary.|", "__import_wildcard", 0)]
+    public void ImportAndSemanticPathsAgreeOnEdits(string source, string name, int length)
+    {
+        var position = source.IndexOf('|');
+        var tree = SyntaxTree.ParseText(source.Remove(position, 1));
+        var declaration = SyntaxTree.ParseText("namespace Library\npublic class Choice {}\npublic class __import_wildcard {}");
+        var compilation = Compilation.Create("test", [tree, declaration],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var service = new CompletionService();
+        Assert.True(service.TryGetImportDirectiveCompletionsWithMetrics(compilation, tree, position, out var result));
+        var quick = Assert.Single(result.Items, candidate => candidate.DisplayText == name);
+        var semantic = Assert.Single(service.GetCompletions(compilation, tree, position), candidate => candidate.DisplayText == name);
+        Assert.Equal(new TextSpan(source.IndexOf('.') + 1, length), quick.ReplacementSpan);
+        Assert.Equal(quick.ReplacementSpan, semantic.ReplacementSpan);
+        Assert.Equal(quick.InsertionText, semantic.InsertionText);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData(true, "@char")]
     [InlineData(false, "char")]
     public void ImportCompletionRespectsTheImportingTreesCharKeywordOption(bool enabled, string expected)

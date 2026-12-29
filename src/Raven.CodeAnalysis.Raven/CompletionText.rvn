@@ -56,6 +56,19 @@ internal static class CompletionText {
         return identifier
     }
 
+    static func GetPrefix(identifier: SyntaxToken, position: int) -> string {
+        if position < identifier.SpanStart || position >= identifier.Span.End {
+            return identifier.ValueText
+        }
+
+        let prefix = identifier.Text.Substring(0, position - identifier.SpanStart)
+        return if prefix.StartsWith('@') || prefix.StartsWith('`') {
+            prefix.Substring(1)
+        } else {
+            prefix
+        }
+    }
+
     static func NameMatchesPrefix(symbolName: string, prefix: string) -> bool {
         if string.IsNullOrEmpty(prefix) || symbolName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) {
             return true

@@ -422,8 +422,8 @@ public static class CompletionProvider
                     if (!string.Equals(member.Name, name, StringComparison.Ordinal))
                         continue;
 
-                    if (member is NamedTypeSymbol namedType)
-                        return SelectTypeMember(new[] { namedType }, arity);
+                    if (member is NamedTypeSymbol namedType && namedType.Arity != arity)
+                        continue;
 
                     return member;
                 }
@@ -715,14 +715,7 @@ public static class CompletionProvider
             return new TextSpan(position, 0);
         }
 
-        string GetCompletionPrefix(SyntaxToken identifier)
-        {
-            if (position < identifier.SpanStart || position >= identifier.Span.End)
-                return identifier.ValueText;
-
-            var prefix = identifier.Text[..(position - identifier.SpanStart)];
-            return prefix.StartsWith('@') || prefix.StartsWith('`') ? prefix[1..] : prefix;
-        }
+        string GetCompletionPrefix(SyntaxToken identifier) => GetPrefix(identifier, position);
 
         (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
             => CompletionText.CreateParts(symbol, model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
@@ -1327,9 +1320,6 @@ public static class CompletionProvider
         void AddWildcardImportCompletion(string prefix, TextSpan replacementSpan)
         {
             if (!NameMatchesPrefix("*", prefix))
-                return;
-
-            if (!seen.Add("__import_wildcard"))
                 return;
 
             completions.Add(new CompletionItem(
@@ -2240,7 +2230,7 @@ public static class CompletionProvider
                     var symbol = TryResolveImportNamespaceOrType(qualified.Left);
                     if (symbol is NamespaceOrTypeSymbol nsOrType)
                     {
-                        var prefix = importNameToken.ValueText;
+                        var prefix = GetCompletionPrefix(importNameToken);
                         var nameSpan = GetImportCompletionReplacementSpan(importNameToken, position);
                         AddImportDirectiveMemberCompletions(nsOrType, prefix, nameSpan);
                     }

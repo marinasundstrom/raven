@@ -23,6 +23,13 @@ the file being edited. For example, a type named `char` is inserted as `@char`
 when `EnableCharKeyword` is on and as `char` when it is off. The declaring
 file's options do not control insertion. Names requiring backticks retain them.
 
+For qualified imports, the prefix ends at the caret and the replacement
+covers the entire identifier. With the caret at the bar in
+`import Library.Ch|aff`, choosing `Choice` produces `import Library.Choice`.
+A missing identifier gets an empty replacement span. The import lookup
+accepts tabs after `import` and keeps the wildcard separate from symbol
+names, including a declaration literally named `__import_wildcard`.
+
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 

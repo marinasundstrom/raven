@@ -20,6 +20,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port qualified import completion (2026-12-29)
+
+Extracted the import fast path from CompletionService and ported lookup,
+filtering and replacement spans. The two C# entry points share prefix
+handling. Keep the semantic provider's binder-specific access checks.
+Lookup now skips mismatched fallback arities without allocating a singleton
+array. The fast path scans only as far as the caret on the current line.
+
+Five of the first twelve regression cases failed on the original service.
+Tabs after import, caret positions inside identifiers and collisions with
+the wildcard marker now work. The nullable receiver output retains its
+NotNullWhen annotation. Raven uses an explicit typed guard to narrow it.
+
+On .NET 11 the 29 shared cases matched by name, including metadata lookups
+for nested types, constants and generic types. The Raven host compiled the
+28-input component against the hybrid snapshot and IL verification passed.
+The original C# completion suite passed 271 before and 289 after, including
+three comparisons with semantic completion. The full provider and service
+remain to port. Native neoCLR was not exercised.
+
 ## Share completion text across import and ordinary lookup (2026-12-29)
 
 Extracted CompletionText from the C# service and provider and ported it to
