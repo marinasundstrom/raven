@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the JavaScript interop generator (2026-12-29)
+
+All four SourceGeneration files now have Raven implementations. The C# and
+Raven generators inspect a method's attribute lists once per discovery or
+execution pass, retain the first import and skip declared-symbol lookup
+for methods with neither candidate. Bound attribute identity still decides
+whether to generate code. Two .NET tests cover a local lookalike attribute,
+qualified imports and exports, wrapper hashes for zero and two parameters,
+namespace preservation, registration order and diagnostics on generated code.
+
+On .NET 11 the 14 existing generator tests and both new tests passed before
+and after the C# change and with Initialize, Execute and HasCandidate routed
+to the emitted Raven generator. The revised C# and hybrid assemblies also
+passed the same 7,709 parity tests. A second probe emitted all four Raven
+files together under a separate namespace and passed all six driver and
+interop contract tests against that API. Both probes passed IL verification.
+All 2,860 Raven inputs parsed without errors and all four SourceGeneration
+files passed direct document diagnostics. The probes still use C# compilation
+and syntax services. No browser, neoCLR or self-host execution was tested.
+
 ## Port the source generator driver and contexts (2026-12-29)
 
 Ported ISourceGenerator, initialization and execution contexts, GeneratorDriver
