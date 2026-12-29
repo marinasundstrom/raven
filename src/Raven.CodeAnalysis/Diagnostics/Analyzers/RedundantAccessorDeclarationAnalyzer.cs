@@ -1,6 +1,3 @@
-using System.Collections.Generic;
-using System.Linq;
-
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -18,101 +15,65 @@ public sealed class RedundantAccessorDeclarationAnalyzer : DiagnosticAnalyzer
         messageFormat: "Accessor list is redundant for '{0}'.",
         defaultSeverity: DiagnosticSeverity.Info);
 
-    public override void Initialize(AnalysisContext context)
-    {
-        context.RegisterSyntaxNodeAction(AnalyzePropertyDeclaration, SyntaxKind.PropertyDeclaration);
-        context.RegisterSyntaxNodeAction(AnalyzeIndexerDeclaration, SyntaxKind.IndexerDeclaration);
-    }
+    public override void Initialize(AnalysisContext context) =>
+        context.RegisterSyntaxNodeAction(AnalyzeDeclaration, SyntaxKind.PropertyDeclaration, SyntaxKind.IndexerDeclaration);
 
-    private static void AnalyzePropertyDeclaration(SyntaxNodeAnalysisContext context)
+    private static void AnalyzeDeclaration(SyntaxNodeAnalysisContext context)
     {
-        if (context.Node is not PropertyDeclarationSyntax property)
-            return;
-
-        if (!TryGetRedundantAccessorList(
-                property.BindingKeyword.Kind,
-                property.AccessorList,
-                out var accessorList))
+        switch (context.Node)
         {
-            return;
+            case PropertyDeclarationSyntax { AccessorList: { } list } property when IsRedundant(property.BindingKeyword.Kind, list):
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, list.GetLocation(), property.Identifier.ValueText));
+                break;
+            case IndexerDeclarationSyntax { AccessorList: { } list } indexer when IsRedundant(indexer.BindingKeyword.Kind, list):
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, list.GetLocation(), "indexer"));
+                break;
         }
-
-        var diagnostic = Diagnostic.Create(
-            Descriptor,
-            accessorList.GetLocation(),
-            property.Identifier.ValueText);
-
-        context.ReportDiagnostic(diagnostic);
     }
 
-    private static void AnalyzeIndexerDeclaration(SyntaxNodeAnalysisContext context)
+    internal static bool IsRedundant(SyntaxKind binding, AccessorListSyntax list)
     {
-        if (context.Node is not IndexerDeclarationSyntax indexer)
-            return;
+        if (list.IsMissing || list.OpenBraceToken.IsMissing || list.CloseBraceToken.IsMissing)
+            return false;
 
-        if (!TryGetRedundantAccessorList(
-                indexer.BindingKeyword.Kind,
-                indexer.AccessorList,
-                out var accessorList))
+        var accessors = list.Accessors;
+        if (binding == SyntaxKind.ValKeyword)
         {
-            return;
+            if (accessors.Count != 1 || !IsPlain(accessors[0], SyntaxKind.GetAccessorDeclaration))
+                return false;
         }
+        else if (binding == SyntaxKind.VarKeyword && accessors.Count == 2)
+        {
+            var first = accessors[0];
+            var second = accessors[1];
+            if (first.Kind == SyntaxKind.SetAccessorDeclaration)
+                (first, second) = (second, first);
 
-        var diagnostic = Diagnostic.Create(
-            Descriptor,
-            accessorList.GetLocation(),
-            "indexer");
-
-        context.ReportDiagnostic(diagnostic);
-    }
-
-    internal static bool TryGetRedundantAccessorList(
-        SyntaxKind bindingKeywordKind,
-        AccessorListSyntax? accessorList,
-        out AccessorListSyntax redundantAccessorList)
-    {
-        redundantAccessorList = null!;
-        if (accessorList is null ||
-            accessorList.IsMissing ||
-            accessorList.OpenBraceToken.IsMissing ||
-            accessorList.CloseBraceToken.IsMissing)
+            if (!IsPlain(first, SyntaxKind.GetAccessorDeclaration) || !IsPlain(second, SyntaxKind.SetAccessorDeclaration))
+                return false;
+        }
+        else
         {
             return false;
         }
 
-        var accessors = new List<AccessorDeclarationSyntax>();
-        foreach (var accessor in accessorList.Accessors)
+        // Neither comments nor directives can be preserved by deleting the span.
+        if (list.SyntaxTree is not { } tree)
+            return false;
+
+        var text = tree.GetText();
+        var span = list.Span;
+        for (var i = span.Start; i < span.End; i++)
         {
-            if (accessor.IsMissing || accessor.Keyword.IsMissing)
+            if (text[i] is '/' or '#')
                 return false;
-
-            if (accessor.AttributeLists.Count > 0 || accessor.Modifiers.Count > 0)
-                return false;
-
-            if (accessor.Body is not null || accessor.ExpressionBody is not null)
-                return false;
-
-            accessors.Add(accessor);
         }
 
-        if (accessors.Count == 0)
-            return false;
-
-        var isValDefault =
-            bindingKeywordKind == SyntaxKind.ValKeyword &&
-            accessors.Count == 1 &&
-            accessors[0].Kind == SyntaxKind.GetAccessorDeclaration;
-
-        var isVarDefault =
-            bindingKeywordKind == SyntaxKind.VarKeyword &&
-            accessors.Count == 2 &&
-            accessors.Any(a => a.Kind == SyntaxKind.GetAccessorDeclaration) &&
-            accessors.Any(a => a.Kind == SyntaxKind.SetAccessorDeclaration);
-
-        if (!isValDefault && !isVarDefault)
-            return false;
-
-        redundantAccessorList = accessorList;
         return true;
     }
+
+    private static bool IsPlain(AccessorDeclarationSyntax accessor, SyntaxKind kind) =>
+        accessor.Kind == kind && !accessor.IsMissing && !accessor.Keyword.IsMissing &&
+        accessor.AttributeLists.Count == 0 && accessor.Modifiers.Count == 0 &&
+        accessor.Body is null && accessor.ExpressionBody is null;
 }

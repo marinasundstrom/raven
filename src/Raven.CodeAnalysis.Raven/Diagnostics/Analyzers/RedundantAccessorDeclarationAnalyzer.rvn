@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class RedundantAccessorDeclarationAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9020"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Remove redundant accessor declarations",
+        description: null,
+        helpLinkUri: string.Empty,
+        category: "Style",
+        messageFormat: "Accessor list is redundant for '{0}'.",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeDeclaration, SyntaxKind.PropertyDeclaration, SyntaxKind.IndexerDeclaration)
+
+    private static func AnalyzeDeclaration(context: SyntaxNodeAnalysisContext) {
+        match context.Node {
+            PropertyDeclarationSyntax { AccessorList: { } list } property when IsRedundant(property.BindingKeyword.Kind, list) =>
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, list.GetLocation(), property.Identifier.ValueText))
+            IndexerDeclarationSyntax { AccessorList: { } list } indexer when IsRedundant(indexer.BindingKeyword.Kind, list) =>
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, list.GetLocation(), "indexer"))
+            _ => {}
+        }
+    }
+
+    internal static func IsRedundant(binding: SyntaxKind, list: AccessorListSyntax) -> bool {
+        if list.IsMissing || list.OpenBraceToken.IsMissing || list.CloseBraceToken.IsMissing {
+            return false
+        }
+
+        let accessors = list.Accessors
+        if binding == SyntaxKind.ValKeyword {
+            if accessors.Count != 1 || !IsPlain(accessors[0], SyntaxKind.GetAccessorDeclaration) {
+                return false
+            }
+        } else if binding == SyntaxKind.VarKeyword && accessors.Count == 2 {
+            let first = accessors[0]
+            let second = accessors[1]
+            let reversed = first.Kind == SyntaxKind.SetAccessorDeclaration
+            let getter = if reversed { second } else { first }
+            let setter = if reversed { first } else { second }
+            if !IsPlain(getter, SyntaxKind.GetAccessorDeclaration) || !IsPlain(setter, SyntaxKind.SetAccessorDeclaration) {
+                return false
+            }
+        } else {
+            return false
+        }
+
+        // Neither comments nor directives can be preserved by deleting the span.
+        let tree: SyntaxTree = list.SyntaxTree else {
+            return false
+        }
+        let text = tree.GetText()
+        let span = list.Span
+        var i = span.Start
+        while i < span.End {
+            if text[i] is '/' or '#' {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+
+    private static func IsPlain(accessor: AccessorDeclarationSyntax, kind: SyntaxKind) -> bool =>
+        accessor.Kind == kind && !accessor.IsMissing && !accessor.Keyword.IsMissing &&
+        accessor.AttributeLists.Count == 0 && accessor.Modifiers.Count == 0 &&
+        accessor.Body is null && accessor.ExpressionBody is null
+}

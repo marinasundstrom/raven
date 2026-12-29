@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RAV9020` and the redundant accessor refactoring so removing a
+  property or indexer accessor list no longer discards comments inside it.
+
 - Fixed unused-member diagnostics for references through constructed generic
   types. A generic method overload with a different number of type parameters
   from an interface member is now checked independently.

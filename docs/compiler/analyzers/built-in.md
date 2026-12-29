@@ -11,6 +11,12 @@ valid meaning or cannot be emitted. An analyzer warning means Raven understands
 the program but has identified a convention, likely mistake, or maintainability
 concern.
 
+The redundant accessor rule (`RAV9020`) suggests removing a plain getter
+on a `val` property or indexer, or a plain getter and setter on a `var`
+declaration. The fix deletes the entire accessor list. Comments inside its
+braces suppress the suggestion and the corresponding refactoring. Comments
+outside the braces stay in place and do not suppress the suggestion.
+
 Returned-value checks follow conditional and match branch results into their
 consuming expressions, including expression-bodied members and lambdas. A value
 used this way is not discarded for `RAV9034` or `RAV9026`. Async task warnings

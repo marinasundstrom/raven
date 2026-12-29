@@ -17,6 +17,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve comments when removing redundant accessors (2026-12-29)
+
+Ported RAV9020. The original C# analyzer offered deletion in three new
+cases containing comments. Both implementations now check the source
+span before suggesting removal. The C# refactoring uses the same predicate.
+Both analyzers inspect the one or two relevant accessors directly without
+building a temporary list or running LINQ queries.
+
+All 17 new property and indexer cases passed in both implementations.
+The seven existing analyzer and code fix cases stayed green. The .NET 11
+compiler self-built at `8ad3f560b` compiled the updated analyzer component,
+which passed ILVerify. All 7,953 shared tests matched, with 64 additional
+Raven cases. The new analyzer files still need the next integrated rebuild.
+
 ## Port both body style analyzers (2026-12-29)
 
 RAV9024 and RAV9025 now share one registration per analyzer and the same

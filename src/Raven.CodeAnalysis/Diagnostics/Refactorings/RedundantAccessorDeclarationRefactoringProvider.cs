@@ -16,14 +16,12 @@ public sealed class RedundantAccessorDeclarationRefactoringProvider : CodeRefact
 
         var isRedundant = accessorList.Parent switch
         {
-            PropertyDeclarationSyntax property => RedundantAccessorDeclarationAnalyzer.TryGetRedundantAccessorList(
+            PropertyDeclarationSyntax property => RedundantAccessorDeclarationAnalyzer.IsRedundant(
                 property.BindingKeyword.Kind,
-                property.AccessorList,
-                out _),
-            IndexerDeclarationSyntax indexer => RedundantAccessorDeclarationAnalyzer.TryGetRedundantAccessorList(
+                accessorList),
+            IndexerDeclarationSyntax indexer => RedundantAccessorDeclarationAnalyzer.IsRedundant(
                 indexer.BindingKeyword.Kind,
-                indexer.AccessorList,
-                out _),
+                accessorList),
             _ => false
         };
 
