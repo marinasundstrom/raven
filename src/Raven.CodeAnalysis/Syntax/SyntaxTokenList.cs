@@ -5,12 +5,12 @@ public readonly struct SyntaxTokenList : IEnumerable<SyntaxToken>
     public static readonly SyntaxTokenList Empty = new(new InternalSyntax.SyntaxList([]), null, 0);
 
     internal readonly InternalSyntax.SyntaxList Green;
-    private readonly SyntaxNode _parent;
+    private readonly SyntaxNode? _parent;
     private readonly int _position;
     private readonly TextSpan _span;
     private readonly TextSpan _fullSpan;
 
-    internal SyntaxTokenList(InternalSyntax.SyntaxList greenList, SyntaxNode parent, int position)
+    internal SyntaxTokenList(InternalSyntax.SyntaxList greenList, SyntaxNode? parent, int position)
     {
         Green = greenList ?? throw new ArgumentNullException(nameof(greenList));
         _parent = parent;
@@ -39,7 +39,8 @@ public readonly struct SyntaxTokenList : IEnumerable<SyntaxToken>
 
     public SyntaxTokenList Add(SyntaxToken syntaxToken)
     {
-        return new SyntaxTokenList(this.Green.Add(syntaxToken.Green), null, 0);
+        var token = syntaxToken.Green ?? throw new ArgumentException("The token must be initialized.", nameof(syntaxToken));
+        return new SyntaxTokenList(Green.Add(token), null, 0);
     }
 
     public IEnumerator<SyntaxToken> GetEnumerator()
@@ -80,5 +81,11 @@ public static partial class SyntaxFactory
 {
     public static SyntaxTokenList TokenList() => SyntaxTokenList.Empty;
 
-    public static SyntaxTokenList TokenList(params IEnumerable<SyntaxToken> tokens) => new SyntaxTokenList(InternalSyntax.SyntaxFactory.TokenList(tokens.Select(x => x.Green).ToArray()), null, 0);
+    public static SyntaxTokenList TokenList(params IEnumerable<SyntaxToken> tokens)
+    {
+        ArgumentNullException.ThrowIfNull(tokens);
+        var green = tokens.Select(static token => token.Green
+            ?? throw new ArgumentException("All tokens must be initialized.", nameof(tokens)));
+        return new SyntaxTokenList(InternalSyntax.SyntaxFactory.TokenList(green), null, 0);
+    }
 }

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Validate token list elements at construction (2026-12-29)
+
+The Raven source check exposed nullable green tokens in both construction paths.
+Reject uninitialized tokens in Add and TokenList before creating invalid slots.
+Keep parser missing tokens and positions intact and avoid the extra C# array copy.
+
+On .NET 11 both invalid-token regressions failed before the change. All three
+contract tests, 110 syntax tests and 7,709 parity tests passed on the updated
+C# seed and hybrid with Raven list methods on C# syntax infrastructure.
+The Raven probe passed IL verification and the direct Raven source check
+reported no token-list errors. This does not qualify a standalone compiler.
+
 ## Port bound tree snapshots and root selection (2026-12-29)
 
 Both semantic models collect the requested original or lowered view

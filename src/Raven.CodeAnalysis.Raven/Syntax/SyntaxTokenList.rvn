@@ -39,11 +39,15 @@ public readonly struct SyntaxTokenList : IEnumerable<SyntaxToken> {
         }
     }
 
-    func Add(syntaxToken: SyntaxToken) -> SyntaxTokenList => SyntaxTokenList(Green.Add(syntaxToken.Green), null, 0)
+    func Add(syntaxToken: SyntaxToken) -> SyntaxTokenList {
+        let token = syntaxToken.Green ?? throw ArgumentException("The token must be initialized.", nameof(syntaxToken))
+        return SyntaxTokenList(Green.Add(token), null, 0)
+    }
 
     func GetEnumerator() -> IEnumerator<SyntaxToken> {
-        var i = 0
-        while i < Count { yield self[i]; i++ }
+        for i in 0..Count {
+            yield self[i]
+        }
     }
 
     func IEnumerable.GetEnumerator() -> IEnumerator => GetEnumerator()
@@ -66,5 +70,10 @@ public readonly struct SyntaxTokenList : IEnumerable<SyntaxToken> {
 public static partial class SyntaxFactory {
     static func TokenList() -> SyntaxTokenList => SyntaxTokenList.Empty
 
-    static func TokenList(params tokens: IEnumerable<SyntaxToken>) -> SyntaxTokenList => SyntaxTokenList(InternalSyntax.SyntaxFactory.TokenList(tokens.Select(x => x.Green).ToArray()), null, 0)
+    static func TokenList(params tokens: IEnumerable<SyntaxToken>) -> SyntaxTokenList {
+        ArgumentNullException.ThrowIfNull(tokens, nameof(tokens))
+        let green = tokens.Select(static func(token) => token.Green
+            ?? throw ArgumentException("All tokens must be initialized.", nameof(tokens)))
+        return SyntaxTokenList(InternalSyntax.SyntaxFactory.TokenList(green), null, 0)
+    }
 }

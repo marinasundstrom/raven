@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `SyntaxFactory.TokenList` and `SyntaxTokenList.Add` now reject uninitialized
+  tokens with `ArgumentException`. Parser recovery tokens remain valid.
+
 - Fixed a .NET type loading failure for records and unions when a class
   shares the full name of the optional `IRavenStructuredDisplay` interface.
 

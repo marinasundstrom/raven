@@ -61,6 +61,13 @@ previously attached annotations. New annotations follow existing annotations in
 insertion order; the original immutable node remains unchanged. An empty green
 node annotation update returns the same node.
 
+## Token lists
+
+`SyntaxFactory.TokenList` and `SyntaxTokenList.Add` reject an uninitialized
+`default(SyntaxToken)` with `ArgumentException`. A token created with
+`SyntaxFactory.MissingToken(kind)` is valid. It retains its kind and its
+position in the list even though its width is zero.
+
 ## Separated syntax lists
 
 `SeparatedSyntaxList<TNode>.Count` counts nodes. `GetWithSeparators()` enumerates
