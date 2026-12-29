@@ -20,6 +20,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port workspace code fixes and Fix All (2026-12-29)
+
+The matching Workspace.CodeFixes files cover discovery from project or supplied
+diagnostics, batch actions at document, project and solution scope, and iterative
+application. Each query indexes syntax trees as it encounters them and builds a
+path lookup only for fallback. Fix All groups diagnostics before freezing each
+document's array. No benchmark was run for these lookup and allocation changes.
+
+Two regressions reproduced on C# before the fix. Empty discovery ignored
+cancellation, and reaching the iteration limit left the workspace one accepted
+edit behind the returned solution. Both implementations now honor cancellation
+and publish each accepted edit. See [code fixes](../workspace-snapshots.md#code-fixes).
+
+On .NET 11, 8,377 shared cases matched by name on C# and the 48-source Raven
+workspace component against the previous self-built library. This includes
+eight new code-fix cases and the generated-source tests added in the previous
+slice. The 64 additional Raven cases, component IL verification and 18 adjacent
+C# cases passed. This run did not rebuild the whole library or execute on neoCLR.
+
 ## Port project diagnostics and analyzer scheduling (2026-12-29)
 
 Both implementations now support direct project analysis, reuse of an emitting

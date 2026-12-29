@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `Workspace.ApplyCodeFixes` now publishes the last accepted edit when the
+  iteration limit is reached. Canceled code-fix discovery also stops for
+  empty diagnostic sets.
+
 - Workspace project diagnostics now honor cancellation on cache hits. Project
   analyzer queries skip non-source documents instead of failing when a file
   has no syntax tree.

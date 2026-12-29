@@ -94,3 +94,21 @@ whether suppressed diagnostics are included. Neither caches incomplete runs.
 A busy-skip request reserves semantic access before analysis, returns an
 unsuccessful result if access is unavailable and releases acquired leases in
 reverse order. The caller can retry after access becomes available.
+
+## Code fixes
+
+`GetCodeFixes` can analyze a project or accept an existing diagnostic snapshot.
+The latter avoids running analyzers again. Providers registered for the diagnostic
+ID and for `*` receive one callback per diagnostic. Each callback sees the full
+diagnostic set. A canceled request stops even when the supplied set is empty.
+
+Discovery and Fix All resolve an authored syntax tree by identity first. A
+request builds its tree index as it scans documents. It normalizes file paths
+only for the fallback lookup, so an exact tree match wins even if documents
+share a path. Fix All groups diagnostics per document before freezing the
+snapshot for the provider. See [provider scopes and equivalence keys](extending-projects.md#pair-diagnostics-with-code-fixes).
+
+`ApplyCodeFixes` chooses the first eligible action in location and title order.
+It publishes each changed solution before the next analysis. The workspace
+therefore includes the final accepted change even when the iteration limit
+is reached. Cancellation does not roll back previously published edits.
