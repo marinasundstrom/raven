@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member modifier fixes (2026-12-29)
+
+Five new cases failed on the C# reference. Inserting a static modifier
+after an access keyword could produce `publicstatic`. Both versions now
+insert before the next modifier or the function keyword. The private
+fix handles compound access, including `private protected`, without
+removing comments between the two keywords. Modifier lookup uses indexed
+access instead of allocating an enumerator.
+
+On .NET 11 the C# and Raven component runs passed the same 38 cases,
+including 11 shared action cases for methods, fields and events. All
+41 existing adjacent C# cases and the new 11 passed. IL verification
+passed for the 80-source Raven component against the previous self-build.
+
 ## Port the LINQ error and optional value fixes (2026-12-29)
 
 The RAV9014 code action preserves existing arguments, including comments

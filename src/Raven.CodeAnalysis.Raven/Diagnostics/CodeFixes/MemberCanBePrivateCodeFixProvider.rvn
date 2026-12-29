@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class MemberCanBePrivateCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(MemberCanBePrivateAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, MemberCanBePrivateAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node: SyntaxNode = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true) else {
+            return
+        }
+        let declaration: MemberDeclarationSyntax = node.FirstAncestorOrSelf<MemberDeclarationSyntax>() else {
+            return
+        }
+        if let change: TextChange = MemberModifierCodeFixHelper.CreateMakePrivateChange(declaration, context.Document.Text) {
+            context.RegisterCodeFix(CodeAction.CreateTextChange(
+                "Make member private", context.Document.Id, change, nameof(MemberCanBePrivateCodeFixProvider)))
+        }
+    }
+}

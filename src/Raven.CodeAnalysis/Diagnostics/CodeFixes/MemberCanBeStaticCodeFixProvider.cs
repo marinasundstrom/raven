@@ -22,8 +22,7 @@ public sealed class MemberCanBeStaticCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
         if (root is null)
             return;
 

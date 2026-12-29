@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The static member fix now separates `static` from explicit access
+  modifiers. The private member fix handles `private protected` and skips
+  edits that would discard a comment between modifiers.
+
 - The LINQ code fix for `RAV9014` now reuses a trailing argument comma
   when inserting an error factory and keeps the original method name
   outside the edit.

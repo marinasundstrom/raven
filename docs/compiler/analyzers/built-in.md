@@ -63,6 +63,10 @@ through delegate fields and constructed generic types. The static suggestion
 (`RAV9017`) treats access through `self`, `base` or an implicit receiver as
 instance use. Reading `other.Value` through a parameter alone does not require
 the current instance, even when the parameter has the same type.
+The static fix inserts the keyword after access modifiers and before other
+modifiers. The private fix replaces the entire access modifier, including
+`private protected` and `protected internal`. It skips compound modifiers
+with intervening comments or directives.
 
 When suggestions are enabled, `RAV9010` and `RAV9011` check the declared
 cases of the union before proposing a shorter form. For example, a local

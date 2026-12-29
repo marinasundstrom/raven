@@ -22,8 +22,7 @@ public sealed class MemberCanBePrivateCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
         if (root is null)
             return;
 
@@ -32,7 +31,7 @@ public sealed class MemberCanBePrivateCodeFixProvider : CodeFixProvider
         if (memberDecl is null)
             return;
 
-        var change = MemberModifierCodeFixHelper.CreateMakePrivateChange(memberDecl);
+        var change = MemberModifierCodeFixHelper.CreateMakePrivateChange(memberDecl, context.Document.Text);
         if (change is null)
             return;
 
