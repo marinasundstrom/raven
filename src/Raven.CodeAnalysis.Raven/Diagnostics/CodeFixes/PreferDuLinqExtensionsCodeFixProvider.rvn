@@ -1,0 +1,75 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class PreferDuLinqExtensionsCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(PreferDuLinqExtensionsAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, PreferDuLinqExtensionsAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let args = diagnostic.GetMessageArgs()
+        if args.Length == 0 {
+            return
+        }
+        let preferredName: string = args[0] else {
+            return
+        }
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let span = diagnostic.Location.SourceSpan
+        if span.End > root.FullSpan.End || string.IsNullOrWhiteSpace(preferredName) {
+            return
+        }
+        let name: SimpleNameSyntax = root.FindToken(span.Start).Parent?.FirstAncestorOrSelf<SimpleNameSyntax>() else {
+            return
+        }
+        let invocation: InvocationExpressionSyntax = name.FirstAncestorOrSelf<InvocationExpressionSyntax>() else {
+            return
+        }
+        let identifier = name.Identifier.Span
+        if identifier.Start != span.Start || name.Span.End != span.End {
+            return
+        }
+        if !preferredName.EndsWith("OrError", StringComparison.Ordinal) {
+            context.RegisterCodeFix(CodeAction.CreateTextChange(
+                "Replace with '${preferredName}'", context.Document.Id, TextChange(identifier, preferredName),
+                "${nameof(PreferDuLinqExtensionsCodeFixProvider)}.Rename:${preferredName}"))
+            return
+        }
+
+        // Keep the original identifier outside the edit so the parser can reuse it.
+        if preferredName != name.Identifier.ValueText + "OrError" {
+            return
+        }
+
+        let list = invocation.ArgumentList
+        if list.CloseParenToken.IsMissing {
+            return
+        }
+        let end = list.CloseParenToken.Span.Start
+        let arguments = list.Arguments
+        let separator = if arguments.Count == 0 { "" } else if arguments.SeparatorCount == arguments.Count { " " } else { ", " }
+        let middle = context.Document.Text.GetSubText(TextSpan.FromBounds(identifier.End, end))
+        let replacement = "OrError" + middle + separator + "() => \"TODO: provide error\""
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Replace with '${preferredName}' and add error placeholder", context.Document.Id,
+            TextChange(TextSpan.FromBounds(identifier.End, end), replacement),
+            "${nameof(PreferDuLinqExtensionsCodeFixProvider)}.Placeholder:${preferredName}"))
+    }
+}

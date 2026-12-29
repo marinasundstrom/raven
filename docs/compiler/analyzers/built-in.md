@@ -41,6 +41,11 @@ the two variables share a keyword. Passing a variable by `ref` or `out`
 or capturing it in a nested function or lambda prevents the suggestion.
 Each nested function and lambda has its own check for local declarations.
 
+For `RAV9014`, replacing `FirstOrDefault()` with `FirstOrNone()` changes
+only the name. The `OrError` action preserves existing arguments and adds
+a placeholder factory, reusing a trailing comma when present. Replace
+the placeholder with the error appropriate for the caller.
+
 For string concatenations, `RAV9021` highlights the outermost chain that
 needs interpolation. In `text += "Hello " + name` the suggestion applies
 to `"Hello " + name` alone. `RAV9022` marks the individual `+` between two

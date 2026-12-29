@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The LINQ code fix for `RAV9014` now reuses a trailing argument comma
+  when inserting an error factory and keeps the original method name
+  outside the edit.
+
 - String concatenation fixes and refactorings preserve named string
   constants, numeric addition, braces and escaped dollar signs. They skip
   edits that would discard comments or directives.

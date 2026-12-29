@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the LINQ error and optional value fixes (2026-12-29)
+
+The RAV9014 code action preserves existing arguments, including comments
+and a trailing comma. The error factory edit starts after the original
+method identifier. Both implementations now use one text change instead
+of copying the entire source twice. The first version replaced the whole
+identifier, which increased allocations on a small document. The narrower
+edit reduced them in both C# workloads.
+
+On .NET 11, 17 analyzer and action cases matched in C# and the Raven
+component. All 17 adjacent C# cases and five new cases passed. IL
+verification passed for the 77-source component against the previous
+self-build. The tests validate the edit and its syntax. Replacing the
+placeholder with a domain-specific error still belongs to the caller.
+
 ## Port string concatenation actions and default refactorings (2026-12-29)
 
 Both fixes and the selection refactoring now use one builder in each
