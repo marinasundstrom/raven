@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -126,7 +127,8 @@ public open partial class SemanticModel {
             return
         }
 
-        for contract in typeSymbol.AllInterfaces {
+        let interfaces = typeSymbol.AllInterfaces
+        for contract in interfaces {
             if let parent: NamedTypeSymbol = typeSymbol.BaseType {
                 if parent.AllInterfaces.Any(func(inherited) => SymbolEqualityComparer.Default.Equals(inherited, contract)) &&
                     (!RuntimeSelfTypes.HasSelfContract(Compilation, contract) ||
@@ -137,7 +139,7 @@ public open partial class SemanticModel {
 
             for method in contract.GetMembers().OfType<MethodSymbol>() {
                 if !RequiresInterfaceImplementation(method) ||
-                    HasInheritedDefaultInterfaceImplementation(typeSymbol, method) ||
+                    HasInheritedDefaultInterfaceImplementation(interfaces, method) ||
                     ImplementsInterfaceMethod(typeSymbol, method) {
                     continue
                 }
@@ -162,17 +164,24 @@ public open partial class SemanticModel {
         }
     }
 
-    private static func HasInheritedDefaultInterfaceImplementation(typeSymbol: NamedTypeSymbol, interfaceMethod: MethodSymbol) -> bool {
-        for contract in typeSymbol.AllInterfaces {
-            for method in contract.GetMembers().OfType<MethodSymbol>() {
-                if method.IsAbstract {
+    private static func HasInheritedDefaultInterfaceImplementation(
+        interfaces: ImmutableArray<NamedTypeSymbol>,
+        interfaceMethod: MethodSymbol
+    ) -> bool {
+        for contract in interfaces {
+            for member in contract.GetMembers() {
+                if member is not MethodSymbol { IsAbstract: false } candidate {
                     continue
                 }
-                if method.ExplicitInterfaceImplementations.Any(func(impl) => SymbolEqualityComparer.Default.Equals(impl, interfaceMethod)) {
-                    return true
+
+                for implementation in candidate.ExplicitInterfaceImplementations {
+                    if SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod) {
+                        return true
+                    }
                 }
             }
         }
+
         return false
     }
 

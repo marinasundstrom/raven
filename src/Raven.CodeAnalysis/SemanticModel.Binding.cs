@@ -4201,7 +4201,8 @@ public partial class SemanticModel
         if (typeSymbol.IsAbstract)
             return;
 
-        foreach (var interfaceType in typeSymbol.AllInterfaces)
+        var interfaces = typeSymbol.AllInterfaces;
+        foreach (var interfaceType in interfaces)
         {
             if (typeSymbol.BaseType is NamedTypeSymbol baseType &&
                 baseType.AllInterfaces.Any(inheritedInterface =>
@@ -4217,7 +4218,7 @@ public partial class SemanticModel
                 if (!RequiresInterfaceImplementation(interfaceMethod))
                     continue;
 
-                if (HasInheritedDefaultInterfaceImplementation(typeSymbol, interfaceMethod))
+                if (HasInheritedDefaultInterfaceImplementation(interfaces, interfaceMethod))
                     continue;
 
                 if (ImplementsInterfaceMethod(typeSymbol, interfaceMethod))
@@ -4254,20 +4255,20 @@ public partial class SemanticModel
     }
 
     private static bool HasInheritedDefaultInterfaceImplementation(
-        NamedTypeSymbol typeSymbol,
+        ImmutableArray<NamedTypeSymbol> interfaces,
         MethodSymbol interfaceMethod)
     {
-        foreach (var candidateInterface in typeSymbol.AllInterfaces)
+        foreach (var candidateInterface in interfaces)
         {
-            foreach (var candidateMethod in candidateInterface.GetMembers().OfType<MethodSymbol>())
+            foreach (var member in candidateInterface.GetMembers())
             {
-                if (candidateMethod.IsAbstract)
+                if (member is not MethodSymbol { IsAbstract: false } candidate)
                     continue;
 
-                if (candidateMethod.ExplicitInterfaceImplementations.Any(implementation =>
-                        SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod)))
+                foreach (var implementation in candidate.ExplicitInterfaceImplementations)
                 {
-                    return true;
+                    if (SymbolEqualityComparer.Default.Equals(implementation, interfaceMethod))
+                        return true;
                 }
             }
         }

@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reuse the interface list during default method checks (2026-12-29)
+
+During declaration completion, AllInterfaces recomputes the reachable
+interfaces on each access. Both semantic models now pass the outer
+loop's immutable list into the default implementation check. This keeps
+the snapshot local to one validation pass. The inner scan filters methods
+directly and compares explicit implementations without a captured predicate.
+Two shared cases check that a diamond with a default method reports just
+one missing requirement in either order of the parent interfaces.
+
+On .NET 11 a C# host and a hybrid running the Raven implementation of
+ReportMissingInterfaceMembers and its default method check passed the same
+306 focused cases, 17 updated abstract member tests and 7,709 parity cases.
+The 306 and the 17 also passed before the change. The probe passed IL
+verification. Other semantic model services remain in C#. The tests include
+neoCLR target checks on .NET without native VM execution.
+
+A thread allocation probe checked diagnostics on a chain of 12 interfaces
+declaring four methods each and one class implementing all 48. Over four
+fresh compilations after one warmup, mean allocation fell from 64,093,208
+bytes to 63,079,028 on C# and 63,087,998 on the hybrid. This measures
+diagnostics for that fixture only.
+
+The preceding C# compiler parsed all 2,861 current Raven inputs and
+reported no errors in InterfaceDispatchPlan, TypeGenerator or
+SemanticModel.Implementations without a C# compiler reference.
+
 ## Skip native Self inspection when the target disables it (2026-12-29)
 
 The .NET declaration pass inspected every interface on the implementing

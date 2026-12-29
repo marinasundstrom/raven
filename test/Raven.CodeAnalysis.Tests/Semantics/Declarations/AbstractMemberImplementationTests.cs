@@ -211,6 +211,31 @@ class Logger : ILogger {
         CreateVerifier(source).Verify();
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Left, Right")]
+    [InlineData("Right, Left")]
+    public void DiamondInheritanceReportsOnlyTheMissingRequirement(string parents)
+    {
+        var source = $$"""
+            interface Root {
+                func Required() -> unit
+                func Defaulted() -> unit { }
+            }
+            interface Left : Root { func Provided() -> unit }
+            interface Right : Root { }
+            interface Combined : {{parents}} { }
+            class Consumer : Combined {
+                func Provided() -> unit { }
+            }
+            """;
+
+        CreateVerifier(source, [
+            new DiagnosticResult(CompilerDiagnostics.TypeDoesNotImplementAbstractMember.Id)
+                .WithSpan(8, 7, 8, 15)
+                .WithArguments("Consumer", "Required()", "Root")
+        ]).Verify();
+    }
+
     [Fact]
     public void InheritedMetadataDefaultInterfaceMethod_DoesNotRequireImplementation()
     {
