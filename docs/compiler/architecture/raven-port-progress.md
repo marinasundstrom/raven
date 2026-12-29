@@ -22,6 +22,17 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Exercise standard and checked-in macros in both compiler hosts (2026-12-30)
+
+Linked nine original test files covering plugin loading, declaration
+capabilities, token information, fragment regions, signature help and
+query, markup and data literal tooling. Fifteen standalone cases initially
+failed because the tests counted five parent directories from the test
+assembly. Locate the sample projects relative to Raven.sln in both hosts.
+The original suite, C# parity project and standalone Raven library from
+6e8be086a passed the same 109 named cases on .NET 11. The standard macro
+plugin was compiled for each consuming library.
+
 ## Load standard macros in both parity hosts (2026-12-29)
 
 The Raven test fixture compiles the original macro sources against the

@@ -810,14 +810,10 @@ public sealed class MarkupMacroToolingAcceptanceTests
 
     private static byte[] CompileMacro(params string[] fileNames)
     {
-        var repositoryRoot = Path.GetFullPath(
-            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var macroTrees = fileNames.Select(fileName =>
         {
             var sourcePath = Path.Combine(
-                repositoryRoot,
-                "samples",
-                "projects",
+                MacroTestSources.ProjectDirectory,
                 "macro-html-blazor",
                 "macros",
                 fileName);
