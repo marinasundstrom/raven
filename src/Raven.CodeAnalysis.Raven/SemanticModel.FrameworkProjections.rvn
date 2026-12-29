@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class SemanticModel {
+    internal func GetFrameworkProjectionMethods(receiverType: TypeSymbol, memberName: string) -> ImmutableArray<MethodSymbol> {
+        if Compilation.Options.FrameworkProjectionMode != FrameworkProjectionMode.Standard {
+            return ImmutableArray<MethodSymbol>.Empty
+        }
+
+        return FrameworkProjectionCatalog.GetStandardMethods(Compilation, receiverType, memberName)
+    }
+
+    internal static func IsFrameworkProjectionMethod(method: MethodSymbol) -> bool => method is ProjectedMethodSymbol
+}

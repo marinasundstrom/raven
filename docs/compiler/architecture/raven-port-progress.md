@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port framework projection queries on SemanticModel (2026-12-29)
+
+Signature help uses two internal library queries to request projected methods
+and distinguish them from the underlying adapters. The Raven implementation
+checks the configured mode and uses the existing catalog. The new .NET test
+emits a small Raven.Core bridge in memory and checks a matching TryParse
+projection, case sensitivity, the adapter identity and disabled projections.
+
+The C# baseline passed 83 cases. Both C# and a Raven host with the two
+IL-verified query methods linked in passed the same 83 focused symbol tests,
+including the new bridge case. The broader C# filter also passed its workspace
+case (84 total). This is compiler API coverage on .NET 11. The language
+server itself and native neoCLR execution were outside this check.
+
 ## Port literal hover previews (2026-12-29)
 
 The library formatter now supports literal and default previews in both
