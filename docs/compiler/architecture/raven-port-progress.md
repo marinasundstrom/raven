@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect declaration diagnostics to the Raven signature pass (2026-12-29)
+
+Five existing C# semantic model helpers now have Raven counterparts for
+async returns, missing parameter types, invalid scoped modifiers, parameter
+binding keywords and unresolved names. The signature pass reports through
+the same declaration diagnostic bag in both implementations.
+
+Direct checks passed for all four signature pass files, declaration
+diagnostics and top-level functions. The .NET 11 hybrid ran the five
+IL-verified helpers alongside the Raven function declaration entry point.
+It matched the C# host on 192 focused tests and 7,709 parity tests.
+
 ## Declare top-level function signatures in Raven (2026-12-29)
 
 The Raven semantic model now declares namespace functions before body

@@ -16,6 +16,21 @@ public open partial class SemanticModel {
         }
     }
 
+    internal func ReportDeclarationAsyncReturnTypeMustBeTaskLike(returnType: string, suggestedReturnType: string, location: Location) =>
+        DiagnosticBagExtensions.ReportAsyncReturnTypeMustBeTaskLike(_declarationDiagnostics, returnType, suggestedReturnType, location)
+
+    internal func ReportDeclarationParameterTypeAnnotationRequired(parameterName: string, location: Location) =>
+        DiagnosticBagExtensions.ReportParameterTypeAnnotationRequired(_declarationDiagnostics, parameterName, location)
+
+    internal func ReportDeclarationScopedModifierRequiresRefLikeTypeOrReference(location: Location) =>
+        DiagnosticBagExtensions.ReportScopedModifierRequiresRefLikeTypeOrReference(_declarationDiagnostics, location)
+
+    internal func ReportDeclarationParameterBindingKeywordNotAllowed(keyword: string, parameterName: string, location: Location) =>
+        DiagnosticBagExtensions.ReportParameterBindingKeywordNotAllowed(_declarationDiagnostics, keyword, parameterName, location)
+
+    internal func ReportDeclarationNameDoesNotExist(name: string, location: Location) =>
+        DiagnosticBagExtensions.ReportTheNameDoesNotExistInTheCurrentContext(_declarationDiagnostics, name, location)
+
     private func AnalyzeDeclarationDiagnostics(root: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>.Builder,
         declarationsAreComplete: bool, cancellationToken: CancellationToken) {
         for node in root.DescendantNodes() {
