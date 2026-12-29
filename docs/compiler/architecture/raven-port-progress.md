@@ -16,6 +16,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block argument conversion and optional arguments (2026-12-29)
+
+Five partials connect the block binder to argument conversion, caller
+information, optional arguments and variadic arguments. They include
+extension receivers, lambda replay, interpolated strings, out variables,
+null literal conversions and the default-state checks for struct unions.
+The C# and Raven binders defer reading the argument type until nullable
+reference fallback, check for a diagnostic site before inspecting union
+types and share one path for retargeting a null literal. An identity
+conversion keeps the original literal when its converted type matches.
+
+The Raven guards bind a non-null syntax node explicitly. An early exit
+does not narrow the original parameter under Raven's nullability rules.
+The hybrid reports four RAV0403 warnings for explicit assertions. The
+extension receiver predicate excludes null, the callers of argument
+classification supply a typed expression, and the two literal sites rely
+on the non-null type required by the literal constructor.
+
+The .NET 11 harness redirects 39 more methods and getters, including
+both optional argument overloads and the static argument count check.
+One pair of hybrids uses C# argument helpers. A second pair also uses
+Raven for argument mapping, conversion, variadic arguments, caller
+information and optional defaults. Each pair includes a rebuild by
+the first hybrid. The harness checks the calls between those components.
+The host supplies binder state, lambda binding and interpolation services.
+
+The updated C# seed and four hybrids matched the baseline by name
+on 786 focused tests and 7,709 parity tests each. All four Raven
+assemblies passed IL verification. Each host compiled the same neoCLR
+probe. The interpreter and JIT printed 8 for an omitted optional
+argument and 6 for reordered named arguments.
+
 ## Port block assignment binding (2026-12-29)
 
 Seven Raven partials connect block binding to assignment, member and

@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis
+
+internal open partial class BlockBinder : CallerInfoBindingServices {
+    val CallerInfoBindingServices.Types: CallerInfoValidationServices => Compilation!
+
+    val CallerInfoBindingServices.Caller: Symbol? => ContainingSymbol
+
+    func CallerInfoBindingServices.AcceptsArray(type: TypeSymbol, value: BoundExpression) -> bool =>
+        TryClassifyParameterArgument(type, value, out _, out _)
+
+    func CallerInfoBindingServices.Apply(value: BoundExpression, type: TypeSymbol, conversion: Conversion) -> BoundExpression =>
+        ApplyConversion(value, type, conversion)
+}

@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
@@ -7,6 +9,70 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : ArgumentConversionServices
 {
+    protected BoundExpression[] ConvertArguments(
+        ImmutableArray<ParameterSymbol> parameters,
+        IReadOnlyList<BoundArgument> arguments,
+        SyntaxNode? callSyntax = null,
+        ParameterSymbol? receiverParameter = null,
+        SyntaxNode? receiverSyntax = null) =>
+        ArgumentConversion.Convert(this, _diagnostics, parameters, arguments, callSyntax, receiverParameter, receiverSyntax);
+
+    private bool ReportStructUnionArgumentMayBeDefault(
+        ParameterSymbol parameter,
+        TypeSymbol parameterType,
+        BoundExpression expression,
+        SyntaxNode? syntaxNode)
+    {
+        if (syntaxNode is null || parameterType.TryGetUnion() is not { TypeKind: TypeKind.Struct })
+            return false;
+
+        if (expression.Type?.TryGetUnion() is not { TypeKind: TypeKind.Struct })
+            return false;
+
+        if (!StructUnionDefaultStateFlow.ExpressionMayBeDefault(expression, syntaxNode, TryGetCachedBoundNode))
+            return false;
+
+        var parameterName = string.IsNullOrEmpty(parameter.Name)
+            ? "<unnamed>"
+            : parameter.Name;
+        var unionType = parameterType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        _diagnostics.ReportStructUnionArgumentMayBeDefault(parameterName, unionType, syntaxNode.GetLocation());
+        return true;
+    }
+
+    private BoundExpression[] ConvertInvocationArguments(
+        MethodSymbol method,
+        BoundArgument[] invocationArguments,
+        BoundExpression? extensionReceiver,
+        SyntaxNode receiverSyntax,
+        SyntaxNode callSyntax,
+        out BoundExpression? convertedExtensionReceiver)
+    {
+        convertedExtensionReceiver = null;
+
+        if (method.IsExtensionMethod && OverloadArgumentMapper.IsExtensionReceiver(extensionReceiver))
+        {
+            var parameters = method.Parameters;
+            convertedExtensionReceiver = ConvertSingleArgument(
+                extensionReceiver!,
+                parameters[0],
+                receiverSyntax);
+
+            if (parameters.Length == 1)
+                return Array.Empty<BoundExpression>();
+
+            return ConvertArguments(parameters.RemoveAt(0), invocationArguments, callSyntax, parameters[0], receiverSyntax);
+        }
+
+        return ConvertArguments(method.Parameters, invocationArguments, callSyntax);
+    }
+
+    private BoundExpression ConvertSingleArgument(BoundExpression argument, ParameterSymbol parameter, SyntaxNode syntax) =>
+        ArgumentConversion.Single(this, _diagnostics, argument, parameter, syntax, ordinary: false);
+
+    protected static bool SupportsArgumentCount(ImmutableArray<ParameterSymbol> parameters, int providedCount) =>
+        OverloadArgumentMapper.SupportsArgumentCount(parameters, providedCount);
+
     BoundExpression ArgumentConversionServices.Optional(ParameterSymbol parameter, SyntaxNode? callSyntax) =>
         CreateOptionalArgument(parameter, callSyntax);
 

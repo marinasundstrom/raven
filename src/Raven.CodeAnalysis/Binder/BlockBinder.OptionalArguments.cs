@@ -1,7 +1,19 @@
+using Raven.CodeAnalysis.Syntax;
+
 namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : OptionalArgumentServices
 {
+    protected BoundExpression CreateOptionalArgument(ParameterSymbol parameter, SyntaxNode? callSyntax)
+    {
+        var expression = CreateOptionalArgument(parameter);
+
+        if (ReportStructUnionArgumentMayBeDefault(parameter, parameter.Type, expression, callSyntax))
+            return new BoundErrorExpression(parameter.Type, null, BoundExpressionReason.ArgumentBindingFailed);
+
+        return expression;
+    }
+
     protected override BoundExpression CreateOptionalArgument(ParameterSymbol parameter) =>
         OptionalArgumentBinding.Create(this, parameter);
 
