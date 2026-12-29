@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class BodyStyleAnalysis {
+    static func Register(context: AnalysisContext, action: (SyntaxNodeAnalysisContext) -> unit) =>
+        context.RegisterSyntaxNodeAction(action,
+            SyntaxKind.MethodDeclaration,
+            SyntaxKind.FunctionStatement,
+            SyntaxKind.AccessorDeclaration,
+            SyntaxKind.GetAccessorDeclaration,
+            SyntaxKind.SetAccessorDeclaration,
+            SyntaxKind.InitAccessorDeclaration,
+            SyntaxKind.AddAccessorDeclaration,
+            SyntaxKind.RemoveAccessorDeclaration,
+            SyntaxKind.ConstructorDeclaration,
+            SyntaxKind.OperatorDeclaration,
+            SyntaxKind.ConversionOperatorDeclaration)
+
+    static func GetLocation(node: SyntaxNode, preferBlock: bool) -> Location? =>
+        match node {
+            MethodDeclarationSyntax m => GetLocation(m.Body, m.ExpressionBody, preferBlock, m.Identifier)
+            FunctionStatementSyntax f => GetLocation(f.Body, f.ExpressionBody, preferBlock, f.Identifier)
+            AccessorDeclarationSyntax a => GetLocation(a.Body, a.ExpressionBody, preferBlock, a.Keyword)
+            ConstructorDeclarationSyntax c => GetLocation(c.Body, c.ExpressionBody, preferBlock)
+            OperatorDeclarationSyntax op => GetLocation(op.Body, op.ExpressionBody, preferBlock)
+            ConversionOperatorDeclarationSyntax conversion => GetLocation(conversion.Body, conversion.ExpressionBody, preferBlock)
+            _ => null
+        }
+
+    private static func GetLocation(block: BlockStatementSyntax?, arrow: ArrowExpressionClauseSyntax?,
+        preferBlock: bool, name: SyntaxToken? = null) -> Location? {
+        if preferBlock {
+            let expressionBody: ArrowExpressionClauseSyntax = arrow else {
+                return null
+            }
+            if block is not null {
+                return null
+            }
+            return name?.GetLocation() ?? expressionBody.GetLocation()
+        }
+
+        let body: BlockStatementSyntax = block else {
+            return null
+        }
+        if arrow is not null || GetConvertibleExpression(body) is null {
+            return null
+        }
+        return name?.GetLocation() ?? body.GetLocation()
+    }
+
+    static func GetConvertibleExpression(body: BlockStatementSyntax) -> ExpressionSyntax? {
+        let statements = body.Statements
+        if statements.Count != 1 {
+            return null
+        }
+
+        return match statements[0] {
+            ReturnStatementSyntax result => result.Expression
+            ExpressionStatementSyntax statement => statement.Expression
+            _ => null
+        }
+    }
+}

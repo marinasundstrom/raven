@@ -21,7 +21,7 @@ public sealed class SingleStatementBlockBodyRefactoringProvider : CodeRefactorin
             return;
         }
 
-        if (!SingleStatementBlockBodyAnalyzer.TryGetConvertibleExpression(block, out var expression))
+        if (BodyStyleAnalysis.GetConvertibleExpression(block) is not { } expression)
             return;
 
         context.RegisterRefactoring(

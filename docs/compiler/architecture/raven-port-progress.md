@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port both body style analyzers (2026-12-29)
+
+RAV9024 and RAV9025 now share one registration per analyzer and the same
+declaration and location checks. A nullable expression replaces the internal
+out parameter used by block conversion, including the C# code fix and
+refactoring. Raven uses typed bindings for each nullable body because a
+compound guard leaves the original variable nullable.
+
+All 18 new cases passed on the original C# implementation, the refactored
+C# implementation and the Raven component. They check both directions for
+six declaration kinds and reject nonconvertible bodies. The 13 existing
+analyzer and code fix cases stayed green. On .NET 11 the self-built compiler
+at `8ad3f560b` compiled the component, which passed ILVerify and all 8,000
+tests including all 7,936 C# cases.
+
 ## Port the LINQ preference analyzer (2026-12-29)
 
 Ported RAV9014 and replaced the fixed lookup table with corresponding

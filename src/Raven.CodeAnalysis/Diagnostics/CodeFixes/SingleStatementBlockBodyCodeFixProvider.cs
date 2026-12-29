@@ -33,7 +33,7 @@ public sealed class SingleStatementBlockBodyCodeFixProvider : CodeFixProvider
         if (block is null)
             return;
 
-        if (!SingleStatementBlockBodyAnalyzer.TryGetConvertibleExpression(block, out var expression))
+        if (BodyStyleAnalysis.GetConvertibleExpression(block) is not { } expression)
             return;
 
         var change = new TextChange(block.Span, $"=> {expression}");

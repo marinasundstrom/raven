@@ -1,0 +1,25 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+
+public class ExpressionBodyToBlockBodyAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9025"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Expression body can be block body",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Expression body can be converted to block body.",
+        category: "Style",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    override func Initialize(context: AnalysisContext) =>
+        BodyStyleAnalysis.Register(context, AnalyzeBody)
+
+    private static func AnalyzeBody(context: SyntaxNodeAnalysisContext) {
+        if let location: Location = BodyStyleAnalysis.GetLocation(context.Node, preferBlock: true) {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptor, location))
+        }
+    }
+}
