@@ -60,3 +60,19 @@ results from the document analyzer driver. Tree actions receive each owned
 projection of a mixed macro file. Compilation actions run once per document,
 on the consumer projection when present. Suppression and failure isolation
 follow the driver. Queries without analyzer results reuse compiler diagnostics.
+
+### Cached document analyzer queries
+
+The internal analyzer-only queries accept either document and project IDs or
+a document with an existing compilation. Both paths check cancellation before
+a cache hit and before publishing results. They run tree actions on all owned
+projections and leave compilation actions to the project coordinator. A failed
+run can still return diagnostics from successful analyzers. The next request
+retries the analysis.
+
+The workspace keeps successful results in a weak table keyed by compilation
+identity. Within a compilation, the document ID, project and document versions,
+and suppression reporting mode distinguish entries. Build and analysis
+compilations therefore have separate results. Late completion of work on an old
+snapshot cannot replace results for the current compilation or root the old
+compilation through the cache.

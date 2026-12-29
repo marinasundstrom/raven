@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Raven.CodeAnalysis.Diagnostics;
@@ -24,7 +25,8 @@ public class Workspace
     private readonly Dictionary<ProjectId, ProjectCompilationState> _analysisProjectCompilations = new();
     private readonly ConcurrentDictionary<ProjectDiagnosticsCacheKey, ImmutableArray<Diagnostic>> _projectDiagnosticsCache = new();
     private readonly ConcurrentDictionary<ProjectAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>> _projectAnalyzerDiagnosticsCache = new();
-    private readonly ConcurrentDictionary<DocumentAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>> _documentAnalyzerDiagnosticsCache = new();
+    // A late result for an old compilation cannot keep that compilation alive.
+    private readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<DocumentAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>>> _documentAnalyzerDiagnosticsCache = new();
 
     protected Workspace(string kind)
         : this(kind, HostServices.Default)
@@ -84,7 +86,6 @@ public class Workspace
 
         RemoveStaleProjectDiagnostics(newSolution);
         RemoveStaleProjectAnalyzerDiagnostics(newSolution);
-        RemoveStaleDocumentAnalyzerDiagnostics(newSolution);
 
         OnWorkspaceChanged(new WorkspaceChangeEventArgs(kind, oldSolution, newSolution, projectId, documentId));
         return true;
@@ -116,22 +117,6 @@ public class Workspace
             var project = solution.GetProject(key.ProjectId);
             if (project is null || project.Version != key.Version)
                 _projectAnalyzerDiagnosticsCache.TryRemove(key, out _);
-        }
-    }
-
-    private void RemoveStaleDocumentAnalyzerDiagnostics(Solution solution)
-    {
-        foreach (var key in _documentAnalyzerDiagnosticsCache.Keys)
-        {
-            var project = solution.GetProject(key.ProjectId);
-            var document = project?.GetDocument(key.DocumentId);
-            if (project is null ||
-                document is null ||
-                project.Version != key.ProjectVersion ||
-                document.Version != key.DocumentVersion)
-            {
-                _documentAnalyzerDiagnosticsCache.TryRemove(key, out _);
-            }
         }
     }
 
@@ -267,12 +252,6 @@ public class Workspace
         {
             if (key.ProjectId == projectId && !ReferenceEquals(key.Compilation, compilation))
                 _projectAnalyzerDiagnosticsCache.TryRemove(key, out _);
-        }
-
-        foreach (var key in _documentAnalyzerDiagnosticsCache.Keys)
-        {
-            if (key.ProjectId == projectId && !ReferenceEquals(key.Compilation, compilation))
-                _documentAnalyzerDiagnosticsCache.TryRemove(key, out _);
         }
     }
 
@@ -466,11 +445,9 @@ public class Workspace
         bool ReportSuppressedDiagnostics);
 
     private readonly record struct DocumentAnalyzerDiagnosticsCacheKey(
-        ProjectId ProjectId,
         DocumentId DocumentId,
         VersionStamp ProjectVersion,
         VersionStamp DocumentVersion,
-        Compilation Compilation,
         bool ReportSuppressedDiagnostics);
 
     /// <summary>
@@ -884,92 +861,18 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
-        var solution = CurrentSolution;
-        var project = solution.GetProject(projectId)
+        cancellationToken.ThrowIfCancellationRequested();
+        var project = CurrentSolution.GetProject(projectId)
             ?? throw new ArgumentException("Project not found", nameof(projectId));
-
         var document = project.GetDocument(documentId)
             ?? throw new ArgumentException("Document not found", nameof(documentId));
-
-        var syntaxTree = document.SyntaxTree
-            ?? throw new InvalidOperationException("Document does not have a syntax tree.");
-
+        if (document.SyntaxTree is null)
+            throw new InvalidOperationException("Document does not have a syntax tree.");
         if (project.CompilationOptions?.RunAnalyzers == false)
             return new([], Succeeded: true);
 
         var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
-        var cacheKey = new DocumentAnalyzerDiagnosticsCacheKey(
-            projectId,
-            documentId,
-            project.Version,
-            document.Version,
-            compilation,
-            analyzerOptions?.ReportSuppressedDiagnostics ?? false);
-        if (_documentAnalyzerDiagnosticsCache.TryGetValue(cacheKey, out var cachedDiagnostics))
-        {
-            ReportWorkspaceEvent(
-                "documentAnalyzer.cacheHit",
-                project,
-                syntaxTree,
-                elapsedMilliseconds: 0,
-                $"diagnostics={cachedDiagnostics.Length}");
-            return new(cachedDiagnostics, Succeeded: true);
-        }
-
-        var cacheMissTimestamp = Stopwatch.GetTimestamp();
-        ReportWorkspaceEvent(
-            "documentAnalyzer.cacheMiss",
-            project,
-            syntaxTree,
-            elapsedMilliseconds: 0,
-            $"projectVersion={project.Version}, documentVersion={document.Version}, allowBusySkip=false");
-
-        var compilationSyntaxTrees = GetCompilationSyntaxTrees(document, compilation);
-        AnalyzerDiagnosticsResult result;
-        try
-        {
-            result = GetDocumentAnalyzerResult(
-                project,
-                compilationSyntaxTrees,
-                compilation,
-                analyzerOptions,
-                allowBusySkip: false,
-                semanticAccessAlreadyHeld: false,
-                cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            ReportWorkspaceEvent(
-                "documentAnalyzer.canceled",
-                project,
-                syntaxTree,
-                Stopwatch.GetElapsedTime(cacheMissTimestamp).TotalMilliseconds,
-                "allowBusySkip=false");
-            throw;
-        }
-        catch (Exception ex)
-        {
-            ReportWorkspaceEvent(
-                "documentAnalyzer.failure",
-                project,
-                syntaxTree,
-                Stopwatch.GetElapsedTime(cacheMissTimestamp).TotalMilliseconds,
-                $"allowBusySkip=false, exception={ex.GetType().Name}");
-            throw;
-        }
-
-        if (!result.Succeeded)
-            return result;
-
-        var diagnostics = result.Diagnostics;
-        _documentAnalyzerDiagnosticsCache[cacheKey] = diagnostics;
-        ReportWorkspaceEvent(
-            "documentAnalyzer.cacheStore",
-            project,
-            syntaxTree,
-            Stopwatch.GetElapsedTime(cacheMissTimestamp).TotalMilliseconds,
-            $"diagnostics={diagnostics.Length}, allowBusySkip=false");
-        return result;
+        return GetDocumentAnalyzerResult(document, compilation, analyzerOptions, false, false, cancellationToken);
     }
 
     internal ImmutableArray<Diagnostic> GetDocumentAnalyzerDiagnostics(
@@ -992,105 +895,73 @@ public class Workspace
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(compilation);
 
-        var syntaxTree = document.SyntaxTree
+        cancellationToken.ThrowIfCancellationRequested();
+        var tree = document.SyntaxTree
             ?? throw new InvalidOperationException("Document does not have a syntax tree.");
-
-        var compilationSyntaxTrees = GetCompilationSyntaxTrees(document, compilation);
-        var compilationSyntaxTree = compilationSyntaxTrees[0];
-
-        if (document.Project.CompilationOptions?.RunAnalyzers == false)
-            return new([], Succeeded: true);
-
-        var cacheKey = new DocumentAnalyzerDiagnosticsCacheKey(
-            document.Project.Id,
-            document.Id,
-            document.Project.Version,
-            document.Version,
-            compilation,
+        var project = document.Project;
+        var key = new DocumentAnalyzerDiagnosticsCacheKey(document.Id, project.Version, document.Version,
             analyzerOptions?.ReportSuppressedDiagnostics ?? false);
-        if (_documentAnalyzerDiagnosticsCache.TryGetValue(cacheKey, out var cachedDiagnostics))
+        var cache = _documentAnalyzerDiagnosticsCache.GetOrCreateValue(compilation);
+        var sink = Services.WorkspaceEventSink;
+        if (cache.TryGetValue(key, out var cached))
         {
-            ReportWorkspaceEvent(
-                "documentAnalyzer.cacheHit",
-                document.Project,
-                compilationSyntaxTree,
-                elapsedMilliseconds: 0,
-                $"diagnostics={cachedDiagnostics.Length}");
-            return new(cachedDiagnostics, Succeeded: true);
+            sink?.Report(new WorkspaceEvent("documentAnalyzer.cacheHit", project.Name, tree.FilePath, 0,
+                $"diagnostics={cached.Length}"));
+            return new(cached, Succeeded: true);
         }
 
-        var cacheMissTimestamp = Stopwatch.GetTimestamp();
-        ReportWorkspaceEvent(
-            "documentAnalyzer.cacheMiss",
-            document.Project,
-            compilationSyntaxTree,
-            elapsedMilliseconds: 0,
-            $"projectVersion={document.Project.Version}, documentVersion={document.Version}, allowBusySkip={allowBusySkip}");
+        var trees = GetCompilationSyntaxTrees(document, compilation);
+        if (project.CompilationOptions?.RunAnalyzers == false)
+            return new([], Succeeded: true);
 
+        var start = Stopwatch.GetTimestamp();
+        sink?.Report(new WorkspaceEvent("documentAnalyzer.cacheMiss", project.Name, tree.FilePath, 0,
+            $"projectVersion={project.Version}, documentVersion={document.Version}, allowBusySkip={allowBusySkip}"));
         AnalyzerDiagnosticsResult result;
         try
         {
-            result = GetDocumentAnalyzerResult(
-                document.Project,
-                compilationSyntaxTrees,
-                compilation,
-                analyzerOptions,
-                allowBusySkip,
-                semanticAccessAlreadyHeld,
-                cancellationToken);
+            result = RunDocumentAnalyzers(project, trees, compilation, analyzerOptions,
+                allowBusySkip, semanticAccessAlreadyHeld, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException)
         {
-            ReportWorkspaceEvent(
-                "documentAnalyzer.canceled",
-                document.Project,
-                compilationSyntaxTree,
-                Stopwatch.GetElapsedTime(cacheMissTimestamp).TotalMilliseconds,
-                $"allowBusySkip={allowBusySkip}");
+            sink?.Report(new WorkspaceEvent("documentAnalyzer.canceled", project.Name, tree.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, $"allowBusySkip={allowBusySkip}"));
             throw;
         }
         catch (Exception ex)
         {
-            ReportWorkspaceEvent(
-                "documentAnalyzer.failure",
-                document.Project,
-                compilationSyntaxTree,
-                Stopwatch.GetElapsedTime(cacheMissTimestamp).TotalMilliseconds,
-                $"allowBusySkip={allowBusySkip}, exception={ex.GetType().Name}");
+            sink?.Report(new WorkspaceEvent("documentAnalyzer.failure", project.Name, tree.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, $"allowBusySkip={allowBusySkip}, exception={ex.GetType().Name}"));
             throw;
         }
 
-        if (!result.Succeeded)
-            return result;
-
-        var diagnostics = result.Diagnostics;
-        _documentAnalyzerDiagnosticsCache[cacheKey] = diagnostics;
-        ReportWorkspaceEvent(
-            "documentAnalyzer.cacheStore",
-            document.Project,
-            compilationSyntaxTree,
-            Stopwatch.GetElapsedTime(cacheMissTimestamp).TotalMilliseconds,
-            $"diagnostics={diagnostics.Length}, allowBusySkip={allowBusySkip}");
+        if (result.Succeeded)
+        {
+            cache[key] = result.Diagnostics;
+            sink?.Report(new WorkspaceEvent("documentAnalyzer.cacheStore", project.Name, tree.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, $"diagnostics={result.Diagnostics.Length}, allowBusySkip={allowBusySkip}"));
+        }
         return result;
     }
 
-    private AnalyzerDiagnosticsResult GetDocumentAnalyzerResult(
-        Project project,
-        ImmutableArray<SyntaxTree> syntaxTrees,
-        Compilation compilation,
-        CompilationWithAnalyzersOptions? analyzerOptions,
-        bool allowBusySkip,
-        bool semanticAccessAlreadyHeld,
+    private AnalyzerDiagnosticsResult RunDocumentAnalyzers(
+        Project project, ImmutableArray<SyntaxTree> trees, Compilation compilation,
+        CompilationWithAnalyzersOptions? analyzerOptions, bool allowBusySkip, bool semanticAccessAlreadyHeld,
         CancellationToken cancellationToken)
     {
+        if (trees.Length == 1)
+            return DocumentAnalyzerDriver.RunWithResult(project.Info, trees[0], compilation, analyzerOptions,
+                Services.WorkspaceEventSink, cancellationToken, allowBusySkip, semanticAccessAlreadyHeld);
+
         var diagnostics = new HashSet<Diagnostic>();
         var succeeded = true;
-        foreach (var syntaxTree in syntaxTrees)
+        foreach (var tree in trees)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var result = DocumentAnalyzerDriver.RunWithResult(
-                project.Info, syntaxTree, compilation, analyzerOptions, Services.WorkspaceEventSink,
-                cancellationToken, allowBusySkip, semanticAccessAlreadyHeld && syntaxTrees.Length == 1);
+            var result = DocumentAnalyzerDriver.RunWithResult(project.Info, tree, compilation, analyzerOptions,
+                Services.WorkspaceEventSink, cancellationToken, allowBusySkip, false);
             succeeded &= result.Succeeded;
             AddDiagnostics(diagnostics, result.Diagnostics, cancellationToken);
         }
@@ -1111,19 +982,6 @@ public class Workspace
 
         return trees;
     }
-
-    private void ReportWorkspaceEvent(
-        string operation,
-        Project project,
-        SyntaxTree syntaxTree,
-        double elapsedMilliseconds,
-        string detail)
-        => Services.WorkspaceEventSink?.Report(new WorkspaceEvent(
-            operation,
-            project.Name,
-            syntaxTree.FilePath,
-            elapsedMilliseconds,
-            detail));
 
     private static bool ShouldRunAnalyzer(
         DiagnosticAnalyzer analyzer,

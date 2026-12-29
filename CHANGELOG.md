@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Canceled workspace document analyzer requests now stop even when the
+  workspace already has a cached result.
+
 - Analyzer queries for mixed local macro documents visit both owned projections
   and invoke compilation actions once per document.
 

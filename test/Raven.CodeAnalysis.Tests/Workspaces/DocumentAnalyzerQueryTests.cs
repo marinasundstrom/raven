@@ -78,6 +78,75 @@ public sealed class DocumentAnalyzerQueryTests
         Assert.True(Assert.Single(all.Where(d => d.Id == "AN9100")).IsSuppressed);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CanceledAnalyzerQueriesStopEvenOnCacheHits(bool byId)
+    {
+        var analyzer = new Probe();
+        var (workspace, doc) = Create("class C {}", analyzer);
+        var compilation = workspace.CreateAnalysisCompilation(doc.Project.Id);
+        Assert.Single(workspace.GetDocumentAnalyzerDiagnostics(doc, compilation));
+        var token = new CancellationToken(true);
+        var error = Assert.Throws<OperationCanceledException>(() => byId
+            ? workspace.GetDocumentAnalyzerDiagnostics(doc.Project.Id, doc.Id, cancellationToken: token)
+            : workspace.GetDocumentAnalyzerDiagnostics(doc, compilation, cancellationToken: token));
+        Assert.Equal(token, error.CancellationToken);
+        Assert.Single(analyzer.Trees);
+    }
+
+    [Fact]
+    public void AnalyzerQueriesShareSuccessfulProjectionsUntilAnEdit()
+    {
+        var analyzer = new Probe();
+        var (workspace, doc) = Create("[LocalMacro]\nclass Support {}\nfunc Main() -> int => 0", analyzer);
+        var first = workspace.GetDocumentAnalyzerResult(doc.Project.Id, doc.Id);
+        Assert.True(first.Succeeded);
+        Assert.Equal(2, first.Diagnostics.Length);
+        var compilation = workspace.CreateAnalysisCompilation(doc.Project.Id);
+        var cached = workspace.GetDocumentAnalyzerDiagnostics(doc, compilation, allowBusySkip: true);
+        Assert.Equal(first.Diagnostics.ToArray(), cached.ToArray());
+        Assert.Equal(2, analyzer.Trees.Count);
+        Assert.Equal(0, analyzer.CompilationCalls);
+
+        var edited = doc.WithText(SourceText.From("class Changed {}"));
+        workspace.OpenSolution(edited.Solution);
+        var updated = workspace.GetDocumentAnalyzerDiagnostics(doc.Project.Id, doc.Id);
+        Assert.Same(edited.SyntaxTree, Assert.Single(updated).Location.SourceTree);
+        Assert.Equal(3, analyzer.Trees.Count);
+    }
+
+    [Fact]
+    public void AnalyzerCacheDistinguishesSuppressionAndCompilationIdentity()
+    {
+        var analyzer = new Probe();
+        var options = new CompilationOptions().WithSpecificDiagnosticOption("AN9100", ReportDiagnostic.Suppress);
+        var (workspace, doc) = Create("class C {}", analyzer, options);
+        var include = new CompilationWithAnalyzersOptions(reportSuppressedDiagnostics: true);
+        Assert.Empty(workspace.GetDocumentAnalyzerDiagnostics(doc.Project.Id, doc.Id));
+        Assert.True(Assert.Single(workspace.GetDocumentAnalyzerDiagnostics(doc.Project.Id, doc.Id, include)).IsSuppressed);
+        Assert.Empty(workspace.GetDocumentAnalyzerDiagnostics(doc.Project.Id, doc.Id));
+        Assert.Equal(2, analyzer.Trees.Count);
+        var separate = workspace.GetCompilation(doc.Project.Id);
+        Assert.NotSame(workspace.CreateAnalysisCompilation(doc.Project.Id), separate);
+        Assert.Empty(workspace.GetDocumentAnalyzerDiagnostics(doc, separate));
+        Assert.Equal(3, analyzer.Trees.Count);
+    }
+
+    [Fact]
+    public void FailedAnalyzerResultsAreRetriedAndKeepSuccessfulDiagnostics()
+    {
+        var analyzer = new Probe();
+        var (workspace, doc) = Create("class C {}", analyzer, includeFailure: true);
+        for (var i = 0; i < 2; i++)
+        {
+            var result = workspace.GetDocumentAnalyzerResult(doc.Project.Id, doc.Id);
+            Assert.False(result.Succeeded);
+            Assert.Equal("AN9100", Assert.Single(result.Diagnostics).Id);
+        }
+        Assert.Equal(2, analyzer.Trees.Count);
+    }
+
     private sealed class Probe : DiagnosticAnalyzer
     {
         private static readonly DiagnosticDescriptor Rule = DiagnosticDescriptor.Create(

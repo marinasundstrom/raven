@@ -20,6 +20,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port cached document analyzer queries (2026-12-29)
+
+The ID and existing-compilation overloads share a single implementation in
+each language. Both check cancellation even on cache hits. The compilation
+owns the lifetime of successful cached results through a weak table, removing
+the document cache scans on solution changes and analysis queries. A single
+tree uses the driver's ordered, deduplicated diagnostics directly. Mixed
+macro documents merge both projections. Failed analysis remains retryable.
+
+Two cancellation cases failed on the original C# code. All 11 focused tests
+now pass, including suppression, edits, mixed projections and independent
+compilations. The .NET 11 runs matched 8,342 shared cases across C# and the
+46-source Raven component, with 64 additional Raven checks. IL verification
+and 74 adjacent C# analyzer cases passed. This component used the existing
+self-built compiler library. See [workspace snapshots](../workspace-snapshots.md#cached-document-analyzer-queries).
+
 ## Reduce allocation in repeated workspace syntax queries (2026-12-29)
 
 Both implementations reuse default settings and keep source directives in a
