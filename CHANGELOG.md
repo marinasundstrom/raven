@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET compiler crash when applying `!` to an annotated generic
+  result stored directly as a value type, such as `SortedSet<int>.Min`.
+
 - The explicit cast fix now groups compound expressions so the conversion
   applies to the whole value. Removing a redundant cast retains comments
   before its operand.

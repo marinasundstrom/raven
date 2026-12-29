@@ -254,6 +254,12 @@ model, but it projects to CLR `int` because the generic signature cannot become
 projects to `Nullable<T>`. The same projection is used by conversions and
 emission, so constructed symbols, hover information, and emitted calls agree.
 
+On .NET, `values.Min!` on a `SortedSet<int>` suppresses the annotation
+on the result. The getter already returns an `int`, so suppression leaves
+the stored value unchanged. By contrast, `!` on an actual `int?` reads
+`Nullable<int>.Value` and throws if the value is absent. Both expressions
+still produce the suppression warning `RAV0403`.
+
 This distinction is especially important at metadata boundaries. C# nullable
 annotations on an unconstrained type parameter are imported as Raven nullable
 types for a unified API experience, while their original underlying-type

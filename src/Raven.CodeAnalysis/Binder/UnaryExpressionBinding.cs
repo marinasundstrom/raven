@@ -85,7 +85,7 @@ internal static class UnaryExpressionBinding
         BoundExpression operand, TypeSymbol target)
     {
         diagnostics.ReportNullableSuppressionUsed(syntax.GetLocation());
-        if (operand.Type is NullableTypeSymbol nullable && nullable.UnderlyingType.IsValueType)
+        if (operand.Type is NullableTypeSymbol nullable && nullable.AbiProjection == NullableAbiProjection.NullableValueType)
             return new BoundNullableValueExpression(operand, nullable.UnderlyingType);
 
         return new BoundConversionExpression(operand, target,

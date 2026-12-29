@@ -94,7 +94,7 @@ internal static class UnaryExpressionBinding {
     private static func Suppress(diagnostics: DiagnosticBag, syntax: PostfixOperatorExpressionSyntax,
         operand: BoundExpression, target: TypeSymbol) -> BoundExpression {
         DiagnosticBagExtensions.ReportNullableSuppressionUsed(diagnostics, syntax.GetLocation())
-        if operand.Type is NullableTypeSymbol nullable && nullable.UnderlyingType.IsValueType {
+        if operand.Type is NullableTypeSymbol nullable && nullable.AbiProjection == NullableAbiProjection.NullableValueType {
             return BoundNullableValueExpression(operand, nullable.UnderlyingType)
         }
 

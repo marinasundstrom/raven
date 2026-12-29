@@ -20,6 +20,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Respect nullable storage during postfix suppression (2026-12-29)
+
+The import fix exposed a missing `TextSpan.get_Value` during emission
+of `spans.Min!.Start`. Both compilers reproduced the same error with
+`SortedSet<int>` and `SortedSet<DateTime>`. Substitution preserved
+the correct storage projection, but postfix binding assumed every
+nullable annotation on a value type required a wrapper. Both binders
+now use the projection to decide whether to read a nullable value.
+The reference type and true nullable value controls still warn and
+execute as before. No change was required to the target encoders.
+
+On .NET 11, 37 focused cases matched across implementations and 113
+adjacent C# tests passed. For the Raven run, compiled the updated
+UnaryExpressionBinding class against the newly emitted library and
+replaced just the Suppress method body in a temporary copy. All 8,600
+previous whole-library cases passed again with that hybrid and IL
+verification reported the same three prior findings. A fresh complete
+self-build remains a separate gate. Native neoCLR was not executed.
+
 ## Port RavenWorkspace and persistence (2026-12-29)
 
 Ported project service callbacks, opening, saving and file watching.
