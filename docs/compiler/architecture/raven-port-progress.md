@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share completion text across import and ordinary lookup (2026-12-29)
+
+Extracted CompletionText from the C# service and provider and ported it to
+Raven. It owns identifier escaping, prefix comparison, signature fallback,
+generic and union case labels, deduplication keys and call insertion. The
+import path previously inserted @char even when the importing tree had
+disabled the keyword. A source-defined type reproduced the mismatch before
+the fix. Both paths now use the importing or editing tree's parse options.
+
+The .NET 11 compiler suite passed 255 completion tests before and 271 after,
+including both keyword settings. The 14 shared formatter tests matched on
+C# and the Raven-hosted 27-input component against the hybrid snapshot.
+IL verification passed. The service and provider integration tests still
+run on C# pending their Raven ports. Native neoCLR was not exercised.
+
 ## Port the document editor (2026-12-29)
 
 Both editors read the immutable document text directly during creation.

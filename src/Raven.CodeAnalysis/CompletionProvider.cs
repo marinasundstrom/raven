@@ -4,6 +4,8 @@ using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
+using static Raven.CodeAnalysis.CompletionText;
+
 namespace Raven.CodeAnalysis;
 
 public static class CompletionProvider
@@ -140,18 +142,6 @@ public static class CompletionProvider
             return symbol.DeclaredAccessibility == Accessibility.Private &&
                 symbol.ContainingType is { } containingType &&
                 SymbolEqualityComparer.Default.Equals(containingType, selfType);
-        }
-
-        static string SafeToDisplayString(Symbol symbol)
-        {
-            try
-            {
-                return symbol.ToDisplayString(SymbolDisplayFormat.RavenSignatureFormat);
-            }
-            catch
-            {
-                return symbol.Name;
-            }
         }
 
         TypeSymbol? GetSelfType()
@@ -725,20 +715,6 @@ public static class CompletionProvider
             return new TextSpan(position, 0);
         }
 
-        string EscapeIdentifierForInsertion(string identifier)
-        {
-            if (string.IsNullOrEmpty(identifier))
-                return identifier;
-
-            if (SyntaxFacts.RequiresBacktickEscaping(identifier))
-                return "`" + identifier + "`";
-
-            return SyntaxFacts.TryParseKeyword(identifier, out var keyword) &&
-                (keyword != SyntaxKind.CharKeyword || model.SyntaxTree.Options.EnableCharKeyword)
-                ? "@" + identifier
-                : identifier;
-        }
-
         string GetCompletionPrefix(SyntaxToken identifier)
         {
             if (position < identifier.SpanStart || position >= identifier.Span.End)
@@ -749,29 +725,7 @@ public static class CompletionProvider
         }
 
         (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
-        {
-            var escapedName = EscapeIdentifierForInsertion(symbol.Name);
-            var insertionText = symbol is MethodSymbol && !hasExistingArgumentList
-                ? escapedName + "()"
-                : escapedName;
-            var displayText = CompletionService.GetCompletionDisplayText(symbol, escapedName);
-            var dedupKey = CompletionService.GetCompletionDedupKey(symbol, displayText);
-
-            return (displayText, insertionText, dedupKey);
-        }
-
-        static bool NameMatchesPrefix(string symbolName, string prefix)
-        {
-            if (string.IsNullOrEmpty(prefix))
-                return true;
-
-            if (symbolName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            return symbolName.Length > 1 &&
-                symbolName[0] == '@' &&
-                symbolName.AsSpan(1).StartsWith(prefix.AsSpan(), StringComparison.OrdinalIgnoreCase);
-        }
+            => CompletionText.CreateParts(symbol, model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
 
         static int? GetDefaultCursorOffset(Symbol symbol, string insertionText)
         {
@@ -1301,7 +1255,7 @@ public static class CompletionProvider
                 return;
 
             var name = GetAttributeCompletionName(type);
-            var escapedName = EscapeIdentifierForInsertion(name);
+            var escapedName = CompletionText.EscapeIdentifierForInsertion(name, model.SyntaxTree.Options.EnableCharKeyword);
             var dedupKey = type.ToFullyQualifiedMetadataName() ?? type.Name;
 
             if (!seen.Add(dedupKey))

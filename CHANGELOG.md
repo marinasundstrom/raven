@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Import completion now inserts `char` without an unnecessary `@` when
+  the importing file disables the `char` keyword.
+
 - The RAV9012 guard rewrite now uses `.Some(...)` so it works without
   importing the union cases. It preserves escaped identifiers and skips
   unsafe renames, writes to the captured local and commented guards.

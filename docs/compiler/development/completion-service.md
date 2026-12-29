@@ -18,6 +18,11 @@ generic arities remain separate completion entries. Type insertion uses the bare
 identifier; method insertion retains the existing call parentheses. Overloads with
 the same name and generic arity remain grouped.
 
+Import and ordinary symbol completions escape names using the parse options of
+the file being edited. For example, a type named `char` is inserted as `@char`
+when `EnableCharKeyword` is on and as `char` when it is off. The declaring
+file's options do not control insertion. Names requiring backticks retain them.
+
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 

@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class CompletionText {
+    static func SafeToDisplayString(symbol: Symbol) -> string {
+        try {
+            return symbol.ToDisplayString(SymbolDisplayFormat.RavenSignatureFormat)
+        } catch {
+            return symbol.Name
+        }
+    }
+
+    static func CreateParts(symbol: Symbol, enableCharKeyword: bool, hasExistingArgumentList: bool)
+        -> (displayText: string, insertionText: string, dedupKey: string) {
+        let escapedName = EscapeIdentifierForInsertion(symbol.Name, enableCharKeyword)
+        let insertionText = if symbol is MethodSymbol && !hasExistingArgumentList {
+            escapedName + "()"
+        } else {
+            escapedName
+        }
+        let displayText = GetCompletionDisplayText(symbol, escapedName)
+        return (displayText, insertionText, GetCompletionDedupKey(symbol, displayText))
+    }
+
+    private static func GetCompletionDisplayText(symbol: Symbol, escapedName: string) -> string => match symbol {
+        UnionCaseTypeSymbol unionCase => UnionSymbolExtensions.FormatUnionCaseForDiagnostic(unionCase)
+        NamedTypeSymbol type when type.Arity > 0 =>
+            "${escapedName}<${string.Join(", ", type.TypeParameters.TakeLast(type.Arity).Select(static func(parameter) => parameter.Name))}>"
+        MethodSymbol method when method.Arity > 0 =>
+            "${escapedName}<${string.Join(", ", method.TypeParameters.Select(static func(parameter) => parameter.Name))}>"
+        _ => escapedName
+    }
+
+    private static func GetCompletionDedupKey(symbol: Symbol, displayText: string) -> string => match symbol {
+        UnionCaseTypeSymbol => displayText
+        NamedTypeSymbol type when type.Arity > 0 => "${type.Name}`${type.Arity}"
+        MethodSymbol method when method.Arity > 0 => "${method.Name}`${method.Arity}"
+        _ => symbol.Name
+    }
+
+    static func EscapeIdentifierForInsertion(identifier: string, enableCharKeyword: bool) -> string {
+        if string.IsNullOrEmpty(identifier) {
+            return identifier
+        }
+        if SyntaxFacts.RequiresBacktickEscaping(identifier) {
+            return "`" + identifier + "`"
+        }
+        if SyntaxFacts.TryParseKeyword(identifier, out var keyword) &&
+            (keyword != SyntaxKind.CharKeyword || enableCharKeyword) {
+            return "@" + identifier
+        }
+        return identifier
+    }
+
+    static func NameMatchesPrefix(symbolName: string, prefix: string) -> bool {
+        if string.IsNullOrEmpty(prefix) || symbolName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) {
+            return true
+        }
+        return symbolName.Length > 1 &&
+            symbolName[0] == '@' &&
+            symbolName.AsSpan(1).StartsWith(prefix.AsSpan(), StringComparison.OrdinalIgnoreCase)
+    }
+}

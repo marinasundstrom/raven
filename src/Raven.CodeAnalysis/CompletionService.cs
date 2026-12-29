@@ -305,7 +305,7 @@ public class CompletionService
             return true;
         }
 
-        completions = BuildImportDirectiveMemberCompletions(compilation, receiver, prefix, replacementSpan);
+        completions = BuildImportDirectiveMemberCompletions(compilation, receiver, prefix, replacementSpan, syntaxTree.Options.EnableCharKeyword);
         return true;
     }
 
@@ -468,12 +468,13 @@ public class CompletionService
         Compilation compilation,
         NamespaceOrTypeSymbol nsOrType,
         string prefix,
-        TextSpan replacementSpan)
+        TextSpan replacementSpan,
+        bool enableCharKeyword)
     {
         var completions = ImmutableArray.CreateBuilder<CompletionItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        if (NameMatchesPrefix("*", prefix))
+        if (CompletionText.NameMatchesPrefix("*", prefix))
         {
             seen.Add("__import_wildcard");
             completions.Add(new CompletionItem(
@@ -489,9 +490,9 @@ public class CompletionService
                 .Where(IsAccessibleForImportCompletion)
                 .Where(IsImportDirectiveTypeMemberCompletion);
 
-        foreach (var member in members.Where(member => NameMatchesPrefix(member.Name, prefix)))
+        foreach (var member in members.Where(member => CompletionText.NameMatchesPrefix(member.Name, prefix)))
         {
-            var (displayText, insertText, dedupKey) = CreateCompletionParts(member);
+            var (displayText, insertText, dedupKey) = CompletionText.CreateParts(member, enableCharKeyword, hasExistingArgumentList: false);
             var cursorOffset = member is TypeSymbol ? insertText.Length : (int?)null;
 
             if (!seen.Add(dedupKey))
@@ -502,7 +503,7 @@ public class CompletionService
                 InsertionText: insertText,
                 ReplacementSpan: replacementSpan,
                 CursorOffset: cursorOffset,
-                Description: SafeToDisplayString(member),
+                Description: CompletionText.SafeToDisplayString(member),
                 Symbol: member));
         }
 
@@ -527,76 +528,6 @@ public class CompletionService
 
     private static bool IsImportDirectiveTypeMemberCompletion(Symbol member)
         => member is NamespaceOrTypeSymbol or FieldSymbol { IsConst: true };
-
-    private static string SafeToDisplayString(Symbol symbol)
-    {
-        try
-        {
-            return symbol.ToDisplayString(SymbolDisplayFormat.RavenSignatureFormat);
-        }
-        catch
-        {
-            return symbol.Name;
-        }
-    }
-
-    private static (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
-    {
-        var escapedName = EscapeIdentifierForInsertion(symbol.Name);
-        var insertionText = symbol is MethodSymbol
-            ? escapedName + "()"
-            : escapedName;
-        var displayText = CompletionService.GetCompletionDisplayText(symbol, escapedName);
-        var dedupKey = CompletionService.GetCompletionDedupKey(symbol, displayText);
-
-        return (displayText, insertionText, dedupKey);
-    }
-
-    internal static string GetCompletionDisplayText(Symbol symbol, string escapedName)
-        => symbol switch
-        {
-            UnionCaseTypeSymbol unionCase => ((NamedTypeSymbol)unionCase).FormatUnionCaseForDiagnostic(),
-            NamedTypeSymbol { Arity: > 0 } type =>
-                $"{escapedName}<{string.Join(", ", type.TypeParameters.TakeLast(type.Arity).Select(parameter => parameter.Name))}>",
-            MethodSymbol { Arity: > 0 } method =>
-                $"{escapedName}<{string.Join(", ", method.TypeParameters.Select(parameter => parameter.Name))}>",
-            _ => escapedName
-        };
-
-    internal static string GetCompletionDedupKey(Symbol symbol, string displayText)
-        => symbol switch
-        {
-            UnionCaseTypeSymbol => displayText,
-            NamedTypeSymbol { Arity: > 0 } type => $"{type.Name}`{type.Arity}",
-            MethodSymbol { Arity: > 0 } method => $"{method.Name}`{method.Arity}",
-            _ => symbol.Name
-        };
-
-    private static string EscapeIdentifierForInsertion(string identifier)
-    {
-        if (string.IsNullOrEmpty(identifier))
-            return identifier;
-
-        if (SyntaxFacts.RequiresBacktickEscaping(identifier))
-            return "`" + identifier + "`";
-
-        return SyntaxFacts.TryParseKeyword(identifier, out _)
-            ? "@" + identifier
-            : identifier;
-    }
-
-    private static bool NameMatchesPrefix(string symbolName, string prefix)
-    {
-        if (string.IsNullOrEmpty(prefix))
-            return true;
-
-        if (symbolName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        return symbolName.Length > 1 &&
-            symbolName[0] == '@' &&
-            symbolName.AsSpan(1).StartsWith(prefix.AsSpan(), StringComparison.OrdinalIgnoreCase);
-    }
 
     private static IEnumerable<CompletionItem> GetCompletions(
         SyntaxToken token,

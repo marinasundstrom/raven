@@ -14,6 +14,26 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 
 public class CompletionServiceDirectiveTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true, "@char")]
+    [InlineData(false, "char")]
+    public void ImportCompletionRespectsTheImportingTreesCharKeywordOption(bool enabled, string expected)
+    {
+        const string code = "import Library.ch";
+        var tree = SyntaxTree.ParseText(code, new ParseOptions { EnableCharKeyword = enabled });
+        var declaration = SyntaxTree.ParseText("namespace Library\npublic class @char {}");
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree, declaration)
+            .AddReferences(MetadataReference.CreateFromFile(typeof(object).Assembly.Location));
+
+        var service = new CompletionService();
+        Assert.True(service.TryGetImportDirectiveCompletionsWithMetrics(compilation, tree, code.Length, out var result));
+        var item = Assert.Single(result.Items, candidate => candidate.Symbol?.Name == "char");
+        Assert.Equal(expected, item.DisplayText);
+        Assert.Equal(expected, item.InsertionText);
+    }
+
     [Fact]
     public void GetCompletions_InImportDirective_ReturnsWildcardNamespacesAndTypesOnly()
     {
