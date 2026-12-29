@@ -1,0 +1,444 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class UnusedLocalAnalyzer : UnusedVariableAnalyzerBase {
+    const DiagnosticId: string = UnusedVariableAnalyzer.DiagnosticId
+
+    init() : base(reportLocals: true, reportParameters: false) {}
+}
+
+public class UnusedParameterAnalyzer : UnusedVariableAnalyzerBase {
+    const DiagnosticId: string = UnusedVariableAnalyzer.UnusedParameterDiagnosticId
+
+    init() : base(reportLocals: false, reportParameters: true) {}
+}
+
+public class UnusedVariableAnalyzer : UnusedVariableAnalyzerBase {
+    const DiagnosticId: string = "RAV9027"
+
+    const UnusedParameterDiagnosticId: string = "RAV9030"
+
+    init() : base(reportLocals: true, reportParameters: true) {}
+}
+
+public abstract class UnusedVariableAnalyzerBase : DiagnosticAnalyzer {
+    protected static readonly field LocalDescriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: UnusedVariableAnalyzer.DiagnosticId,
+        title: "Value is never used",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Value '{0}' is never used.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    protected static readonly field ParameterDescriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: UnusedVariableAnalyzer.UnusedParameterDiagnosticId,
+        title: "Parameter is never used",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Parameter '{0}' is never used.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    private readonly field _reportLocals: bool
+
+    private readonly field _reportParameters: bool
+
+    protected init(reportLocals: bool, reportParameters: bool) {
+        _reportLocals = reportLocals
+        _reportParameters = reportParameters
+    }
+
+    override func Initialize(context: AnalysisContext) {
+        context.EnableConcurrentExecution()
+        if _reportLocals {
+            context.RegisterSyntaxNodeAction(AnalyzeCompilationUnit, SyntaxKind.CompilationUnit)
+            context.RegisterSyntaxNodeAction(AnalyzeLocalOwner,
+                SyntaxKind.MethodDeclaration,
+                SyntaxKind.MacroDeclaration,
+                SyntaxKind.FunctionStatement,
+                SyntaxKind.ConstructorDeclaration,
+                SyntaxKind.OperatorDeclaration,
+                SyntaxKind.ConversionOperatorDeclaration,
+                SyntaxKind.SimpleFunctionExpression,
+                SyntaxKind.ParenthesizedFunctionExpression)
+        }
+        if _reportParameters {
+            context.RegisterSymbolAction(AnalyzeCallableSymbol, SymbolKind.Method, SymbolKind.Macro)
+        }
+    }
+
+    private static func AnalyzeLocalOwner(context: SyntaxNodeAnalysisContext) {
+        if context.Node.SyntaxTree is SyntaxTree tree && HasBlockingSyntaxDiagnostics(tree, context.CancellationToken) {
+            return
+        }
+        AnalyzeOwner(context.Node, context.SemanticModel, true, context.CancellationToken, context.ReportDiagnostic)
+    }
+
+    private static func AnalyzeCallableSymbol(context: SymbolAnalysisContext) {
+        if context.Symbol is not (MethodSymbol or MacroDeclarationSymbol) ||
+            context.Symbol is MethodSymbol method && AnalyzerContractFacts.IsContractMethod(method) {
+            return
+        }
+
+        let token = context.CancellationToken
+        for reference in context.Symbol.DeclaringSyntaxReferences {
+            token.ThrowIfCancellationRequested()
+            let tree = reference.SyntaxTree
+            if tree is null || HasBlockingSyntaxDiagnostics(tree, token) {
+                continue
+            }
+            AnalyzeOwner(reference.GetSyntax(token), context.Compilation.GetSemanticModel(tree), false, token, context.ReportDiagnostic)
+        }
+    }
+
+    private static func AnalyzeOwner(owner: SyntaxNode, model: SemanticModel, locals: bool,
+        token: CancellationToken, report: (Diagnostic) -> unit) {
+        let body = GetBody(owner)
+        let initializer = (owner as ConstructorDeclarationSyntax)?.Initializer
+        if body is null && initializer is null {
+            return
+        }
+
+        let collector = OwnerUsageCollector(model, locals, token)
+        if !locals {
+            collector.CollectParameters(owner)
+            collector.Visit(initializer)
+        }
+        collector.Visit(body)
+        collector.ReportDiagnostics(report)
+    }
+
+    private static func GetBody(node: SyntaxNode) -> SyntaxNode? =>
+        match node {
+            BaseMethodDeclarationSyntax method => (method.Body as SyntaxNode) ?? method.ExpressionBody?.Expression
+            MacroDeclarationSyntax macro => (macro.Body as SyntaxNode) ?? macro.ExpressionBody?.Expression
+            FunctionStatementSyntax function => (function.Body as SyntaxNode) ?? function.ExpressionBody?.Expression
+            FunctionExpressionSyntax lambda => (lambda.Body as SyntaxNode) ?? lambda.ExpressionBody?.Expression
+            _ => null
+        }
+
+    private static func AnalyzeCompilationUnit(context: SyntaxNodeAnalysisContext) {
+        let unitNode: CompilationUnitSyntax = context.Node else {
+            return
+        }
+        if unitNode.SyntaxTree is SyntaxTree tree && HasBlockingSyntaxDiagnostics(tree, context.CancellationToken) {
+            return
+        }
+
+        var collector: OwnerUsageCollector? = null
+        for member in unitNode.Members {
+            if let statement: GlobalStatementSyntax = member {
+                let active = collector ?? OwnerUsageCollector(context.SemanticModel, true, context.CancellationToken)
+                active.Visit(statement.Statement)
+                collector = active
+            }
+        }
+        collector?.ReportDiagnostics(context.ReportDiagnostic)
+    }
+
+    private static func HasBlockingSyntaxDiagnostics(tree: SyntaxTree, token: CancellationToken) -> bool =>
+        tree.GetDiagnostics(token).Any(func(diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error)
+
+    private readonly record struct Candidate(Symbol: Symbol, Name: string, Location: Location, Descriptor: DiagnosticDescriptor)
+
+    private class OwnerUsageCollector(model: SemanticModel, collectLocals: bool, token: CancellationToken) : SyntaxWalker {
+        private readonly field _candidates: Dictionary<Symbol, Candidate> = Dictionary<Symbol, Candidate>(SymbolEqualityComparer.Default)
+
+        private readonly field _candidateNames: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+        private readonly field _usedSymbols: HashSet<Symbol> = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+        private field _nestedOwnerDepth: int
+
+        private field _isSemanticallyComplete: bool = true
+
+        func ReportDiagnostics(report: (Diagnostic) -> unit) {
+            if !_isSemanticallyComplete {
+                return
+            }
+            for candidate in _candidates.Values {
+                token.ThrowIfCancellationRequested()
+                if !_usedSymbols.Contains(candidate.Symbol) && !model.IsCapturedVariable(candidate.Symbol) {
+                    report(Diagnostic.Create(candidate.Descriptor, candidate.Location, candidate.Name))
+                }
+            }
+        }
+
+        func CollectParameters(node: SyntaxNode) {
+            let parameters: IEnumerable<ParameterSyntax> = match node {
+                BaseMethodDeclarationSyntax method => method.ParameterList.Parameters
+                MacroDeclarationSyntax macro => macro.ParameterList.Parameters
+                FunctionStatementSyntax function => function.ParameterList.Parameters
+                SimpleFunctionExpressionSyntax lambda => [lambda.Parameter]
+                ParenthesizedFunctionExpressionSyntax lambda => lambda.ParameterList.Parameters
+                _ => []
+            }
+            for parameter in parameters {
+                CollectParameter(parameter)
+            }
+        }
+
+        override func DefaultVisit(node: SyntaxNode) {
+            for child in node.ChildNodes() {
+                Visit(child)
+            }
+        }
+
+        override func VisitFunctionStatement(node: FunctionStatementSyntax) => VisitNestedOwner(node)
+
+        override func VisitSimpleFunctionExpression(node: SimpleFunctionExpressionSyntax) => VisitNestedOwner(node)
+
+        override func VisitParenthesizedFunctionExpression(node: ParenthesizedFunctionExpressionSyntax) => VisitNestedOwner(node)
+
+        private func VisitNestedOwner(node: SyntaxNode) {
+            _nestedOwnerDepth++
+            Visit(GetBody(node))
+            _nestedOwnerDepth--
+        }
+
+        override func VisitLocalDeclarationStatement(node: LocalDeclarationStatementSyntax) {
+            if collectLocals && _nestedOwnerDepth == 0 {
+                AddLocalDeclarationCandidates(node.Declaration)
+            }
+            base.VisitLocalDeclarationStatement(node)
+        }
+
+        override func VisitSingleVariableDesignation(node: SingleVariableDesignationSyntax) {
+            if collectLocals && _nestedOwnerDepth == 0 &&
+                model.GetDeclaredSymbol(node) is LocalSymbol local &&
+                !string.IsNullOrEmpty(local.Name) && local.Name != "_" {
+                AddCandidate(local, local.Name, node.Identifier.GetLocation(), LocalDescriptor)
+            }
+            base.VisitSingleVariableDesignation(node)
+        }
+
+        override func VisitIdentifierName(node: IdentifierNameSyntax) {
+            if CanReferenceLocal(node) {
+                TryMarkUsedLocal(node)
+            }
+        }
+
+        override func VisitAssignmentStatement(node: AssignmentStatementSyntax) {
+            VisitAssignmentTarget(node.Left, node.OperatorToken.Kind)
+            Visit(node.Right)
+        }
+
+        override func VisitAssignmentExpression(node: AssignmentExpressionSyntax) {
+            VisitAssignmentTarget(node.Left, node.OperatorToken.Kind)
+            Visit(node.Right)
+        }
+
+        override func VisitForStatement(node: ForStatementSyntax) {
+            Visit(node.Target)
+            Visit(node.Expression)
+            Visit(node.StepExpression)
+            Visit(node.Body)
+        }
+
+        override func VisitDeclarationPattern(node: DeclarationPatternSyntax) {
+            TryMarkUsedLocal(node)
+            base.VisitDeclarationPattern(node)
+        }
+
+        override func VisitVariablePattern(node: VariablePatternSyntax) {
+            TryMarkUsedLocal(node)
+            base.VisitVariablePattern(node)
+        }
+
+        override func VisitInterpolatedStringExpression(node: InterpolatedStringExpressionSyntax) {
+            for content in node.Contents {
+                Visit(content)
+            }
+        }
+
+        override func VisitInterpolation(node: InterpolationSyntax) {
+            TryMarkUsedLocal(node.Expression)
+            base.VisitInterpolation(node)
+        }
+
+        override func VisitFreestandingMacroExpression(node: FreestandingMacroExpressionSyntax) {
+            MarkMacroFragmentUses(node)
+            base.VisitFreestandingMacroExpression(node)
+        }
+
+        override func VisitFreestandingMacroDeclaration(node: FreestandingMacroDeclarationSyntax) {
+            MarkMacroFragmentUses(node)
+            base.VisitFreestandingMacroDeclaration(node)
+        }
+
+        private func MarkMacroFragmentUses(invocation: SyntaxNode) {
+            if _candidateNames.Count == 0 {
+                return
+            }
+            let regions = model.GetMacroFragmentRegionsCore(invocation, token)
+            if regions.IsDefaultOrEmpty {
+                return
+            }
+
+            let source = model.SyntaxTree.GetText()
+            for region in regions {
+                let end = region.Span.End
+                var position = region.Span.Start
+                while position < end {
+                    token.ThrowIfCancellationRequested()
+                    let start = position
+                    position++
+                    if !SyntaxFacts.IsIdentifierStartCharacter(source[start]) {
+                        continue
+                    }
+                    while position < end && SyntaxFacts.IsIdentifierPartCharacter(source[position]) {
+                        position++
+                    }
+
+                    let identifier = source.ToString(TextSpan(start, position - start))
+                    if !_candidateNames.Contains(identifier) {
+                        continue
+                    }
+                    let semanticPosition = start + Math.Min(1, identifier.Length - 1)
+                    let info: MacroFragmentSemanticInfo? = match invocation {
+                        FreestandingMacroExpressionSyntax expression =>
+                            model.GetMacroFragmentSemanticInfo(expression, semanticPosition, token)
+                        FreestandingMacroDeclarationSyntax declaration =>
+                            model.GetMacroFragmentSemanticInfo(declaration, semanticPosition, token)
+                        _ => null
+                    }
+                    if let symbol: Symbol = info?.SymbolInfo.Symbol?.UnderlyingSymbol {
+                        if IsLocalOrParameter(symbol) {
+                            AddUsedSymbol(symbol)
+                            TryMarkEquivalentCandidateByName(identifier, symbol)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func CollectParameter(parameter: ParameterSyntax) {
+            let symbol: ParameterSymbol = model.GetDeclaredSymbol(parameter) else {
+                return
+            }
+            if string.IsNullOrEmpty(symbol.Name) || symbol.Name == "_" {
+                return
+            }
+            AddCandidate(symbol, symbol.Name, parameter.Identifier.GetLocation(), ParameterDescriptor)
+        }
+
+        private func AddLocalDeclarationCandidates(declaration: VariableDeclarationSyntax) {
+            for declarator in declaration.Declarators {
+                if declarator.Initializer?.Value is FunctionExpressionSyntax {
+                    continue
+                }
+                let local: LocalSymbol = model.GetDeclaredSymbol(declarator) else {
+                    continue
+                }
+                if string.IsNullOrEmpty(local.Name) || local.Name == "_" {
+                    continue
+                }
+                AddCandidate(local, local.Name, declarator.Identifier.GetLocation(), LocalDescriptor)
+            }
+        }
+
+        private func TryMarkUsedLocal(node: SyntaxNode) {
+            if node is IdentifierNameSyntax identifier && !_candidateNames.Contains(identifier.Identifier.ValueText) {
+                return
+            }
+
+            let info = model.GetSymbolInfo(node, token)
+            if let symbol: Symbol = info.Symbol?.UnderlyingSymbol {
+                if symbol is ErrorSymbol {
+                    MarkIncompleteIfCandidateReference(node)
+                    return
+                }
+
+                if IsLocalOrParameter(symbol) {
+                    AddUsedSymbol(symbol)
+                    if !_candidates.ContainsKey(symbol) && node is IdentifierNameSyntax reference {
+                        TryMarkEquivalentCandidateByName(reference.Identifier.ValueText, symbol)
+                    }
+                } else {
+                    TryMarkCandidateByName(node)
+                }
+                return
+            }
+            if info.CandidateReason != CandidateReason.None || info.CandidateSymbols.IsDefaultOrEmpty {
+                MarkIncompleteIfCandidateReference(node)
+            }
+        }
+
+        private func MarkIncompleteIfCandidateReference(node: SyntaxNode) {
+            if node is IdentifierNameSyntax identifier && _candidateNames.Contains(identifier.Identifier.ValueText) {
+                _isSemanticallyComplete = false
+            }
+        }
+
+        private func TryMarkCandidateByName(node: SyntaxNode) {
+            let identifier: IdentifierNameSyntax = node else {
+                return
+            }
+            for candidate in _candidates.Values {
+                if candidate.Name == identifier.Identifier.ValueText {
+                    AddUsedSymbol(candidate.Symbol)
+                }
+            }
+        }
+
+        private func TryMarkEquivalentCandidateByName(name: string, usedSymbol: Symbol) {
+            for candidate in _candidates.Values {
+                if candidate.Symbol.Kind == usedSymbol.Kind && candidate.Name == name &&
+                    SameDeclaration(candidate.Symbol, usedSymbol) {
+                    AddUsedSymbol(candidate.Symbol)
+                }
+            }
+        }
+
+        private static func SameDeclaration(candidate: Symbol, used: Symbol) -> bool {
+            let left: Location = candidate.Locations.FirstOrDefault() else {
+                return true
+            }
+            let right: Location = used.Locations.FirstOrDefault() else {
+                return true
+            }
+            return left.SourceTree is null || right.SourceTree is null ||
+                left.SourceTree != right.SourceTree || left.SourceSpan == right.SourceSpan
+        }
+
+        private func AddCandidate(symbol: Symbol, name: string, location: Location, descriptor: DiagnosticDescriptor) {
+            let key = symbol.UnderlyingSymbol
+            _candidates[key] = Candidate(key, name, location, descriptor)
+            _candidateNames.Add(name)
+        }
+
+        private func AddUsedSymbol(symbol: Symbol) {
+            _usedSymbols.Add(symbol)
+        }
+
+        private static func IsLocalOrParameter(symbol: Symbol) -> bool =>
+            symbol is (LocalSymbol or ParameterSymbol) && !string.IsNullOrEmpty(symbol.Name)
+
+        private func VisitAssignmentTarget(target: ExpressionOrPatternSyntax, op: SyntaxKind) {
+            // A plain write reads only the receiver and indices. Compound updates read the old value too.
+            if op != SyntaxKind.EqualsToken || target is ElementAccessExpressionSyntax {
+                Visit(target)
+            } else if let member: MemberAccessExpressionSyntax = target {
+                Visit(member.Expression)
+            }
+        }
+
+        private static func CanReferenceLocal(node: IdentifierNameSyntax) -> bool =>
+            match node.Parent {
+                MemberAccessExpressionSyntax access when object.ReferenceEquals(access.Name, node) => false
+                QualifiedNameSyntax or TypeAnnotationClauseSyntax or TypeArgumentSyntax or
+                    ImportDirectiveSyntax or AttributeSyntax or NameColonSyntax => false
+                _ => true
+            }
+    }
+}

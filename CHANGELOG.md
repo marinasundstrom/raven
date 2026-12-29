@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unused local and parameter diagnostics for indexed writes and
+  compound assignments. Lambda locals are now reported once, and reading
+  a shadowing declaration leaves the outer declaration eligible for a warning.
+
 - Fixed false `RAV9037` warnings on extraction methods belonging to nested
   types such as `System.Box.Optional<T>` and `System.Box.Result<T, E>`.
 

@@ -17,6 +17,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port unused local and parameter analysis (2026-12-29)
+
+Ported the shared usage walker and all three analyzer entry points. Six
+new cases failed on the original C# code. Both versions now visit the
+receiver and index of an indexed write and the old value of a compound
+assignment. The concrete lambda visitor overrides track nested declarations
+separately while preserving captures. When a symbol has to be matched by
+name after rebinding, different declaration spans in the same tree prevent
+an inner binding from marking its outer namesake as read.
+
+The collector now walks each body directly, checks the used-symbol set
+with its existing comparer and reports from the candidate dictionary.
+This removes root and candidate array copies and the constructor argument
+text lookup. Forwarding a parameter through the initializer still counts
+as a read. Profile the remaining per-candidate capture queries on large
+files before introducing any cache. Capture discovery can cross owners.
+
+On .NET 11, 29 shared cases checked separate and combined diagnostics,
+including source spans, macros, nested scopes and constructor forwarding.
+All 61 existing C# analyzer tests passed. The compiler self-built at
+`8ad3f560b` compiled the analyzer component, which passed ILVerify.
+All 8,013 C# cases matched the Raven run, plus 64 Raven-specific cases.
+The new files still await an integrated rebuild.
+
 ## Port nullable declaration suggestions (2026-12-29)
 
 RAV9012 now selects the declaration type in a single registration.

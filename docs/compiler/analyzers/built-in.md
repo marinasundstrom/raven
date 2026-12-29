@@ -34,6 +34,12 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+Unused local and parameter checks (`RAV9027` and `RAV9030`) count the
+receiver and index in `items[index] = value` as reads. A compound assignment
+such as `count += 1` reads the previous value. A plain assignment to
+`count` alone does not. Each lambda owns its declarations. A reference to
+an inner binding does not count as a read of a shadowed outer binding.
+
 Unused property and method checks (`RAV9018` and `RAV9019`) consider references
 from all files in the compilation even when reporting on one file. A call
 through `Box<int>` counts as a use of the corresponding member on `Box<T>`.
