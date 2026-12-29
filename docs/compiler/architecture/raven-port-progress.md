@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Declare top-level function signatures in Raven (2026-12-29)
+
+The Raven semantic model now declares namespace functions before body
+binding, including generic parameters, async return checks, submission
+accessibility, file scope and overload diagnostics. Both implementations
+inspect modifiers once and check syntax references directly. They skip the
+parameter builder for empty lists and drain a pre-sized builder otherwise.
+The second overload lookup stays after registration because resolving a
+signature can cause other declarations to become available.
+
+The .NET 11 hybrid redirects the C# declaration entry point to the Raven
+implementation and its two private helpers. It still uses the C# host for
+the surrounding semantic model.
+
+The C# and hybrid runs passed the same 215 focused tests and 7,709 parity
+tests. The Raven assembly passed IL verification. All 2,844 inputs parsed.
+Direct checks of the new file and available declarations passed. The
+declaration dispatcher still needs `DeclareMacroSymbol`. An adjacent
+signature check also found a missing scoped-parameter diagnostic helper.
+
 ## Separate optional and required binder semantic models (2026-12-29)
 
 A binder can inherit its compilation before it has a semantic model.

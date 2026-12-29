@@ -807,41 +807,56 @@ public partial class SemanticModel
 
     private void DeclareTopLevelFunctionSymbol(FunctionStatementSyntax functionStatement, NamespaceSymbol parentNamespace)
     {
+        var identifier = functionStatement.Identifier;
         if (!Compilation.Options.AllowNamespaceMembers)
         {
-            _declarationDiagnostics.Report(Diagnostic.Create(s_namespaceMembersDisabled, functionStatement.Identifier.GetLocation()));
+            _declarationDiagnostics.Report(Diagnostic.Create(s_namespaceMembersDisabled, identifier.GetLocation()));
             return;
         }
 
-        ReportInvalidTopLevelFunctionModifiers(functionStatement);
+        var name = identifier.ValueText;
+        var modifiers = functionStatement.Modifiers;
+        var isAsync = false;
+        var isExtern = false;
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            var modifier = modifiers[i];
+            switch (modifier.Kind)
+            {
+                case SyntaxKind.AsyncKeyword:
+                    isAsync = true;
+                    break;
+                case SyntaxKind.ExternKeyword:
+                    isExtern = true;
+                    break;
+                case SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.FileprivateKeyword or SyntaxKind.UnsafeKeyword:
+                    break;
+                default:
+                    _declarationDiagnostics.ReportModifierNotValidOnMember(
+                        modifier.Text, "top-level function", name, modifier.GetLocation());
+                    break;
+            }
+        }
 
         var container = GetOrCreateNamespaceMembersContainer(functionStatement, parentNamespace);
-
-        if (container.GetMembers(functionStatement.Identifier.ValueText)
-            .OfType<MethodSymbol>()
-            .Any(method => method.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == functionStatement)))
+        foreach (var member in container.GetMembers(name))
         {
-            return;
+            if (member is MethodSymbol method && DeclaresFunction(method, functionStatement))
+                return;
         }
 
-        var isAsync = functionStatement.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.AsyncKeyword);
-        var isExtern = functionStatement.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.ExternKeyword);
         if (isExtern && (functionStatement.Body is not null || functionStatement.ExpressionBody is not null))
-        {
-            _declarationDiagnostics.ReportExternMemberCannotHaveBody(
-                functionStatement.Identifier.ValueText,
-                functionStatement.Identifier.GetLocation());
-        }
+            _declarationDiagnostics.ReportExternMemberCannotHaveBody(name, identifier.GetLocation());
 
         TypeSymbol returnType = isAsync
             ? Compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
             : Compilation.GetSpecialType(SpecialType.System_Unit);
         var accessibility = Compilation.IsSubmission
-            ? AccessibilityUtilities.DetermineAccessibility(functionStatement.Modifiers, Accessibility.Public)
-            : DetermineNamespaceMemberAccessibility(functionStatement.Modifiers);
+            ? AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Public)
+            : DetermineNamespaceMemberAccessibility(modifiers);
 
         var methodSymbol = new SourceMethodSymbol(
-            functionStatement.Identifier.ValueText,
+            name,
             returnType,
             ImmutableArray<SourceParameterSymbol>.Empty,
             container,
@@ -888,45 +903,54 @@ public partial class SemanticModel
             }
         }
 
-        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-        if (functionStatement.ParameterList is not null)
+        var syntaxParameters = functionStatement.ParameterList.Parameters;
+        if (syntaxParameters.Count > 0)
         {
-            foreach (var parameter in functionStatement.ParameterList.Parameters)
+            var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntaxParameters.Count);
+            foreach (var parameter in syntaxParameters)
                 parameters.Add(MemberSignatureDeclarationPass.CreateSkeletonParameterSymbol(this, parameter, methodSymbol, container));
+            methodSymbol.SetParameters(parameters.DrainToImmutable());
         }
-
-        methodSymbol.SetParameters(parameters.ToImmutable());
         methodSymbol.MarkSignatureSkeleton();
 
-        if (HasFileScopeModifier(functionStatement.Modifiers))
+        if (HasFileScopeModifier(modifiers))
             methodSymbol.MarkFileScoped(functionStatement.SyntaxTree?.FilePath);
 
         RegisterMethodSymbol(functionStatement, methodSymbol);
-        if (container.GetMembers(functionStatement.Identifier.ValueText)
-            .OfType<MethodSymbol>()
-            .Any(existing =>
-                !existing.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() == functionStatement) &&
-                HaveSameSignature(existing, methodSymbol)))
+        foreach (var member in container.GetMembers(name))
         {
-            _declarationDiagnostics.ReportFunctionAlreadyDefined(
-                methodSymbol.Name,
-                functionStatement.Identifier.GetLocation());
+            if (member is MethodSymbol existing && !DeclaresFunction(existing, functionStatement) &&
+                HaveSameSignature(existing, methodSymbol))
+            {
+                ReportTopLevelFunctionAlreadyDefined(methodSymbol.Name, identifier.GetLocation());
+                break;
+            }
         }
 
         container.AddMember(methodSymbol);
     }
 
-    private static bool HaveSameSignature(MethodSymbol first, MethodSymbol second)
+    private static bool DeclaresFunction(MethodSymbol method, FunctionStatementSyntax declaration)
     {
-        if (first.Parameters.Length != second.Parameters.Length ||
-            first.TypeParameters.Length != second.TypeParameters.Length)
+        foreach (var reference in method.DeclaringSyntaxReferences)
         {
-            return false;
+            if (reference.GetSyntax() == declaration)
+                return true;
         }
 
-        for (var i = 0; i < first.Parameters.Length; i++)
+        return false;
+    }
+
+    private static bool HaveSameSignature(MethodSymbol first, MethodSymbol second)
+    {
+        var left = first.Parameters;
+        var right = second.Parameters;
+        if (left.Length != right.Length || first.TypeParameters.Length != second.TypeParameters.Length)
+            return false;
+
+        for (var i = 0; i < left.Length; i++)
         {
-            if (!SymbolEqualityComparer.Default.Equals(first.Parameters[i].Type, second.Parameters[i].Type))
+            if (!SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type))
                 return false;
         }
 
@@ -935,28 +959,6 @@ public partial class SemanticModel
 
     private static Accessibility DetermineNamespaceMemberAccessibility(SyntaxTokenList modifiers)
         => AccessibilityUtilities.DetermineAccessibility(modifiers, Accessibility.Internal);
-
-    private void ReportInvalidTopLevelFunctionModifiers(FunctionStatementSyntax functionStatement)
-    {
-        foreach (var modifier in functionStatement.Modifiers)
-        {
-            if (modifier.Kind is SyntaxKind.PublicKeyword
-                or SyntaxKind.InternalKeyword
-                or SyntaxKind.FileprivateKeyword
-                or SyntaxKind.AsyncKeyword
-                or SyntaxKind.ExternKeyword
-                or SyntaxKind.UnsafeKeyword)
-            {
-                continue;
-            }
-
-            _declarationDiagnostics.ReportModifierNotValidOnMember(
-                modifier.Text,
-                "top-level function",
-                functionStatement.Identifier.ValueText,
-                modifier.GetLocation());
-        }
-    }
 
     private SourceNamedTypeSymbol DeclareClassSymbol(
         TypeDeclarationSyntax declaration,
