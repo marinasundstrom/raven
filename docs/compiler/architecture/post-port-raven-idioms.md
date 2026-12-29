@@ -75,27 +75,16 @@ C# and Raven implementations aligned while both are maintained.
   frequency before introducing an internal immutable overload. Keep the
   public array boundary defensive, test caller mutation and preserve
   containing substitutions and custom symbol construction in both sources.
-- `SourceNamespaceSymbol.GetMembers(string)` in both sources: a managed stack
-  from the 2026-12-03 full port rebuild with `373bb8ed5` caught declaration binding
-  in `ListWhereIterator.ToArray` through this method and merged-namespace lookup.
-  The current name predicate captures a closure, and each call materializes its
-  result. Evaluate direct traversal with lazy result storage, especially for
-  missing names; preserve ordinal name matching, duplicate order, immutable
-  result snapshots, locking, and visibility of later `AddMember` calls. Keep
-  declaration completion behavior unchanged. This single stack establishes that
-  the path executes during the build, not its frequency or share of allocations;
-  measure hits and misses before claiming a performance gain or adding an index.
-  A separate .NET 11 allocation probe with 129 namespace members and 10,000
-  warmed queries measured 152 bytes per miss, 184 per single match and 192 per
-  two-match result. A direct scan with a lazy immutable-array builder measured
-  0, 152 and 160 bytes respectively, preserving result sequence in these cases.
-  These are thread-local allocation measurements, not build-time speedups; the
-  probe is under `artifacts/compiler-port/main-reconciliation-20261202/` as
-  `source-namespace-allocation-probe`. Shared source-container contracts now cover
-  named-query snapshot ownership, ordinal matching, duplicate order and later
-  registration without triggering declaration completion. All 14 cases pass in
-  C# and the preserved Raven library (the existing 13-case baseline passed in
-  each); no production lookup optimization has landed yet.
+- `SourceNamespaceSymbol.GetMembers(string)` now scans under the member lock
+  and creates a builder only on the second match. The source namespace
+  allocation probe under `artifacts/compiler-port/main-reconciliation-20261202/`
+  used 129 members and 10,000 warmed queries per name. The .NET 11 reference
+  and Raven-backed implementations both reduced allocations per miss from
+  152 bytes to zero, per single match from 184 to 32 bytes and per double
+  match from 192 to 72 bytes. These measurements cover the lookup alone.
+  Consider an index only if scan time remains significant. Account for
+  registration during construction, later additions, ordinal matching,
+  duplicate order and immutable snapshots without forcing declaration completion.
 
 - `PEModuleSymbol.ResolveMetadataMember` / `ResolveTypeFromAssembly`: a 15-second
   sampled-thread-time profile of the 2026-12-03 `373bb8ed5` host while binding the

@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reduce allocations for source namespace member queries (2026-12-29)
+
+A whole-library binding sample reached the captured LINQ predicate in
+`SourceNamespaceSymbol.GetMembers(string)`. Both implementations now
+scan under the existing lock. Keep the first match locally and allocate
+a builder only if another match appears. Each query sees later additions
+without changing earlier immutable snapshots.
+
+On .NET 11 three runs per revised host measured 0, 32 and 72 bytes per
+missing, unique and duplicate lookup respectively, down from 152, 184
+and 192. Each run used 10,000 warmed queries per name and 129 members.
+The previous C# build, revised build and hybrid using the Raven lookup
+passed the same 110 namespace cases, including three matching entries
+in registration order. Both revised hosts passed 7,724 parity cases.
+The emitted lookup passed IL verification.
+The typed Raven captures passed direct binding without a seed reference.
+
 ## Include enum constants in analyzer field actions (2026-12-29)
 
 The semantic model exposed enum constants as fields but the shared

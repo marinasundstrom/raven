@@ -71,7 +71,34 @@ internal partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSymbol, Sy
 
     func GetMembers(name: string) -> ImmutableArray<Symbol> {
         lock _membersGate {
-            return _members.Where(func(m) => m.Name == name).ToImmutableArray()
+            var first: Symbol? = null
+            var multiple: ImmutableArray<Symbol>.Builder? = null
+            for member in _members {
+                if member.Name != name {
+                    continue
+                }
+
+                if let matches: ImmutableArray<Symbol>.Builder = multiple {
+                    matches.Add(member)
+                } else if let previous: Symbol = first {
+                    let matches = ImmutableArray.CreateBuilder<Symbol>(2)
+                    matches.Add(previous)
+                    matches.Add(member)
+                    multiple = matches
+                } else {
+                    first = member
+                }
+            }
+
+            if let matches: ImmutableArray<Symbol>.Builder = multiple {
+                return matches.DrainToImmutable()
+            }
+
+            return if let single: Symbol = first {
+                ImmutableArray.Create<Symbol>(single)
+            } else {
+                ImmutableArray<Symbol>.Empty
+            }
         }
     }
 

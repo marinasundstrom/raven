@@ -66,7 +66,32 @@ internal sealed partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSym
     public ImmutableArray<Symbol> GetMembers(string name)
     {
         lock (_membersGate)
-            return _members.Where(m => m.Name == name).ToImmutableArray();
+        {
+            Symbol? first = null;
+            ImmutableArray<Symbol>.Builder? multiple = null;
+            foreach (var member in _members)
+            {
+                if (member.Name != name)
+                    continue;
+
+                if (first is null)
+                    first = member;
+                else
+                {
+                    if (multiple is null)
+                    {
+                        multiple = ImmutableArray.CreateBuilder<Symbol>(2);
+                        multiple.Add(first);
+                    }
+                    multiple.Add(member);
+                }
+            }
+
+            if (multiple is not null)
+                return multiple.DrainToImmutable();
+
+            return first is null ? [] : [first];
+        }
     }
 
     public NamespaceSymbol? LookupNamespace(string name)

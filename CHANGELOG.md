@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reduced allocations when looking up source namespace members by name.
+
 - Analyzer symbol actions registered for `SymbolKind.Field` now receive enum members.
 
 - Reduced allocations during reflection metadata lookup by keeping assembly
