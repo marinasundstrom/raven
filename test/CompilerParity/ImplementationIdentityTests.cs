@@ -17,6 +17,7 @@ public sealed class ImplementationIdentityTests
             .GetCustomAttributes<AssemblyMetadataAttribute>()
             .Single(attribute => attribute.Key == "CompilerImplementationAssembly").Value;
         Assert.Equal(expected, typeof(TextSpan).Assembly.GetName().Name);
+        Assert.Same(typeof(TextSpan).Assembly, typeof(TargetFrameworkResolver).Assembly);
         Assert.Same(typeof(TextSpan).Assembly, typeof(SymbolDisplayFormat).Assembly);
         Assert.Same(typeof(TextSpan).Assembly, typeof(Raven.CodeAnalysis.Documentation.DocumentationComment).Assembly);
         Assert.Same(typeof(TextSpan).Assembly, typeof(Raven.CodeAnalysis.Documentation.DocumentationTag).Assembly);

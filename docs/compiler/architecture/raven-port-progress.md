@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run reference pack discovery against the selected compiler (2026-12-29)
+
+Removed the obsolete Raven parity alias for `TargetFrameworkResolver`. The
+shared implementation identity check first reproduced the C# assembly selection
+in the Raven project. With the alias removed, all 25 identity, resolver, moniker
+and reference pack checks passed on .NET 11 against C# and the diagnostic
+Raven build with the reconstructed metadata name method. Explicit comparisons
+against the seed still use its assembly alias.
+
 ## Skip debugger source lookup without a PDB (2026-12-29)
 
 Two stack samples during whole-library emission landed in sequence point
