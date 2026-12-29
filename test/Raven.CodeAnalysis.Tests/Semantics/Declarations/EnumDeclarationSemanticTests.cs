@@ -94,13 +94,11 @@ enum Status {
         Assert.Equal("LabelAttribute", Assert.Single(symbol.GetAttributes()).AttributeClass?.Name);
     }
 
-    [Fact]
-    public void EnumMembers_UseUnderlyingTypeAndAutoIncrement()
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("enum Status : byte { Ok = 1, Error }")]
+    [InlineData("func check() { enum Status : byte { Ok = 1, Error } }")]
+    public void EnumMembers_UseUnderlyingTypeAndAutoIncrement(string source)
     {
-        const string source = """
-enum Status : byte { Ok = 1, Error }
-""";
-
         var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var diagnostics = compilation.GetDiagnostics();
         Assert.Empty(diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));

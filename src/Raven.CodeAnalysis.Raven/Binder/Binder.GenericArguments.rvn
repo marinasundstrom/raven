@@ -1,10 +1,28 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Immutable.*
+import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal abstract partial class Binder {
+    protected func TryConstructGeneric(definition: NamedTypeSymbol, typeArguments: ImmutableArray<TypeSymbol>,
+        arity: int) -> TypeSymbol? {
+        if typeArguments.Length != arity {
+            return null
+        }
+
+        let compilation = Compilation!
+        for argument in typeArguments {
+            if object.ReferenceEquals(argument, compilation.ErrorTypeSymbol) {
+                return compilation.ErrorTypeSymbol
+            }
+        }
+
+        return compilation.ConstructGenericType(definition, typeArguments.ToArray())
+    }
+
     protected func ValidateTypeArgumentConstraints(definition: NamedTypeSymbol, typeArguments: ImmutableArray<TypeSymbol>,
         getArgumentLocation: (int) -> Location) -> bool {
         let parameters = definition.TypeParameters

@@ -53,6 +53,8 @@ public open partial class Compilation : FunctionExpressionServices, CallbackInfe
 
     val Options: CompilationOptions { get; }
 
+    val PerformanceInstrumentation: PerformanceInstrumentation => Options.PerformanceInstrumentation
+
     val ScriptCompilationInfo: ScriptCompilationInfo? { get; }
 
     val IsSubmission: bool => ScriptCompilationInfo is not null

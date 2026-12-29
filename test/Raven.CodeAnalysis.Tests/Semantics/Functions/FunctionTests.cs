@@ -151,6 +151,22 @@ func outer() {
         Assert.Equal(SpecialType.System_String, tupleReturn.TupleElements[1].Type.SpecialType);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class")]
+    [InlineData("struct")]
+    [InlineData("record")]
+    [InlineData("record struct")]
+    public void LocalTypeHasOneParameterlessConstructor(string kind)
+    {
+        var (compilation, tree) = CreateCompilation($"func outer() {{ {kind} Local {{ }} }}");
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var declaration = tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>().Single();
+        var model = compilation.GetSemanticModel(tree);
+        var symbol = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Single(symbol.InstanceConstructors, constructor => constructor.Parameters.IsEmpty);
+    }
+
     [Fact]
     public void Function_LocalStructDeclaration_IsVisibleToAdjacentLocalFunction_AndBinds()
     {

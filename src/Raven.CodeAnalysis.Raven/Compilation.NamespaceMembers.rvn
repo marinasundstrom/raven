@@ -58,6 +58,14 @@ public open partial class Compilation {
         return null
     }
 
+    internal func GetNamespaceMembers(namespaceSymbol: NamespaceSymbol, name: string,
+        includeNamespaceMemberImports: bool = true) -> ImmutableArray<Symbol> =>
+        LookupNamespaceMembers(self, namespaceSymbol, name, includeNamespaceMemberImports)
+
+    internal func GetNamespaceMembers(namespaceSymbol: NamespaceSymbol,
+        includeNamespaceMemberImports: bool = true) -> ImmutableArray<Symbol> =>
+        LookupNamespaceMembers(self, namespaceSymbol, null, includeNamespaceMemberImports)
+
     internal func LookupNamespaceMembers(
         services: NamespaceLookupServices, namespaceSymbol: NamespaceSymbol, name: string?,
         includeNamespaceMemberImports: bool) -> ImmutableArray<Symbol> {

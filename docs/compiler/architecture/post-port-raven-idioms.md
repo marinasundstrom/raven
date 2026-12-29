@@ -292,10 +292,19 @@ full Raven parity passes:
   preserve retry behavior when attribute types or metadata are temporarily
   unresolved. Do not cache a resolution failure as permanent absence. Keep the
   exact runtime-container marker distinct from the broader language marker.
-- `SourceNamespaceSymbol.LookupTypeDeclared` and `MergedNamespaceSymbol.LookupType`
-  still appear in boxing paths. Inspect the concrete collection types before
-  changing traversal; retain ordering, arity rules and declaration-state freshness.
-  Keep both translated implementations aligned. The repeated whole-compilation
+- `MergedNamespaceSymbol.LookupType` now avoids candidate collections on
+  misses and single named matches in both implementations (`03fa7439b`).
+  Check remaining traversal costs in `SourceNamespaceSymbol.LookupTypeDeclared`
+  separately. Preserve ordering, arity rules and declaration-state freshness.
+- A 2026-12-29 sample of the Raven source graph showed
+  `CompilationSymbolLookup.GetExtensionConversionContainers` walking nested
+  source types via `SourceNamedTypeSymbol.GetMembers()`. This takes a distinct
+  snapshot of all members to discover nested types. Evaluate implementing
+  `INestedTypeDiscovery` on source types in both compilers. Verify symbol
+  identity, order, partial declarations added during binding and primary
+  constructor setup before replacing the snapshot. Measure allocations on
+  the same source graph before deciding whether to keep the change.
+- The repeated whole-compilation
   global-import scan was resolved separately on 2026-12-03 with a syntax-only
   compilation snapshot, preserving order, duplicate locations and edit freshness.
 

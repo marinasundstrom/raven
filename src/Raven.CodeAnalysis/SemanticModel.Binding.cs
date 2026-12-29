@@ -2396,7 +2396,6 @@ public partial class SemanticModel
                     if (typeSymbol.IsSealedHierarchy)
                         SealedHierarchyBinding.ResolvePermits(typeDeclaration, typeSymbol, classBinder, _declarationDiagnostics);
                     RegisterClassMembers(typeDeclaration, classBinder);
-                    classBinder.EnsureDefaultConstructor();
                     return typeSymbol;
                 }
 
@@ -2454,46 +2453,28 @@ public partial class SemanticModel
         BaseTypeDeclarationSyntax declaration,
         DiagnosticBag diagnostics)
     {
-        var (typeKind, modifiers, allowed) = declaration switch
+        var typeKind = declaration switch
         {
-            ClassDeclarationSyntax classDecl => (
-                "local class",
-                classDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.StaticKeyword,
-                    SyntaxKind.AbstractKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.OpenKeyword,
-                }),
-            RecordDeclarationSyntax recordDecl => (
-                "local record",
-                recordDecl.Modifiers,
-                new HashSet<SyntaxKind>
-                {
-                    SyntaxKind.StaticKeyword,
-                    SyntaxKind.AbstractKeyword,
-                    SyntaxKind.SealedKeyword,
-                    SyntaxKind.OpenKeyword,
-                    SyntaxKind.RecordKeyword,
-                }),
-            StructDeclarationSyntax structDecl => (
-                "local struct",
-                structDecl.Modifiers,
-                new HashSet<SyntaxKind>()),
-            EnumDeclarationSyntax enumDecl => (
-                "local enum",
-                enumDecl.Modifiers,
-                new HashSet<SyntaxKind>()),
-            _ => (null, default, null),
+            ClassDeclarationSyntax => "local class",
+            RecordDeclarationSyntax => "local record",
+            StructDeclarationSyntax => "local struct",
+            EnumDeclarationSyntax => "local enum",
+            _ => null
         };
 
-        if (typeKind is null || allowed is null)
+        if (typeKind is null)
             return;
 
-        foreach (var modifier in modifiers)
+        foreach (var modifier in declaration.Modifiers)
         {
-            if (!allowed.Contains(modifier.Kind))
+            var allowed = modifier.Kind switch
+            {
+                SyntaxKind.StaticKeyword or SyntaxKind.AbstractKeyword or SyntaxKind.SealedKeyword or SyntaxKind.OpenKeyword =>
+                    declaration is ClassDeclarationSyntax or RecordDeclarationSyntax,
+                SyntaxKind.RecordKeyword => declaration is RecordDeclarationSyntax,
+                _ => false
+            };
+            if (!allowed)
                 diagnostics.ReportModifierNotValidOnMember(
                     modifier.Text,
                     typeKind,

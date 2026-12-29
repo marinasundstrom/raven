@@ -19,9 +19,19 @@ internal static partial class FrameworkProjectionCatalog
         public NamedTypeSymbol? GetTypeByMetadataName(string name) => compilation.GetTypeByMetadataName(name);
 
         public bool HasExactSourceSignature(NamedTypeSymbol receiverType, string expectedSignature)
-            => receiverType.GetMembers().OfType<PEMethodSymbol>().Any(method => string.Equals(
-                FrameworkProjectionSignatures.GetSignature(method.GetMethodBase(), includeContainingType: true),
-                expectedSignature, StringComparison.Ordinal));
+        {
+            foreach (var member in receiverType.GetMembers())
+            {
+                if (member is not PEMethodSymbol method)
+                    continue;
+
+                var signature = FrameworkProjectionSignatures.GetSignature(method.GetMethodBase(), includeContainingType: true);
+                if (string.Equals(signature, expectedSignature, StringComparison.Ordinal))
+                    return true;
+            }
+
+            return false;
+        }
 
         public bool HasExactProjectedSignature(MethodSymbol method, string expectedSignature)
             => method is PEMethodSymbol peMethod && string.Equals(

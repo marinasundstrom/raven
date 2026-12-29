@@ -512,10 +512,14 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         if (typeArguments.Length != arity)
             return null;
 
-        if (typeArguments.Any(t => t == Compilation.ErrorTypeSymbol))
-            return Compilation.ErrorTypeSymbol;
+        var compilation = Compilation;
+        foreach (var argument in typeArguments)
+        {
+            if (ReferenceEquals(argument, compilation.ErrorTypeSymbol))
+                return compilation.ErrorTypeSymbol;
+        }
 
-        return Compilation.ConstructGenericType(definition, typeArguments.ToArray());
+        return compilation.ConstructGenericType(definition, typeArguments.ToArray());
     }
 
     protected bool ValidateTypeArgumentConstraints(

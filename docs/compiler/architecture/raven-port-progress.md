@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind BlockBinder against Raven compiler services (2026-12-29)
+
+Checking the Raven files together exposed ten errors hidden by the C#
+host. Ported generic construction, namespace member lookup, performance
+instrumentation access, the framework projection adapter and local type
+binding. The out-discard fallback uses the binder's semantic model only
+when there is no argument syntax.
+
+Local classes, records and structs reuse the nested type binding steps
+after their method-owned symbols have been registered. Local enums resolve
+their own underlying type and members. Invalid declarations still produce
+RAV7002 and a placeholder. Both implementations check modifiers without a
+per-declaration set and rely on class member registration to ensure default
+constructors once. Generic argument and projection checks use direct loops.
+
+On .NET 11 the C# seed and a hybrid routing seven entry points to Raven
+passed the same 500 focused tests, 32 enum and local constructor cases,
+and 7,709 parity tests. The probe passed IL verification. The tests cover
+byte-backed local enum constants and a single parameterless constructor
+on local classes, structs, records and record structs.
+
+The source check parsed all 2,837 project inputs without the C# seed as
+a reference. It requested document diagnostics for all 63 BlockBinder
+files and the six supporting files changed here. All 69 bound without
+errors. Whole-compiler emission, self-hosting and execution on native
+neoCLR remain separate checks.
+
 ## Avoid collecting single merged namespace matches (2026-12-29)
 
 Both implementations keep the first named type and allocate candidate storage

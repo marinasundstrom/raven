@@ -89,7 +89,7 @@ internal open partial class BlockBinder : ArgumentConversionServices {
         InvocationOperandBinding.DeclareOut(self, _diagnostics, syntax, type, RefKind.Out)
 
     func ArgumentConversionServices.Discard(type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol =>
-        CreateTempLocal("outDiscard", type, syntax ?? SemanticModel.SyntaxTree.GetRoot())
+        CreateTempLocal("outDiscard", type, syntax ?? SemanticModel!.SyntaxTree.GetRoot())
 
     func ArgumentConversionServices.BindLambda(lambda: BoundFunctionExpression, type: TypeSymbol) -> BoundExpression {
         let bound = BindLambdaToDelegateIfNeeded(lambda, type)
