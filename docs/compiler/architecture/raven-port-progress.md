@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Exercise emitted match expressions and public union extraction (2026-12-30)
+
+Linked MatchExpressionCodeGenTests. Replaced the IL decoder and method-call counts with execution of both arms for a closed generic Result. Exactly one public TryGetValue overload must accept each value and expose the expected Value or Message payload. The suite uses the shared metadata references and collectible loader instead of enumerating host assemblies and loading PE copies into the default context.
+
+All 19 original .NET 11 cases passed before the change. The revised 19 cases passed in the original C# project and against the standalone Raven library at `6e8be086a`, with exactly one renamed case and no skips.
+
 ## Share function and declaration semantics (2026-12-30)
 
 Replaced nine explicit links with both complete directories. MSBuild resolved all 88 tracked files once each per parity project, adding 79 files. The isolated test host also compiled ImportedInitPropertyTests.cs for the metadata fixture used by constructor binding.

@@ -653,6 +653,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/IlVerifyTestHelper.cs" Link="Utilities/IlVerifyTestHelper.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IlVerifyRunnerTests.cs" Link="Workspaces/IlVerifyRunnerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RepositoryDependencyCandidatesTests.cs" Link="Workspaces/RepositoryDependencyCandidatesTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Patterns/MatchExpressionCodeGenTests.cs" Link="CodeGen/Patterns/MatchExpressionCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CompileMacroCodeGenTests.cs" Link="CodeGen/CompileMacroCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmbedFileContentMacroTests.cs" Link="CodeGen/EmbedFileContentMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ErrorMacroCodeGenTests.cs" Link="CodeGen/ErrorMacroCodeGenTests.cs" />
