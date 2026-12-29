@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- String concatenation fixes and refactorings preserve named string
+  constants, numeric addition, braces and escaped dollar signs. They skip
+  edits that would discard comments or directives.
+
 - Union-case code fixes skip missing or stale rewrite data, preventing a
   diagnostic type name from replacing a declaration.
 

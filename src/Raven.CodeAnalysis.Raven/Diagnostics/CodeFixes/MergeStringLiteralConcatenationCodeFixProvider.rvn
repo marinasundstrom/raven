@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class MergeStringLiteralConcatenationCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(StringConcatenationAnalyzer.MergeDiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, StringConcatenationAnalyzer.MergeDiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node: SyntaxNode = root.FindNode(diagnostic.Location.SourceSpan) else {
+            return
+        }
+        if let action: CodeAction = StringConcatenationEdit.Create(context.Document, node, context.CancellationToken,
+            StringConcatenationAnalyzer.MergeDiagnosticId, "MergeStringLiteralConcatenationCodeFixProvider") {
+            context.RegisterCodeFix(action)
+        }
+    }
+}

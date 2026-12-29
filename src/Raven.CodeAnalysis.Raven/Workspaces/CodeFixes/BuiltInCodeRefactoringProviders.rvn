@@ -1,0 +1,15 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Diagnostics.*
+
+public static class BuiltInCodeRefactoringProviders {
+    static func CreateDefault() -> ImmutableArray<CodeRefactoringProvider> => [
+        ConvertIfElseToMatchRefactoringProvider(),
+        TargetTypedUnionCaseRefactoringProvider(),
+        SingleStatementBlockBodyRefactoringProvider(),
+        ExpressionBodyToBlockBodyRefactoringProvider(),
+        RedundantAccessorDeclarationRefactoringProvider(),
+        StringConcatenationRefactoringProvider()
+    ]
+}

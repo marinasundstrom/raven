@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port string concatenation actions and default refactorings (2026-12-29)
+
+Both fixes and the selection refactoring now use one builder in each
+implementation. They preserve arithmetic, string constants, braces and
+escaped dollar signs and skip edits containing comments or directives.
+This removes the intermediate operand list and per-part escape builders.
+No speedup was measured for this change. Raven now registers all six
+default refactoring providers in the C# order.
+
+On .NET 11 the C# and Raven component runs passed the same 22 cases.
+All 26 prior adjacent C# cases and six new cases passed. IL verification
+passed for the 76-source Raven component against the previous self-build.
+
 ## Port target-typed union case actions (2026-12-29)
 
 Ported both union case code fixes and the selection refactoring. The fixes

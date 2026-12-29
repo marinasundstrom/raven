@@ -46,6 +46,11 @@ needs interpolation. In `text += "Hello " + name` the suggestion applies
 to `"Hello " + name` alone. `RAV9022` marks the individual `+` between two
 operands that can be merged into literal text.
 
+The fixes and selection refactoring share one rewrite. Only string additions
+are flattened, so `1 + 2 + "a"` becomes `"${1 + 2}a"`. Named constants contribute
+their values. Literal dollar signs are escaped and braces stay unchanged.
+The action is withheld when a comment or directive lies inside the edit.
+
 The opt-in member checks protect interface implementations while checking
 other overloads independently. The private suggestion (`RAV9016`) checks for
 uses outside the declaring type across all source files, including calls

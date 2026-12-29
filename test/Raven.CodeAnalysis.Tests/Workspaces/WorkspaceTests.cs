@@ -55,29 +55,4 @@ public partial class WorkspaceTest
         Assert.Single(updatedReference.Compilation.GetTypeByMetadataName("Api")!.GetMembers("After"));
         Assert.Contains(workspace.GetDiagnostics(appId), diagnostic => diagnostic.Id == "RAV0117");
     }
-
-    [Fact]
-    public async Task GetRefactorings_StringConcatenationProvider_RewritesSelectedExpression()
-    {
-        var workspace = new AdhocWorkspace();
-        var solution = workspace.CurrentSolution;
-        var projectId = ProjectId.CreateNew(solution.Id);
-        solution = solution.AddProject(projectId, "P");
-
-        var code = "func Main() -> () {\n    let text = \"a\" + \"b\"\n}";
-        var documentId = DocumentId.CreateNew(projectId);
-        solution = solution.AddDocument(documentId, "Main.rvn", SourceText.From(code));
-        workspace.TryApplyChanges(solution);
-
-        var refactorings = workspace.GetRefactorings(
-            documentId,
-            [new StringConcatenationRefactoringProvider()],
-            new TextSpan(code.IndexOf("+", StringComparison.Ordinal), 1));
-
-        var refactoring = Assert.Single(refactorings);
-        var updated = refactoring.Action.GetChangedSolution(workspace.CurrentSolution);
-        var updatedText = await updated.GetDocument(documentId)!.GetTextAsync();
-
-        Assert.Equal("func Main() -> () {\n    let text = \"ab\"\n}", updatedText.ToString());
-    }
 }

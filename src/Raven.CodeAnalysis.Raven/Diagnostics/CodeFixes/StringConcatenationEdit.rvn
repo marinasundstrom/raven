@@ -1,0 +1,111 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Globalization.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class StringConcatenationEdit {
+    static func Create(document: Document, node: SyntaxNode, cancellationToken: CancellationToken,
+        diagnosticId: string?, key: string?) -> CodeAction? {
+        var concat: InfixOperatorExpressionSyntax = node.FirstAncestorOrSelf<InfixOperatorExpressionSyntax>() else {
+            return null
+        }
+        if concat.Kind != SyntaxKind.AddExpression {
+            return null
+        }
+        let model: SemanticModel = document.GetSemanticModelAsync(cancellationToken).GetAwaiter().GetResult() else {
+            return null
+        }
+        if diagnosticId != StringConcatenationAnalyzer.MergeDiagnosticId {
+            while concat.Parent is InfixOperatorExpressionSyntax { Kind: SyntaxKind.AddExpression } parent &&
+                StringConcatenationAnalyzer.IsStringType(model.GetTypeInfo(parent).Type) {
+                concat = parent
+            }
+        }
+        if !StringConcatenationAnalyzer.IsStringType(model.GetTypeInfo(concat).Type) {
+            return null
+        }
+        let span = concat.Span
+        for trivia in concat.DescendantTrivia() {
+            if trivia.SpanStart >= span.Start && trivia.SpanStart < span.End &&
+                trivia.Kind is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.TabTrivia or SyntaxKind.LineFeedTrivia or
+                    SyntaxKind.CarriageReturnTrivia or SyntaxKind.CarriageReturnLineFeedTrivia or SyntaxKind.EndOfLineTrivia) {
+                return null
+            }
+        }
+
+        let builder = StringBuilder()
+        builder.Append('"')
+        let left = AppendPart(builder, concat.Left, model)
+        let right = AppendPart(builder, concat.Right, model)
+        let interpolated = left || right
+        if diagnosticId != null && interpolated != (diagnosticId == StringConcatenationAnalyzer.DiagnosticId) {
+            return null
+        }
+        let title = if interpolated { "Convert to interpolated string" } else { "Merge string concatenation" }
+        return CodeAction.CreateTextChange(title, document.Id, TextChange(span, builder.Append('"').ToString()), key)
+    }
+
+    // Return true when this subtree contains an interpolation.
+    private static func AppendPart(builder: StringBuilder, part: ExpressionSyntax, model: SemanticModel) -> bool {
+        if part is InfixOperatorExpressionSyntax { Kind: SyntaxKind.AddExpression } add &&
+            StringConcatenationAnalyzer.IsStringType(model.GetTypeInfo(add).Type) {
+            let left = AppendPart(builder, add.Left, model)
+            let right = AppendPart(builder, add.Right, model)
+            return left || right
+        }
+        var current = part
+        while let parens: ParenthesizedExpressionSyntax = current {
+            current = parens.Expression
+        }
+        if let literal: LiteralExpressionSyntax = current {
+            if literal.Kind == SyntaxKind.StringLiteralExpression {
+                AppendText(builder, literal.Token.ValueText)
+                return false
+            }
+            if AppendConstant(builder, literal.Token.Value) {
+                return false
+            }
+        } else {
+            let symbol = model.GetSymbolInfo(current).Symbol
+            let appended = match (symbol?.UnderlyingSymbol ?? symbol) {
+                LocalSymbol { IsConst: true } local => AppendConstant(builder, local.ConstantValue)
+                FieldSymbol { IsConst: true } constantField => AppendConstant(builder, constantField.GetConstantValue())
+                _ => false
+            }
+            if appended {
+                return false
+            }
+        }
+        builder.Append('$').Append('{').Append(part.ToString()).Append('}')
+        return true
+    }
+
+    private static func AppendConstant(builder: StringBuilder, value: object?) -> bool {
+        if value is null {
+            return true
+        }
+        if value is string or char or bool or sbyte or byte or short or ushort or int or uint or long or ulong or IntPtr or UIntPtr {
+            AppendText(builder, Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty)
+            return true
+        }
+        return false
+    }
+
+    private static func AppendText(builder: StringBuilder, text: string) {
+        for ch in text {
+            match ch {
+                '\\' or '"' or '$' => builder.Append('\\').Append(ch)
+                '\n' => builder.Append("\\n")
+                '\r' => builder.Append("\\r")
+                '\t' => builder.Append("\\t")
+                _ when char.IsControl(ch) => builder.Append("\\u").Append(((int)ch).ToString("X4"))
+                _ => builder.Append(ch)
+            }
+        }
+    }
+}
