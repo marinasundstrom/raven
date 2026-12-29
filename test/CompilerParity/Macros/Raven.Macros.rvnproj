@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../src/Raven.Macros/*.rvn" />
+    <ProjectReference Include="../../../src/Raven.CodeAnalysis.Raven/Raven.CodeAnalysis.Raven.rvnproj" />
+  </ItemGroup>
+</Project>

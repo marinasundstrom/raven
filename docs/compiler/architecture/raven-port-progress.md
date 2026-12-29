@@ -20,6 +20,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Load standard macros in both parity hosts (2026-12-29)
+
+The Raven test fixture compiles the original macro sources against the
+Raven library. The C# project uses the production plugin. All 12 original
+unused-local cases and a new plugin assembly identity test matched by name
+on .NET 11. The Raven fixture used the prebuilt library from 6e8be086a,
+with the fixed C# driver from 533fa741d. The XML macro still reports two
+RAV0403 warnings.
+
 ## Preserve macro contracts across the bootstrap boundary (2026-12-29)
 
 Building Raven.Macros with the C# driver for the Raven implementation exposed

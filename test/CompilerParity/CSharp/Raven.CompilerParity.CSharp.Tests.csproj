@@ -2,6 +2,8 @@
   <Import Project="../SharedTests.props" />
   <ItemGroup>
     <AssemblyMetadata Include="CompilerImplementationAssembly" Value="Raven.CodeAnalysis" />
+    <ProjectReference Include="../../../src/Raven.Macros/Raven.Macros.rvnproj"
+                      AdditionalProperties="RavenGenerateDocumentation=false;GenerateDocumentationFile=false;GenerateMarkdownDocumentationFile=false" />
     <ProjectReference Include="../../../src/Raven.Analyzers/Raven.Analyzers.csproj" />
     <ProjectReference Include="../../../src/Raven.CodeAnalysis/Raven.CodeAnalysis.csproj" />
   </ItemGroup>

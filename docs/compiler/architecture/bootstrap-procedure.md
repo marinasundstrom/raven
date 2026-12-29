@@ -1058,6 +1058,13 @@ the consuming compiler. A successful build alone can hide a reference to
 the wrong implementation. The two libraries define distinct CLR types even
 when the namespaces and signatures are identical.
 
+C# parity references the production Raven.Macros project. Raven parity
+compiles the same standard macro sources in the non-packable
+`test/CompilerParity/Macros` project against Raven.CodeAnalysis.Raven.
+Keep the source sets aligned if the production project changes.
+Run MacroRuntimeIdentityTests and UnusedLocalAnalyzerTests together to
+check both PE ownership and fragment lookup.
+
 ### Optional analyzers in parity tests
 
 Build Raven.Analyzers against the same implementation that runs the test.

@@ -132,6 +132,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedVariableAnalyzerTests.cs" Link="Diagnostics/UnusedVariableAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/VarCanBeLetAnalyzerTests.cs" Link="Diagnostics/VarCanBeLetAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/VarCanBeLetCodeFixTests.cs" Link="Diagnostics/VarCanBeLetCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnusedLocalAnalyzerTests.cs" Link="Diagnostics/UnusedLocalAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerTestBase.cs" Link="Testing/AnalyzerTestBase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerVerifier.cs" Link="Testing/AnalyzerVerifier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" Link="Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" />
@@ -575,6 +576,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxNodeReflectionContractTests.cs" Link="SyntaxNodeReflectionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxSpanContractTests.cs" Link="SyntaxSpanContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/RavenQuoterTests.cs" Link="RavenQuoterTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MacroRuntimeIdentityTests.cs" Link="MacroRuntimeIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SyntaxRuntimeIdentityTests.cs" Link="SyntaxRuntimeIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PEReflectionTypeIdentityTests.cs" Link="PEReflectionTypeIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/DotNetMetadataResolverContractTests.cs" Link="DotNetMetadataResolverContractTests.cs" />
