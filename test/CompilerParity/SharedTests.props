@@ -18,6 +18,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/RavenFileExtensionsTests.cs" Link="RavenFileExtensionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerRegistrationTests.cs" Link="Diagnostics/AnalyzerRegistrationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerExecutionContractTests.cs" Link="Diagnostics/AnalyzerExecutionContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/BuiltInSyntaxAnalyzerContractTests.cs" Link="Diagnostics/BuiltInSyntaxAnalyzerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/AnalyzerExecutionOptionsTests.cs" Link="AnalyzerExecutionOptionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Scripting/SubmissionDeclarationTests.cs" Link="Semantics/Scripting/SubmissionDeclarationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Scripting/SubmissionStateTests.cs" Link="Semantics/Scripting/SubmissionStateTests.cs" />

@@ -17,6 +17,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the throw and null-comparison analyzers (2026-12-29)
+
+Nine shared cases check RAV9013 and RAV9015 spans, severity, default
+enablement and negative examples. Both implementations now inspect the
+left operand for a parenthesized null literal only once. The let and loop
+style analyzers in the C# source directory belong to Raven.Analyzers and
+remain outside the compiler library.
+
+On .NET 11 the 7,767 C# cases matched the Raven run, which also passed
+64 additional cases. The Raven-built compiler emitted a separate analyzer
+assembly and ILVerify passed. All 12 adjacent C# cases passed, including
+the null comparison code fix, three throw cases and eight external style
+analyzer cases. The separate assembly still needs whole-library validation.
+
 ## Run diagnostic analyzers in Raven (2026-12-29)
 
 Ported DiagnosticAnalyzer, its execution result and diagnostic origin tagging.
