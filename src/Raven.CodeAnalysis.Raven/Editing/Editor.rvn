@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis.Editing
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Text.*
+
+/// Builds sequential text edits against a document snapshot.
+public class Editor {
+    private field _text: SourceText
+
+    private init(document: Document) {
+        OriginalDocument = document
+        _text = document.Text
+    }
+
+    /// Creates an editor for the provided document.
+    static func Create(document: Document) -> Editor {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        return Editor(document)
+    }
+
+    /// The original document remains unchanged by subsequent edits.
+    val OriginalDocument: Document { get; }
+
+    /// Inserts text at a position in the current snapshot.
+    func Insert(position: int, newText: string) {
+        ArgumentNullException.ThrowIfNull(newText, nameof(newText))
+        _text = _text.WithChange(position, newText)
+    }
+
+    /// Replaces the given span in the current snapshot.
+    func Replace(span: TextSpan, newText: string) {
+        ArgumentNullException.ThrowIfNull(newText, nameof(newText))
+        _text = _text.WithChange(TextChange(span, newText))
+    }
+
+    /// Removes the given span in the current snapshot.
+    func Remove(span: TextSpan) {
+        _text = _text.WithChange(TextChange(span, string.Empty))
+    }
+
+    /// Gets a document with all edits so far.
+    func GetChangedDocument() -> Document => OriginalDocument.WithText(_text)
+}

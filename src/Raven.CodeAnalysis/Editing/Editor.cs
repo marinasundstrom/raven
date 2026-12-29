@@ -1,5 +1,4 @@
 using Raven.CodeAnalysis.Text;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Editing;
 
@@ -10,43 +9,35 @@ namespace Raven.CodeAnalysis.Editing;
 /// </summary>
 public sealed class Editor
 {
-    private readonly Document _originalDocument;
     private SourceText _text;
 
-    private Editor(Document document, SourceText text)
+    private Editor(Document document)
     {
-        _originalDocument = document;
-        _text = text;
+        OriginalDocument = document;
+        _text = document.Text;
     }
 
     /// <summary>Creates a new <see cref="Editor"/> for the provided document.</summary>
     public static Editor Create(Document document)
     {
-        if (document is null)
-            throw new ArgumentNullException(nameof(document));
-
-        var text = document.GetTextAsync().GetAwaiter().GetResult();
-        return new Editor(document, text);
+        ArgumentNullException.ThrowIfNull(document);
+        return new Editor(document);
     }
 
     /// <summary>The document that edits are being applied to.</summary>
-    public Document OriginalDocument => _originalDocument;
+    public Document OriginalDocument { get; }
 
     /// <summary>Inserts <paramref name="newText"/> at the specified <paramref name="position"/>.</summary>
     public void Insert(int position, string newText)
     {
-        if (newText is null)
-            throw new ArgumentNullException(nameof(newText));
-
+        ArgumentNullException.ThrowIfNull(newText);
         _text = _text.WithChange(position, newText);
     }
 
     /// <summary>Replaces the text within <paramref name="span"/> with <paramref name="newText"/>.</summary>
     public void Replace(TextSpan span, string newText)
     {
-        if (newText is null)
-            throw new ArgumentNullException(nameof(newText));
-
+        ArgumentNullException.ThrowIfNull(newText);
         _text = _text.WithChange(new TextChange(span, newText));
     }
 
@@ -59,7 +50,6 @@ public sealed class Editor
     /// <summary>Gets a new <see cref="Document"/> with all edits applied.</summary>
     public Document GetChangedDocument()
     {
-        return _originalDocument.WithText(_text);
+        return OriginalDocument.WithText(_text);
     }
 }
-

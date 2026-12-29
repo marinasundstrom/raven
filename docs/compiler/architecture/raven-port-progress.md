@@ -20,6 +20,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the document editor (2026-12-29)
+
+Both editors read the immutable document text directly during creation.
+GetTextAsync wraps this same snapshot in Task.FromResult. Avoiding that
+wrapper is a local simplification. No timing or allocation gain was measured.
+The mutable editor applies each offset to the current text. New shared tests
+cover snapshot independence, document identity and state after rejected edits.
+
+All 26 focused cases passed on both implementations and in the original .NET
+test project (24 before). The Raven host compiled the 26-input component
+against the hybrid snapshot and IL verification passed. Full .NET 11 parity
+passed 8,666 C# and 8,730 Raven cases. All C# cases matched by name and
+multiplicity, with the same 64 extra Raven cases and 38 new shared cases
+since the runtime discovery fix. This exercises the component alongside
+the patched C#-seeded Raven library, without a fresh whole-library self-build
+or native neoCLR execution.
+
 ## Port nullable guard actions (2026-12-29)
 
 Both providers use the nearest declarator and apply the rename, annotation and
