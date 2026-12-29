@@ -1,0 +1,68 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class PreferDuLinqExtensionsAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9014"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Prefer DU LINQ extensions",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Prefer '{0}' here.",
+        category: "ErrorHandling",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeInvocation, SyntaxKind.InvocationExpression)
+
+    private static func AnalyzeInvocation(context: SyntaxNodeAnalysisContext) {
+        let invocation: InvocationExpressionSyntax = context.Node else {
+            return
+        }
+        let expression = invocation.Expression
+        if expression is ReceiverBindingExpressionSyntax {
+            return
+        }
+
+        var symbol: Symbol? = null
+        try {
+            symbol = context.SemanticModel.GetSymbolInfo(invocation).Symbol
+        } catch (NotSupportedException) {
+            return
+        }
+        let method: MethodSymbol = symbol else {
+            return
+        }
+        let preferredName: string = PreferredAlternative(method.Name) else {
+            return
+        }
+        if method.ContainingType?.Name is not ("Enumerable" or "Queryable" or "ParallelEnumerable") ||
+            method.ContainingNamespace?.ToMetadataName() != "System.Linq" {
+            return
+        }
+
+        let location = match expression {
+            MemberAccessExpressionSyntax access => access.Name.GetLocation()
+            _ => expression.GetLocation()
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, location, preferredName))
+    }
+
+    private static func PreferredAlternative(name: string) -> string? =>
+        match name {
+            "First" => "FirstOrError"
+            "FirstOrDefault" => "FirstOrNone"
+            "Single" => "SingleOrError"
+            "SingleOrDefault" => "SingleOrNone"
+            "Last" => "LastOrError"
+            "LastOrDefault" => "LastOrNone"
+            "ElementAt" => "ElementAtOrError"
+            "ElementAtOrDefault" => "ElementAtOrNone"
+            _ => null
+        }
+}

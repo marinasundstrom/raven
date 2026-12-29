@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the LINQ preference analyzer (2026-12-29)
+
+Ported RAV9014 and replaced the fixed lookup table with corresponding
+C# switch and Raven match expressions. Both implementations check the
+resolved method name and containing type before computing a namespace
+metadata name. Conditional receiver bindings remain outside the rule.
+
+The self-built .NET 11 compiler at `8ad3f560b` compiled the new analyzer
+alongside the seven subsequent analyzer files. The component passed
+ILVerify. Twelve new .NET cases cover all eight suggestions, exact name
+spans, an unrelated LINQ method, unrelated same-name calls and unresolved
+calls. All 7,918 C# cases matched the Raven run, which also passed 64
+Raven-only cases. The three existing C# verifier tests passed before
+and after the change.
+
 ## Qualify analyzer execution in the self-built compiler (2026-12-29)
 
 The previous Raven-built compiler compiled all 2,882 Raven inputs at
