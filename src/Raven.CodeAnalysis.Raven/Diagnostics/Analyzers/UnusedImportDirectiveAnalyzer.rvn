@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class UnusedImportDirectiveAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9031"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Import directive is unused",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Import directive '{0}' is unused within this scope.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Hidden)
+
+    override val SupportedDiagnostics: ImmutableArray<DiagnosticDescriptor> => [Descriptor]
+
+    override func Initialize(context: AnalysisContext) {
+        context.EnableConcurrentExecution()
+        context.RegisterSyntaxTreeAction(AnalyzeSyntaxTree)
+    }
+
+    private static func AnalyzeSyntaxTree(context: SyntaxTreeAnalysisContext) {
+        let root = context.SyntaxTree.GetRoot(context.CancellationToken)
+        if context.SyntaxTree.GetDiagnostics(context.CancellationToken).Any(func(d) => d.Severity == DiagnosticSeverity.Error) {
+            return
+        }
+
+        let model = context.Compilation.GetSemanticModel(context.SyntaxTree)
+        AnalyzeImportScope(context, model, root, root.Imports)
+        for declaration in root.DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>() {
+            AnalyzeImportScope(context, model, declaration, declaration.Imports)
+        }
+    }
+
+    private static func AnalyzeImportScope(context: SyntaxTreeAnalysisContext, model: SemanticModel,
+        scope: SyntaxNode, imports: SyntaxList<ImportDirectiveSyntax>) {
+        var usage: ScopeUsageFacts? = null
+        let token = context.CancellationToken
+        for directive in imports {
+            token.ThrowIfCancellationRequested()
+            let wildcard: QualifiedNameSyntax = directive.Name else {
+                continue
+            }
+            if wildcard.Right is not WildcardNameSyntax {
+                continue
+            }
+
+            let name = wildcard.Left.ToString()
+            if !NamespaceImportFacts.Exists(context.Compilation, name) {
+                continue
+            }
+
+            let facts = usage ?? CollectScopeUsageFacts(model, scope, token)
+            usage = facts
+            if !facts.Uses(context.Compilation, name) {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, wildcard.GetLocation(), name))
+            }
+        }
+    }
+
+    private static func CollectScopeUsageFacts(model: SemanticModel, scope: SyntaxNode, token: CancellationToken) -> ScopeUsageFacts {
+        let usage = ScopeUsageFacts()
+        for node in scope.DescendantNodes() {
+            token.ThrowIfCancellationRequested()
+            try {
+                if node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } call {
+                    if model.GetSymbolInfo(call, token).Symbol is MethodSymbol { IsExtensionMethod: true } method &&
+                        model.GetSymbolInfo(access.Expression, token).Symbol is not TypeSymbol {
+                        usage.AddSymbol(method)
+                    }
+                    continue
+                }
+
+                let name: SimpleNameSyntax = node else {
+                    continue
+                }
+                if !IsReferenceCandidate(name) {
+                    continue
+                }
+                let symbol = model.GetSymbolInfo(name, token).Symbol
+                // A namespace function can bind its qualifier to the synthesized container.
+                if symbol is null or NamespaceSymbol or SynthesizedNamespaceMembersClassSymbol {
+                    usage.SyntaxNames.Add(name.Identifier.ValueText)
+                    continue
+                }
+
+                if name.Parent is QualifiedNameSyntax {
+                    usage.SyntaxNames.Add(name.Identifier.ValueText)
+                }
+                if let resolved: Symbol = symbol {
+                    usage.AddSymbol(resolved)
+                }
+            } catch (NotSupportedException) {
+                // Incomplete expressions may not have a supported symbol query.
+            }
+        }
+        return usage
+    }
+
+    private static func IsReferenceCandidate(name: SimpleNameSyntax) -> bool {
+        // Descendant traversal can return a different wrapper for the same child.
+        if name.Parent is QualifiedNameSyntax qualified && qualified.Left.Span.Start != name.Span.Start ||
+            name.Parent is MemberAccessExpressionSyntax access && access.Expression.Span.Start != name.Span.Start {
+            return false
+        }
+
+        var current = name.Parent
+        while let parent: SyntaxNode = current {
+            if parent is ImportDirectiveSyntax or AliasDirectiveSyntax {
+                return false
+            }
+            if let declaration: BaseNamespaceDeclarationSyntax = parent {
+                return name.Span.Start >= declaration.Name.Span.End
+            }
+            current = parent.Parent
+        }
+        return true
+    }
+
+    private class ScopeUsageFacts {
+        val SyntaxNames: HashSet<string> { get; } = HashSet<string>(StringComparer.Ordinal)
+
+        private readonly field _namespaces: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+        func AddSymbol(symbol: Symbol) {
+            let ns = symbol.UnderlyingSymbol.ContainingNamespace
+            if ns?.ToMetadataName() is string { Length: > 0 } name {
+                _namespaces.Add(name)
+            }
+        }
+
+        func Uses(compilation: Compilation, importName: string) -> bool {
+            if _namespaces.Contains(importName) {
+                return true
+            }
+            for name in _namespaces {
+                if name.Length > importName.Length && name[importName.Length] == '.' &&
+                    name.StartsWith(importName, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+
+            for name in SyntaxNames {
+                if NamespaceImportFacts.Exists(compilation, importName + "." + name) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+}

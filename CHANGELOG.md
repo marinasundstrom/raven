@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `RAV9031` for namespace imports used by extension calls and for
+  unused imports of namespaces defined in other source files.
+
 - Fixed unused local and parameter diagnostics for indexed writes and
   compound assignments. Lambda locals are now reported once, and reading
   a shadowing declaration leaves the outer declaration eligible for a warning.

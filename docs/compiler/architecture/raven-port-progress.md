@@ -17,6 +17,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port unused namespace imports (2026-12-29)
+
+RAV9031 incorrectly flagged extension calls such as `xs.Count()` and
+skipped unused source namespaces before their symbols had been created.
+The compiler now checks the source declaration index on a namespace
+lookup miss. Both analyzers check bound extension calls, distinguish
+qualified namespace calls from imported ones and use source positions
+when traversal returns distinct wrappers for the same child.
+
+Each scope now collects references in one traversal, starting only when
+it has a resolved wildcard import. The 19 new cases include nested
+source namespaces, extension methods, qualified static calls, sibling
+scopes and syntax errors. All eight existing C# cases stayed green.
+The compiler self-built at `8ad3f560b` compiled the .NET 11 component
+and ILVerify passed. All 8,032 C# cases matched the Raven run, plus
+64 Raven-specific cases. This slice follows the `6bfaa20f4` snapshot.
+
 ## Port unused local and parameter analysis (2026-12-29)
 
 Ported the shared usage walker and all three analyzer entry points. Six

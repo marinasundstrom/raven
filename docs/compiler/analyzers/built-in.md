@@ -34,6 +34,13 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+The unused import check (`RAV9031`) considers wildcard namespace imports
+in the compilation unit and each namespace. Calls through an extension
+receiver count as uses of its declaring namespace. For example, on .NET
+`items.Count()` can depend on `import System.Linq.*` while the fully
+qualified call `System.Linq.Enumerable.Count(items)` does not. Imports
+of namespaces declared in other source files are also checked.
+
 Unused local and parameter checks (`RAV9027` and `RAV9030`) count the
 receiver and index in `items[index] = value` as reads. A compound assignment
 such as `count += 1` reads the previous value. A plain assignment to

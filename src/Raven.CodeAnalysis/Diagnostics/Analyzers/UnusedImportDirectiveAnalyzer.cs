@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -28,220 +29,123 @@ public sealed class UnusedImportDirectiveAnalyzer : DiagnosticAnalyzer
 
     private static void AnalyzeSyntaxTree(SyntaxTreeAnalysisContext context)
     {
-        var root = context.SyntaxTree.GetRoot(context.CancellationToken);
-        if (root is not CompilationUnitSyntax compilationUnit)
+        var compilationUnit = context.SyntaxTree.GetRoot(context.CancellationToken);
+        if (context.SyntaxTree.GetDiagnostics(context.CancellationToken).Any(static d => d.Severity == DiagnosticSeverity.Error))
             return;
 
-        var semanticModel = context.Compilation.GetSemanticModel(context.SyntaxTree);
-        if (HasBlockingSyntaxDiagnostics(context.SyntaxTree, context.CancellationToken))
-            return;
-
-        AnalyzeImportScope(context, semanticModel, compilationUnit, compilationUnit.Imports);
-
-        foreach (var namespaceDeclaration in compilationUnit.DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>())
-            AnalyzeImportScope(context, semanticModel, namespaceDeclaration, namespaceDeclaration.Imports);
+        var model = context.Compilation.GetSemanticModel(context.SyntaxTree);
+        AnalyzeImportScope(context, model, compilationUnit, compilationUnit.Imports);
+        foreach (var declaration in compilationUnit.DescendantNodes().OfType<BaseNamespaceDeclarationSyntax>())
+            AnalyzeImportScope(context, model, declaration, declaration.Imports);
     }
 
-    private static void AnalyzeImportScope(
-        SyntaxTreeAnalysisContext context,
-        SemanticModel semanticModel,
-        SyntaxNode scope,
-        IEnumerable<ImportDirectiveSyntax> imports)
+    private static void AnalyzeImportScope(SyntaxTreeAnalysisContext context, SemanticModel model,
+        SyntaxNode scope, SyntaxList<ImportDirectiveSyntax> imports)
     {
-        var wildcardImports = imports
-            .Select(import => new
-            {
-                Import = import,
-                HasNamespace = TryGetWildcardNamespaceImport(context.Compilation, import, out _, out var importName),
-                ImportName = importName
-            })
-            .Where(static item => item.HasNamespace)
-            .ToArray();
-
-        if (wildcardImports.Length == 0)
-            return;
-
-        var usageFacts = CollectScopeUsageFacts(context.Compilation, semanticModel, scope, context.CancellationToken);
-
-        foreach (var import in wildcardImports)
+        ScopeUsageFacts? usage = null;
+        var token = context.CancellationToken;
+        foreach (var directive in imports)
         {
-            context.CancellationToken.ThrowIfCancellationRequested();
-
-            if (IsNamespaceUsedInScope(context.Compilation, usageFacts, import.ImportName))
+            token.ThrowIfCancellationRequested();
+            if (directive.Name is not QualifiedNameSyntax { Right: WildcardNameSyntax } wildcard)
                 continue;
 
-            context.ReportDiagnostic(Diagnostic.Create(Descriptor, import.Import.Name.GetLocation(), import.ImportName));
+            var name = wildcard.Left.ToString();
+            if (!NamespaceImportFacts.Exists(context.Compilation, name))
+                continue;
+
+            usage ??= CollectScopeUsageFacts(model, scope, token);
+            if (!usage.Uses(context.Compilation, name))
+                context.ReportDiagnostic(Diagnostic.Create(Descriptor, wildcard.GetLocation(), name));
         }
     }
 
-    private static bool HasBlockingSyntaxDiagnostics(
-        SyntaxTree syntaxTree,
-        CancellationToken cancellationToken)
-        => syntaxTree.GetDiagnostics(cancellationToken)
-            .Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
-
-    private static bool TryGetWildcardNamespaceImport(
-        Compilation compilation,
-        ImportDirectiveSyntax import,
-        out NamespaceSymbol importedNamespace,
-        out string importName)
+    private static ScopeUsageFacts CollectScopeUsageFacts(SemanticModel model, SyntaxNode scope, CancellationToken token)
     {
-        importedNamespace = null!;
-        importName = string.Empty;
-
-        if (import.Name is not QualifiedNameSyntax { Left: var namespaceName, Right: WildcardNameSyntax })
-            return false;
-
-        importName = namespaceName.ToString();
-        var resolved = compilation.SymbolLookup.GetNamespace(importName);
-        if (resolved is null)
-            return false;
-
-        importedNamespace = resolved;
-        return true;
-    }
-
-    private static ScopeUsageFacts CollectScopeUsageFacts(
-        Compilation compilation,
-        SemanticModel semanticModel,
-        SyntaxNode scope,
-        CancellationToken cancellationToken)
-    {
-        var syntaxReferenceNames = new HashSet<string>(StringComparer.Ordinal);
-        var referencedNamespaceNames = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var qualifiedName in scope.DescendantNodes().OfType<QualifiedNameSyntax>())
+        var usage = new ScopeUsageFacts();
+        foreach (var node in scope.DescendantNodes())
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (qualifiedName.GetAncestor<ImportDirectiveSyntax>() is not null ||
-                qualifiedName.GetAncestor<AliasDirectiveSyntax>() is not null ||
-                qualifiedName.GetAncestor<BaseNamespaceDeclarationSyntax>() is { } namespaceDeclaration &&
-                namespaceDeclaration.Name.DescendantNodesAndSelf().Contains(qualifiedName, ReferenceEqualityComparer.Instance))
-                continue;
-
-            if (GetLeftmostSimpleName(qualifiedName) is { } leftmost)
-                syntaxReferenceNames.Add(leftmost.Identifier.ValueText);
-        }
-
-        foreach (var name in scope.DescendantNodes().OfType<SimpleNameSyntax>())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (!IsReferenceCandidate(name))
-                continue;
-
-            Symbol? symbol;
+            token.ThrowIfCancellationRequested();
             try
             {
-                symbol = semanticModel.GetSymbolInfo(name, cancellationToken).Symbol;
+                if (node is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } call)
+                {
+                    if (model.GetSymbolInfo(call, token).Symbol is MethodSymbol { IsExtensionMethod: true } method &&
+                        model.GetSymbolInfo(access.Expression, token).Symbol is not TypeSymbol)
+                        usage.AddSymbol(method);
+                    continue;
+                }
+
+                if (node is not SimpleNameSyntax name || !IsReferenceCandidate(name))
+                    continue;
+
+                var symbol = model.GetSymbolInfo(name, token).Symbol;
+                // A namespace function can bind its qualifier to the synthesized container.
+                if (symbol is null or NamespaceSymbol or SynthesizedNamespaceMembersClassSymbol)
+                {
+                    usage.SyntaxNames.Add(name.Identifier.ValueText);
+                    continue;
+                }
+
+                if (name.Parent is QualifiedNameSyntax)
+                    usage.SyntaxNames.Add(name.Identifier.ValueText);
+                usage.AddSymbol(symbol);
             }
             catch (NotSupportedException)
             {
-                continue;
+                // Incomplete expressions may not have a supported symbol query.
             }
-
-            if (symbol is null)
-            {
-                syntaxReferenceNames.Add(name.Identifier.ValueText);
-
-                continue;
-            }
-
-            AddReferencedNamespaceNames(symbol, referencedNamespaceNames);
-
-            if (IsQualifiedNameLeftmost(name))
-                syntaxReferenceNames.Add(name.Identifier.ValueText);
         }
-
-        return new ScopeUsageFacts(syntaxReferenceNames, referencedNamespaceNames);
-    }
-
-    private static bool IsNamespaceUsedInScope(
-        Compilation compilation,
-        ScopeUsageFacts usageFacts,
-        string importName)
-    {
-        foreach (var name in usageFacts.SyntaxReferenceNames)
-        {
-            if (ReferencesImportedNamespaceBySyntax(compilation, name, importName))
-                return true;
-        }
-
-        foreach (var namespaceName in usageFacts.ReferencedNamespaceNames)
-        {
-            if (ReferencesImportedNamespace(namespaceName, importName))
-                return true;
-        }
-
-        return false;
+        return usage;
     }
 
     private static bool IsReferenceCandidate(SimpleNameSyntax name)
     {
-        if (name.GetAncestor<ImportDirectiveSyntax>() is not null ||
-            name.GetAncestor<AliasDirectiveSyntax>() is not null ||
-            name.GetAncestor<BaseNamespaceDeclarationSyntax>() is { } namespaceDeclaration &&
-            namespaceDeclaration.Name.DescendantNodesAndSelf().Contains(name, ReferenceEqualityComparer.Instance))
+        // Descendant traversal can return a different wrapper for the same child.
+        if (name.Parent is QualifiedNameSyntax qualified && qualified.Left.Span.Start != name.Span.Start ||
+            name.Parent is MemberAccessExpressionSyntax access && access.Expression.Span.Start != name.Span.Start)
             return false;
 
-        if (name.Parent is QualifiedNameSyntax qualifiedName)
-            return ReferenceEquals(qualifiedName.Left, name);
-
-        if (name.Parent is MemberAccessExpressionSyntax memberAccess)
-            return ReferenceEquals(memberAccess.Expression, name);
-
+        for (var parent = name.Parent; parent is not null; parent = parent.Parent)
+        {
+            if (parent is ImportDirectiveSyntax or AliasDirectiveSyntax)
+                return false;
+            if (parent is BaseNamespaceDeclarationSyntax declaration)
+                return name.Span.Start >= declaration.Name.Span.End;
+        }
         return true;
     }
 
-    private static SimpleNameSyntax? GetLeftmostSimpleName(NameSyntax name)
-        => name switch
-        {
-            SimpleNameSyntax simpleName => simpleName,
-            QualifiedNameSyntax qualifiedName => GetLeftmostSimpleName(qualifiedName.Left),
-            _ => null
-        };
-
-    private static bool IsQualifiedNameLeftmost(SimpleNameSyntax name)
-        => name.Parent is QualifiedNameSyntax qualifiedName &&
-           ReferenceEquals(qualifiedName.Left, name);
-
-    private static bool ReferencesImportedNamespaceBySyntax(Compilation compilation, string name, string importedNamespaceName)
-        => compilation.SymbolLookup.GetNamespace(importedNamespaceName + "." + name) is not null;
-
-    private static void AddReferencedNamespaceNames(Symbol symbol, HashSet<string> referencedNamespaceNames)
+    private sealed class ScopeUsageFacts
     {
-        symbol = symbol.UnderlyingSymbol;
+        public HashSet<string> SyntaxNames { get; } = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _namespaces = new(StringComparer.Ordinal);
 
-        if (symbol is NamespaceSymbol namespaceSymbol)
+        public void AddSymbol(Symbol symbol)
         {
-            var namespaceName = namespaceSymbol.ToMetadataName();
-            if (!string.IsNullOrEmpty(namespaceName))
-                referencedNamespaceNames.Add(namespaceName);
-            return;
+            var ns = symbol.UnderlyingSymbol.ContainingNamespace;
+            if (ns?.ToMetadataName() is { Length: > 0 } name)
+                _namespaces.Add(name);
         }
 
-        var containingNamespaceName = symbol.ContainingNamespace?.ToMetadataName();
-        if (!string.IsNullOrEmpty(containingNamespaceName))
-            referencedNamespaceNames.Add(containingNamespaceName);
-    }
+        public bool Uses(Compilation compilation, string importName)
+        {
+            if (_namespaces.Contains(importName))
+                return true;
 
-    private static bool ReferencesImportedNamespace(string namespaceName, string importedNamespaceName)
-    {
-        if (string.IsNullOrEmpty(namespaceName))
+            foreach (var name in _namespaces)
+            {
+                if (name.Length > importName.Length && name[importName.Length] == '.' &&
+                    name.StartsWith(importName, StringComparison.Ordinal))
+                    return true;
+            }
+
+            foreach (var name in SyntaxNames)
+            {
+                if (NamespaceImportFacts.Exists(compilation, importName + "." + name))
+                    return true;
+            }
             return false;
-
-        return string.Equals(namespaceName, importedNamespaceName, StringComparison.Ordinal) ||
-               IsNestedNamespaceName(namespaceName, importedNamespaceName);
+        }
     }
-
-    private static bool IsNestedNamespaceName(string namespaceName, string ancestorName)
-        => namespaceName.Length > ancestorName.Length &&
-           namespaceName.StartsWith(ancestorName, StringComparison.Ordinal) &&
-           namespaceName[ancestorName.Length] == '.';
-
-    private sealed record ScopeUsageFacts(
-        HashSet<string> SyntaxReferenceNames,
-        HashSet<string> ReferencedNamespaceNames);
-
 }
