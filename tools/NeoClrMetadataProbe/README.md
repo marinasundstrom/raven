@@ -48,7 +48,10 @@ matching neoCLR executable, the empty System seed from neoCLR's
 `ImportedConversions.dll` must return 42. The consumer imports a marked
 extension container from SourceCore, converts Quantity implicitly to int
 and explicitly to bool, and uses both results. The probe also verifies the
-selected method owner and conversion kind before emitting the consumer. The setup and
+selected method owner and conversion kind before emitting the consumer.
+The same consumer exercises unary negation on `Storage` and addition with
+`Storage` on the right. The probe checks that both operators import as
+static extension members with `Storage` as the lookup receiver. The setup and
 interpreter/JIT/AOT ownership are described in neoCLR's
 `docs/validation/native-core-removal/validate-source-core-storage.py`.
 `RecordCopy.dll` must return 42: it copies a derived record through a base-typed

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed neoCLR emission and import of static extension operators with
+  a matching receiver operand, including receivers on the right of a
+  binary operator.
+
 - Reused string overload candidates during fallback binding and removed
   recursion when looking up constants under nested conversions.
 

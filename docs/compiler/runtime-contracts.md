@@ -836,7 +836,10 @@ For a static user-defined operator, receiver lookup uses the extension
 declaration or metadata provider before considering the first parameter.
 This keeps both operands available for overload resolution. Conversion
 operators and ordinary extension methods retain their receiver rules.
-This is shared symbol logic and requires no new runtime encoding.
+The shared lookup uses the metadata provider's receiver contract.
+The [neoCLR provider](neoclr-cli-bridge.md#native-extension-operator-receivers-2026-12-29)
+reads the marked operand on imported operators. The .NET representation
+is unchanged.
 
 ## Compound operator binding and initializer execution (2026-12-15)
 

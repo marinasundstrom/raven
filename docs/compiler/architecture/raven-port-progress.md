@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve extension operator receivers in neoCLR images (2026-12-29)
+
+The .NET extension operator case passed, but the native emitter rejected
+the operator declaration. Accepting the declaration alone left a separate
+consumer unable to bind unary negation. The native provider now
+[preserves the receiver operand](../neoclr-cli-bridge.md#native-extension-operator-receivers-2026-12-29).
+The shared C# and Raven binders already consult the provider's receiver
+contract. The native backend is still implemented in C#.
+
+With the C# reference, hybrid and rebuilt hybrid, a local extension over
+an explicitly constructed class printed `value=42, twice=84`. The updated
+source-core probe checked the imported symbols, and both
+`ImportedConversions` and `Consumer` returned 42 on the interpreter and
+JIT. These source-core checks used the debug runtime with enum origin
+support, the empty System seed and the emitted Object root. The older SDK
+runtime rejected the source core's enum metadata. In a separate adjacent
+check, `RecordCopy` returned 42 on the interpreter. The debug JIT rejected
+its value type on both the original and updated C# runs. Ordinary class
+primary constructors remain a native emitter gap.
+
 ## Port operator, checked expression and interpolation binding (2026-12-29)
 
 Six Raven partials connect unary and binary expressions, checked contexts,

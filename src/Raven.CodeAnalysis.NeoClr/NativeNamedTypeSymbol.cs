@@ -10,7 +10,7 @@ namespace Raven.CodeAnalysis.NeoClr;
 
 // Native declarations retain their own generic parameter scopes.
 // Keep unsupported categories at the reader boundary rather than manufacturing members.
-internal partial class NativeNamedTypeSymbol : SymbolBase, NamedTypeSymbol, IArrayTypeProvider, IImportedAssociatedType, IImportedSelfConstraint, IImportedNominalCallable
+internal partial class NativeNamedTypeSymbol : SymbolBase, NamedTypeSymbol, IArrayTypeProvider, IImportedAssociatedType, IImportedSelfConstraint, IImportedNominalCallable, IExtensionTypeInfo, IExtensionReceiverResolver
 {
     public override Raven.CodeAnalysis.Documentation.DocumentationComment? GetDocumentationComment() => NativeDocumentation.Get(this);
     private readonly Compilation compilation;
@@ -106,6 +106,7 @@ internal partial class NativeNamedTypeSymbol : SymbolBase, NamedTypeSymbol, IArr
         var properties = view.GetProperties().Select(property => new NativePropertySymbol(property, this)).ToArray();
         // Index only marked owners. Resolving signatures here would require the
         // full module type table, which is still being populated.
+        HasExtensionOperators = IsExtensionContainer && methods.Any(static method => method.ExtensionReceiverIndex is not null);
         HasExtensionConversions = IsExtensionContainer && methods.Any(static method =>
             method.IsStatic && method.Name is "op_Implicit" or "op_Explicit");
         extensionMembers = new(() => BuildExtensionMembers(methods));
@@ -157,6 +158,15 @@ internal partial class NativeNamedTypeSymbol : SymbolBase, NamedTypeSymbol, IArr
     internal void AddNestedType(NamedTypeSymbol type) => members = members.Add(type);
     internal bool IsExtensionContainer => isExtensionContainer;
     internal bool HasExtensionConversions { get; }
+    private bool HasExtensionOperators { get; }
+    bool IExtensionTypeInfo.HasMemberLevelExtensions => HasExtensionOperators;
+    TypeSymbol? IExtensionTypeInfo.ExtensionReceiverType => null;
+    TypeSymbol? IExtensionReceiverResolver.GetExtensionReceiverType(PropertySymbol property) => null;
+    TypeSymbol? IExtensionReceiverResolver.GetExtensionReceiverType(MethodSymbol method) =>
+        method.OriginalDefinition is NativeMethodSymbol { ExtensionReceiverIndex: int position }
+            ? method.Parameters[position].Type
+            : null;
+
     private bool ReadExtensionContainer()
     {
         var markers = view.GetCustomAttributes().Where(a =>

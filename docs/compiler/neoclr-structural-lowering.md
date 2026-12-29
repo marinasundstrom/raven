@@ -436,11 +436,13 @@ getter adds no record component. The [record operator fixture](../../test/fixtur
 checks unary negation, addition, a getter and interpolated output on the
 interpreter and JIT.
 
-The native emitter currently rejects primary constructors on ordinary
-classes and operator declarations in extensions with NEOMETA001. These
-are emitter limitations. The shared binder accepts those forms. An
-ordinary class with an explicit constructor and operators declared on
-the class passes the same arithmetic check.
+The native emitter accepts implemented static operators in extensions
+when an operand matches the declared receiver. The
+[receiver marker](neoclr-cli-bridge.md#native-extension-operator-receivers-2026-12-29)
+preserves lookup across assembly boundaries. The native emitter still
+rejects ordinary class primary constructors with NEOMETA001. This is
+an emitter limitation. A class with an explicit constructor passes
+the arithmetic check with either declared or extension operators.
 
 For a generic call with a unique associated type binding, diagnostic RAV0481
 names the type required by the receiver and the type supplied by the caller.

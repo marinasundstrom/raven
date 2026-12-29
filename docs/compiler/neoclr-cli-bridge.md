@@ -25562,6 +25562,32 @@ The source-core probe's RecordCopy image checks derived initializer values
 1 and 2, base initializer value 3, exactly three side effects, constructor
 delegation and derived record copying. It returned 42 in the neoCLR interpreter.
 
+## Native extension operator receivers (2026-12-29)
+
+An extension operator is static. Its operands stay in declaration order
+even when the second operand supplies the type used for lookup.
+`Int32Emitter` keeps the native extension container marker and emits an
+internal, parameterless `System.Runtime.CompilerServices.RavenExtensionReceiverAttribute`
+on the first operand whose type matches the declared receiver. Equal
+operand types need only one marker. The emitter reports NEOMETA001 when
+no operand matches. This encoding covers implemented static operators
+without declaration attributes. It does not change .NET emission.
+
+`NativeMethodSymbol` reads the position on static operators in marked
+containers. It rejects duplicate markers and marker arguments.
+`NativeNamedTypeSymbol` exposes the corresponding parameter type through
+`IExtensionReceiverResolver` on the requested method. No parameter is
+removed. A method without a receiver marker cannot establish static
+extension membership from its first parameter alone. Native metadata
+with a dedicated extension receiver reference could replace this
+compiler marker and represent receivers independent of the operands.
+
+The [source-core probe](../../tools/NeoClrMetadataProbe/README.md)
+imports unary negation and addition on `Storage` from a separate image.
+It checks both receivers, including `int + Storage`. The consumer
+returned 42 on the neoCLR interpreter and JIT. Generic extension
+operators and AOT have not been qualified.
+
 ## Imported extension conversions (2026-12-15)
 
 The native emitter uses a container-level `ExtensionAttribute` and static

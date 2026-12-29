@@ -64,6 +64,10 @@ internal static class NativeSourceCoreChecks
                 static func explicit(value: Quantity) -> bool => true
             }
             public struct Storage { val Value: int = 0 }
+            public extension StorageOperators for Storage {
+                static func +(left: int, right: Storage) -> int => left + right.Value + 1
+                static func -(value: Storage) -> int => value.Value - 1
+            }
             public record struct GenericKey<T>(Value: int)
             public struct RuntimeTypeHandle {}
             public struct Void {}
@@ -268,9 +272,15 @@ internal static class NativeSourceCoreChecks
         }
 
         var conversions = Compilation.Create("ImportedConversions", [SyntaxTree.ParseText("""
+            import System.*
+
             func Main() -> int {
                 let quantity = System.Quantity()
                 let result: int = quantity
+                let storage = Storage()
+                if -storage != -1 || 41 + storage != result {
+                    return -2
+                }
                 if (bool)quantity { return result }
                 return -1
             }
@@ -282,6 +292,14 @@ internal static class NativeSourceCoreChecks
             if (!conversion.IsUserDefined || conversion.IsImplicit != (target == SpecialType.System_Int32) ||
                 conversion.MethodSymbol?.ContainingType?.Name != "QuantityConversions")
                 throw new Exception($"Missing native extension conversion from Quantity to {target}.");
+        }
+        var storage = conversions.GetTypeByMetadataName("System.Storage")!;
+        var operators = conversions.GetTypeByMetadataName("System.StorageOperators")!;
+        foreach (var operatorName in new[] { "op_Addition", "op_UnaryNegation" })
+        {
+            var method = operators.GetMembers(operatorName).OfType<MethodSymbol>().Single();
+            if (!method.IsStaticExtensionMember || !SymbolEqualityComparer.Default.Equals(method.GetExtensionReceiverType(), storage))
+                throw new Exception($"Missing native extension receiver for {operatorName}.");
         }
         using var conversionImage = new MemoryStream();
         var conversionResult = conversions.Emit(conversionImage, null, new EmitOptions().WithBackend(new NeoClrEmissionBackend(

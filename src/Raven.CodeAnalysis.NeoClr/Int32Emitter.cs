@@ -130,6 +130,14 @@ internal static class Int32Emitter
                             plans.Add(GetPlan(conversionMethod));
                             continue;
                         }
+                        if (extensionMember is OperatorDeclarationSyntax op && (op.Body is not null || op.ExpressionBody is not null) &&
+                            op.AttributeLists.Count == 0 &&
+                            op.Modifiers.All(m => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword or SyntaxKind.StaticKeyword) &&
+                            model.GetDeclaredSymbol(op) is MethodSymbol { IsStatic: true, MethodKind: MethodKind.UserDefinedOperator } operatorMethod)
+                        {
+                            plans.Add(GetPlan(operatorMethod));
+                            continue;
+                        }
                         if (extensionMember is IndexerDeclarationSyntax extensionIndexer &&
                             extensionIndexer.AttributeLists.Count == 0 &&
                             model.GetDeclaredSymbol(extensionIndexer) is PropertySymbol { IsExtensionProperty: true, IsIndexer: true } indexer)
@@ -1595,8 +1603,12 @@ internal static class Int32Emitter
             EmitAttributes(symbol, definition.Definition.CustomAttributes);
         foreach (var (symbol, definition) in attributeProperties)
             EmitAttributes(symbol, definition.CustomAttributes);
+        MetadataMethod? receiverMarker = null;
         foreach (var (symbol, definition) in definedMethods.Concat(interfaceMethods))
         {
+            if (symbol.MethodKind == MethodKind.UserDefinedOperator &&
+                symbol.ContainingType is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
+                MarkExtensionReceiver(symbol, definition);
             if (!foreignImports.ContainsKey(symbol))
                 EmitAttributes(symbol, definition.Definition.ReturnCustomAttributes, symbol.GetReturnTypeAttributes());
             EmitAttributes(symbol, definition.Definition.CustomAttributes);
@@ -1629,6 +1641,25 @@ internal static class Int32Emitter
                 method.Definition.GetParameterCustomAttributes(position).Add(new CustomAttributeDefinition(Import(constructor), []));
             }
             method.SetParameterArray(position);
+        }
+
+        void MarkExtensionReceiver(MethodSymbol symbol, MetadataMethod method)
+        {
+            // A binary operator can extend its second operand. Both stay in the signature.
+            var receiver = symbol.GetExtensionReceiverType();
+            var position = 0;
+            while (position < symbol.Parameters.Length && !SymbolEqualityComparer.Default.Equals(symbol.Parameters[position].Type, receiver))
+                position++;
+            if (position == symbol.Parameters.Length)
+                throw new UnsupportedInputException("extension operators require an operand matching the declared receiver",
+                    symbol.Locations.FirstOrDefault() ?? Location.None);
+            if (receiverMarker is null)
+            {
+                receiverMarker = assembly.AddClass("System.Runtime.CompilerServices", NativeMethodSymbol.ExtensionReceiverMarker, TypeVisibility.Internal)
+                    .AddConstructor(new MethodSignature(PrimitiveType.Void, []));
+                receiverMarker.GetILGenerator().Return();
+            }
+            method.Definition.GetParameterCustomAttributes(position).Add(new(receiverMarker.Definition, []));
         }
 
         bool IsFlagsAttribute(AttributeData attribute) => attribute is

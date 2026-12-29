@@ -274,6 +274,8 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
     private readonly Compilation compilation;
     private readonly NeoCLR.Metadata.Experimental.Introspection.MethodInfo view;
     internal uint NativeMetadataToken => view.MetadataToken;
+    internal const string ExtensionReceiverMarker = "RavenExtensionReceiverAttribute";
+    internal int? ExtensionReceiverIndex { get; }
     internal bool HasExplicitInterfaceMappings
     {
         get
@@ -329,6 +331,20 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
         returnAttributes = new(() => module.MapAttributes(view.GetReturnCustomAttributes()));
         declaredFunctionType = new(() => view.FunctionType is FunctionTypeInfo ? null : module.MapView(view.FunctionType));
         returnType = new(() => DeclaredFunctionType is { } operand ? new FunctionReturnTypeSymbolImplementation(operand, compilation.GetSpecialType(SpecialType.System_Unit)) : MethodKind == MethodKind.Constructor ? compilation.GetSpecialType(SpecialType.System_Void) : module.MapAnnotatedView(view.ReturnType, view.ReturnNullableAnnotation));
+        if (owner is NativeNamedTypeSymbol { IsExtensionContainer: true } && IsStatic && MethodKind == MethodKind.UserDefinedOperator)
+        {
+            foreach (var parameter in view.GetParameters())
+            {
+                foreach (var marker in parameter.GetCustomAttributes())
+                {
+                    if (marker.Namespace != "System.Runtime.CompilerServices" || marker.Name != ExtensionReceiverMarker)
+                        continue;
+                    if (ExtensionReceiverIndex is not null || marker.GetArguments().Count != 0)
+                        throw new InvalidDataException("invalid native extension operator receiver marker");
+                    ExtensionReceiverIndex = parameter.Position;
+                }
+            }
+        }
         parameters = new(() => DeclaredFunctionType is not null ? [] : [.. view.GetParameters().Select(p => (ParameterSymbol)new NativeParameterSymbol(p.Position, p.Name, module.MapAnnotatedView(p.ParameterType, p.NullableAnnotation), this,
             p.PassingMode switch
             {
