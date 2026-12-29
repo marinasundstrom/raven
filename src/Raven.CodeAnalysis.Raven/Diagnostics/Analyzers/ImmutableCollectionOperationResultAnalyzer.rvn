@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class ImmutableCollectionOperationResultAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9026"
+
+    private static readonly field ImmutableCollectionTypeNames: HashSet<string> = [
+        "ImmutableArray",
+        "ImmutableList",
+        "ImmutableDictionary",
+        "ImmutableHashSet",
+        "ImmutableQueue",
+        "ImmutableSortedDictionary",
+        "ImmutableSortedSet",
+        "ImmutableStack",
+        "IImmutableDictionary",
+        "IImmutableList",
+        "IImmutableQueue",
+        "IImmutableSet",
+        "IImmutableStack"
+    ]
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Immutable collection result is ignored",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Result of immutable collection operation '{0}' is ignored. Assign or return the new collection instance.",
+        category: "Immutability",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterOperationAction(AnalyzeExpressionStatement, OperationKind.ExpressionStatement)
+
+    private static func AnalyzeExpressionStatement(context: OperationAnalysisContext) {
+        let statement: ExpressionStatementOperation = context.Operation else {
+            return
+        }
+        let syntax: ExpressionStatementSyntax = statement.Syntax else {
+            return
+        }
+        let invocation: InvocationOperation = statement.Operation else {
+            return
+        }
+        let method = invocation.TargetMethod
+        if !IsImmutableCollectionType(method.ReturnType) || !HasImmutableCollectionReceiver(method) ||
+            UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(syntax, context.SemanticModel) {
+            return
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, invocation.Syntax.GetLocation(), method.Name))
+    }
+
+    private static func HasImmutableCollectionReceiver(method: MethodSymbol) -> bool {
+        if !method.IsStatic {
+            return IsImmutableCollectionType(method.ContainingType)
+        }
+
+        return method.IsExtensionMethod && method.Parameters.Length > 0 &&
+            IsImmutableCollectionType(method.Parameters[0].Type)
+    }
+
+    private static func IsImmutableCollectionType(type: TypeSymbol?) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        let definition = (named.OriginalDefinition as NamedTypeSymbol) ?? named
+        return ImmutableCollectionTypeNames.Contains(definition.Name) &&
+            definition.ContainingNamespace?.ToMetadataName() == "System.Collections.Immutable"
+    }
+}

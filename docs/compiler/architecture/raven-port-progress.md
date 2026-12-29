@@ -17,6 +17,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port unused results, ignored tasks and immutable collection operations (2026-12-29)
+
+Ported RAV9034, RAV9038 and RAV9026. Both implementations classify the
+trailing statement once, unwrap conversions once per operation and avoid
+namespace formatting for unrelated collection names. Task detection checks
+the invocation shape before walking base types and handles a missing
+original definition. An async lambda exposed an initial translation error.
+The analyzer must use the async method's result type instead of treating
+its task-valued delegate return as the consumed expression.
+
+The .NET 11 runs matched 7,869 shared cases and passed 64 additional Raven
+cases. After adding nested Result and Optional coverage, all 36 focused
+cases passed on both versions. All 59 existing C# workspace tests matched
+baseline. ILVerify passed for the Raven component. The separate whole-library
+build at 8ad3f560b predates this slice.
+
 ## Port inferred return annotation suggestions (2026-12-29)
 
 Ported RAV9001 for methods and function statements. Both implementations

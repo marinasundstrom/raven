@@ -1,0 +1,246 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9034"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Expression result is not used",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "Expression result is not used; assign it to '_' to discard it explicitly.",
+        category: "Usage",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override val SupportedDiagnostics: ImmutableArray<DiagnosticDescriptor> => [Descriptor]
+
+    override func Initialize(context: AnalysisContext) {
+        context.RegisterOperationAction(AnalyzeExpressionStatement, OperationKind.ExpressionStatement)
+        context.RegisterSyntaxNodeAction(AnalyzeUnwrapStatement, SyntaxKind.SuppressNullableWarningExpression)
+    }
+
+    private static func AnalyzeUnwrapStatement(context: SyntaxNodeAnalysisContext) {
+        let unwrap = (PostfixOperatorExpressionSyntax)context.Node
+        var expression: SyntaxNode = unwrap
+        while let parent: ParenthesizedExpressionSyntax = expression.Parent {
+            expression = parent
+        }
+
+        let statement: ExpressionStatementSyntax = expression.Parent else {
+            return
+        }
+        let tail = ClassifyTail(statement, context.SemanticModel, false)
+        if tail == Tail.Returned {
+            return
+        }
+        let carrier: NamedTypeSymbol = context.SemanticModel.GetTypeInfo(unwrap.Expression).Type else {
+            return
+        }
+        if !HasHandlingObligation(carrier) {
+            return
+        }
+
+        let success = carrier.TypeArguments[0]
+        if HasHandlingObligation(success) || (ReturnsValue(success) && tail == Tail.Unit) {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptor, expression.GetLocation()))
+        }
+    }
+
+    private static func AnalyzeExpressionStatement(context: OperationAnalysisContext) {
+        let statement: ExpressionStatementOperation = context.Operation else {
+            return
+        }
+        let syntax: ExpressionStatementSyntax = statement.Syntax else {
+            return
+        }
+        let operation: Operation = statement.Operation else {
+            return
+        }
+        let value = Unwrap(operation)
+        if value.Kind is OperationKind.TypeExpression or OperationKind.NamespaceExpression or OperationKind.Invalid {
+            return
+        }
+        let type = operation.Type
+        if !ReturnsValue(type) {
+            return
+        }
+
+        let tail = ClassifyTail(syntax, context.SemanticModel, false)
+        if tail == Tail.Returned {
+            return
+        }
+        if tail != Tail.Unit && !HasHandlingObligation(type) && !IsValueFormingExpression(value) &&
+            !(context.Compilation.Options.ReturnedValueHandlingMode == ReturnedValueHandlingMode.Full &&
+                IsUnhandledMemberResult(value)) {
+            return
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(Descriptor, operation.Syntax.GetLocation()))
+    }
+
+    private static func HasHandlingObligation(type: TypeSymbol?) -> bool =>
+        type is NamedTypeSymbol { ContainingType: null } named &&
+        ((named.Name == "Result" && named.Arity == 2) ||
+            (named.Name == OptionalFacts.TypeName && named.Arity == 1)) &&
+        named.ContainingNamespace?.ToMetadataName() == "System"
+
+    private static func IsValueFormingExpression(operation: Operation) -> bool {
+        // Propagation has already tested the carrier and may exit the function.
+        if operation.Syntax is PropagateExpressionSyntax {
+            return false
+        }
+        return operation is LiteralOperation or LocalReferenceOperation or VariableReferenceOperation or
+            ParameterReferenceOperation or UnaryOperation or BinaryOperation or TupleOperation
+    }
+
+    private static func IsUnhandledMemberResult(operation: Operation) -> bool =>
+        match operation {
+            InvocationOperation or PropertyReferenceOperation or FieldReferenceOperation or MemberReferenceOperation => true
+            ConditionalAccessOperation { WhenNotNull: Operation result } => IsUnhandledMemberResult(Unwrap(result))
+            AwaitOperation { Operation: Operation awaited } => IsUnhandledMemberResult(Unwrap(awaited))
+            _ => false
+        }
+
+    private static func Unwrap(operation: Operation) -> Operation {
+        var current = operation
+        loop {
+            match current {
+                ParenthesizedOperation { Operand: Operation operand } => current = operand
+                ConversionOperation { Operand: Operation operand } => current = operand
+                _ => return current
+            }
+        }
+    }
+
+    private enum Tail {
+        None,
+        Returned,
+        Unit,
+    }
+
+    internal static func IsImplicitValueReturnTarget(
+        expressionStatement: ExpressionStatementSyntax,
+        semanticModel: SemanticModel,
+        useAsyncResultType: bool = false
+    ) -> bool => ClassifyTail(expressionStatement, semanticModel, useAsyncResultType) == Tail.Returned
+
+    private static func ClassifyTail(
+        statement: ExpressionStatementSyntax,
+        model: SemanticModel,
+        useAsyncResultType: bool
+    ) -> Tail {
+        let block: SyntaxNode = statement.Parent else {
+            return Tail.None
+        }
+        let statements: SyntaxList<StatementSyntax> = match block {
+            BlockStatementSyntax body => body.Statements
+            BlockSyntax expression => expression.Statements
+            _ => return Tail.None
+        }
+        if statements.Count == 0 || !SameLocation(statements[^1], statement) {
+            return Tail.None
+        }
+        if block is BlockSyntax branch && IsBranchValueConsumed(branch, model, useAsyncResultType) {
+            return Tail.Returned
+        }
+
+        let owner = match block.Parent {
+            ArrowExpressionClauseSyntax arrow => arrow.Parent
+            _ => block.Parent
+        }
+        return ClassifyCallable(owner, model, useAsyncResultType)
+    }
+
+    private static func ClassifyCallable(owner: SyntaxNode?, model: SemanticModel, useAsyncResultType: bool) -> Tail {
+        let declaration: SyntaxNode = owner else {
+            return Tail.None
+        }
+        let declared: Symbol? = if useAsyncResultType || declaration is BaseMethodDeclarationSyntax or
+            FunctionStatementSyntax or PropertyDeclarationSyntax or IndexerDeclarationSyntax {
+            model.GetDeclaredSymbol(declaration)
+        } else {
+            null
+        }
+        // Async lambdas also have a method symbol. Their delegate returns the task itself.
+        if useAsyncResultType && declared is MethodSymbol { IsAsync: true } asyncMethod {
+            return ClassifyType(AsyncReturnTypeUtilities.ExtractAsyncResultType(model.Compilation, asyncMethod.ReturnType))
+        }
+
+        let type: TypeSymbol? = match declaration {
+            PropertyDeclarationSyntax or IndexerDeclarationSyntax => {
+                return if ReturnsValue((declared as PropertySymbol)?.Type) {
+                    Tail.Returned
+                } else {
+                    Tail.None
+                }
+            }
+            BaseMethodDeclarationSyntax or FunctionStatementSyntax => (declared as MethodSymbol)?.ReturnType
+            AccessorDeclarationSyntax accessor => GetAccessorReturnType(accessor, model)
+            FunctionExpressionSyntax lambda => GetLambdaReturnType(lambda, model)
+            _ => null
+        }
+        return ClassifyType(type)
+    }
+
+    private static func ClassifyType(type: TypeSymbol?) -> Tail {
+        if ReturnsValue(type) {
+            return Tail.Returned
+        }
+        if type?.SpecialType is SpecialType.System_Unit or SpecialType.System_Void {
+            return Tail.Unit
+        }
+        return Tail.None
+    }
+
+    private static func SameLocation(left: SyntaxNode, right: SyntaxNode) -> bool =>
+        left.SyntaxTree == right.SyntaxTree && left.Span == right.Span
+
+    private static func IsBranchValueConsumed(block: BlockSyntax, model: SemanticModel, useAsyncResultType: bool) -> bool {
+        var current: SyntaxNode = block
+        loop {
+            match current.Parent {
+                IfExpressionSyntax conditional when SameLocation(conditional.Expression, current) => current = conditional
+                IfPatternExpressionSyntax conditional when SameLocation(conditional.Expression, current) => current = conditional
+                ElseExpressionClauseSyntax { Parent: IfExpressionSyntax conditional } clause
+                    when SameLocation(clause.Expression, current) => current = conditional
+                ElseExpressionClauseSyntax { Parent: IfPatternExpressionSyntax conditional } clause
+                    when SameLocation(clause.Expression, current) => current = conditional
+                MatchArmSyntax { Parent: MatchExpressionSyntax selection } arm
+                    when SameLocation(arm.Expression, current) => current = selection
+                MatchArmSyntax { Parent: PostfixMatchExpressionSyntax selection } arm
+                    when SameLocation(arm.Expression, current) => current = selection
+                ParenthesizedExpressionSyntax parent when SameLocation(parent.Expression, current) => current = parent
+                ExpressionStatementSyntax statement => return IsImplicitValueReturnTarget(statement, model, useAsyncResultType)
+                ArrowExpressionClauseSyntax arrow => return ClassifyCallable(arrow.Parent, model, useAsyncResultType) == Tail.Returned
+                FunctionExpressionSyntax lambda => return ClassifyCallable(lambda, model, useAsyncResultType) == Tail.Returned
+                null or BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax => return false
+                _ => return true
+            }
+        }
+    }
+
+    private static func GetAccessorReturnType(accessor: AccessorDeclarationSyntax, model: SemanticModel) -> TypeSymbol? {
+        if accessor.Keyword.Text != "get" {
+            return model.Compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        let property: PropertyDeclarationSyntax = accessor.Parent?.Parent else {
+            return null
+        }
+        return (model.GetDeclaredSymbol(property) as PropertySymbol)?.Type
+    }
+
+    private static func GetLambdaReturnType(lambda: FunctionExpressionSyntax, model: SemanticModel) -> TypeSymbol? {
+        let info = model.GetTypeInfo(lambda)
+        let delegateType = (info.ConvertedType as NamedTypeSymbol) ?? (info.Type as NamedTypeSymbol)
+        return delegateType?.GetDelegateInvokeMethod()?.ReturnType
+    }
+
+    private static func ReturnsValue(type: TypeSymbol?) -> bool =>
+        type is TypeSymbol { SpecialType: not SpecialType.System_Unit and not SpecialType.System_Void, TypeKind: not TypeKind.Error }
+}

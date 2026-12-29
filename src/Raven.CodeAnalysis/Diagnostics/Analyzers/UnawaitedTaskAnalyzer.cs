@@ -31,8 +31,8 @@ public sealed class UnawaitedTaskAnalyzer : DiagnosticAnalyzer
                 Syntax: ExpressionStatementSyntax statement,
                 Operation: { } operation
             } ||
-            !IsTaskType(operation.Type) ||
             !IsInvocation(operation) ||
+            !IsTaskType(operation.Type) ||
             UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(
                 statement, context.SemanticModel, useAsyncResultType: true))
         {
@@ -66,7 +66,7 @@ public sealed class UnawaitedTaskAnalyzer : DiagnosticAnalyzer
 
         for (var current = type as NamedTypeSymbol; current is not null; current = current.BaseType)
         {
-            if (current.OriginalDefinition.SpecialType is
+            if (current.OriginalDefinition?.SpecialType is
                 SpecialType.System_Threading_Tasks_Task or SpecialType.System_Threading_Tasks_Task_T)
             {
                 return true;

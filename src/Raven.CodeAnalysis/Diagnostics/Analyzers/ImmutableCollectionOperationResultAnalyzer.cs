@@ -51,15 +51,9 @@ public sealed class ImmutableCollectionOperationResultAnalyzer : DiagnosticAnaly
             return;
         }
 
-        if (UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(expressionStatement, context.SemanticModel))
-            return;
-
         var method = invocationOperation.TargetMethod;
-
-        if (!IsImmutableCollectionType(method.ReturnType))
-            return;
-
-        if (!HasImmutableCollectionReceiver(method))
+        if (!IsImmutableCollectionType(method.ReturnType) || !HasImmutableCollectionReceiver(method) ||
+            UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(expressionStatement, context.SemanticModel))
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptor, invocationOperation.Syntax.GetLocation(), method.Name));
@@ -81,9 +75,8 @@ public sealed class ImmutableCollectionOperationResultAnalyzer : DiagnosticAnaly
             return false;
 
         var definition = namedType.OriginalDefinition as NamedTypeSymbol ?? namedType;
-        var ns = definition.ContainingNamespace?.ToMetadataName();
-        return string.Equals(ns, "System.Collections.Immutable", StringComparison.Ordinal) &&
-               ImmutableCollectionTypeNames.Contains(definition.Name);
+        return ImmutableCollectionTypeNames.Contains(definition.Name) &&
+               definition.ContainingNamespace?.ToMetadataName() == "System.Collections.Immutable";
     }
 
 }

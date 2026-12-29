@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Operations;
 using Raven.CodeAnalysis.Symbols;
@@ -35,15 +34,18 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
         while (expression.Parent is ParenthesizedExpressionSyntax parent)
             expression = parent;
 
-        if (expression.Parent is not ExpressionStatementSyntax statement ||
-            IsImplicitValueReturnTarget(statement, context.SemanticModel) ||
+        if (expression.Parent is not ExpressionStatementSyntax statement)
+            return;
+
+        var tail = ClassifyTail(statement, context.SemanticModel, false);
+        if (tail == Tail.Returned ||
             context.SemanticModel.GetTypeInfo(unwrap.Expression).Type is not NamedTypeSymbol carrier ||
             !HasHandlingObligation(carrier))
             return;
 
         var success = carrier.TypeArguments[0];
         if (HasHandlingObligation(success) ||
-            (ReturnsValue(success) && IsTrailingValueInUnitCallable(statement, context.SemanticModel)))
+            (ReturnsValue(success) && tail == Tail.Unit))
             context.ReportDiagnostic(Diagnostic.Create(Descriptor, expression.GetLocation()));
     }
 
@@ -58,27 +60,22 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        if (Unwrap(operation).Kind is OperationKind.TypeExpression or OperationKind.NamespaceExpression or OperationKind.Invalid)
+        var value = Unwrap(operation);
+        if (value.Kind is OperationKind.TypeExpression or OperationKind.NamespaceExpression or OperationKind.Invalid)
             return;
 
-        if (IsImplicitValueReturnTarget(expressionStatement, context.SemanticModel))
+        var type = operation.Type;
+        if (!ReturnsValue(type))
             return;
 
-        if (!ReturnsValue(operation.Type))
+        var tail = ClassifyTail(expressionStatement, context.SemanticModel, false);
+        if (tail == Tail.Returned)
             return;
 
-        var isTrailingValueInUnitCallable =
-            IsTrailingValueInUnitCallable(expressionStatement, context.SemanticModel);
-        var isFullReturnedValueHandling =
-            context.Compilation.Options.ReturnedValueHandlingMode == ReturnedValueHandlingMode.Full;
-
-        if (!isTrailingValueInUnitCallable &&
-            !HasHandlingObligation(operation.Type) &&
-            !IsValueFormingExpression(operation) &&
-            !(isFullReturnedValueHandling && IsUnhandledMemberResult(operation)))
-        {
+        if (tail != Tail.Unit && !HasHandlingObligation(type) && !IsValueFormingExpression(value) &&
+            !(context.Compilation.Options.ReturnedValueHandlingMode == ReturnedValueHandlingMode.Full &&
+              IsUnhandledMemberResult(value)))
             return;
-        }
 
         context.ReportDiagnostic(Diagnostic.Create(Descriptor, operation.Syntax.GetLocation()));
     }
@@ -91,8 +88,6 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
 
     private static bool IsValueFormingExpression(Operation operation)
     {
-        operation = Unwrap(operation);
-
         // Propagation has already tested the carrier and may exit the function.
         // The extracted type and the surrounding tail determine any remaining obligation.
         if (operation.Syntax is PropagateExpressionSyntax)
@@ -113,8 +108,6 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
 
     private static bool IsUnhandledMemberResult(Operation operation)
     {
-        operation = Unwrap(operation);
-
         return operation switch
         {
             InvocationOperation => true,
@@ -122,9 +115,9 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
             FieldReferenceOperation => true,
             MemberReferenceOperation => true,
             ConditionalAccessOperation { WhenNotNull: { } whenNotNull } =>
-                IsUnhandledMemberResult(whenNotNull),
+                IsUnhandledMemberResult(Unwrap(whenNotNull)),
             AwaitOperation { Operation: { } awaitedOperation } =>
-                IsUnhandledMemberResult(awaitedOperation),
+                IsUnhandledMemberResult(Unwrap(awaitedOperation)),
             _ => false,
         };
     }
@@ -149,113 +142,67 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    private enum Tail { None, Returned, Unit }
+
     internal static bool IsImplicitValueReturnTarget(
         ExpressionStatementSyntax expressionStatement,
         SemanticModel semanticModel,
         bool useAsyncResultType = false)
+        => ClassifyTail(expressionStatement, semanticModel, useAsyncResultType) == Tail.Returned;
+
+    private static Tail ClassifyTail(ExpressionStatementSyntax statement, SemanticModel model, bool useAsyncResultType)
     {
-        SyntaxNode? blockNode = expressionStatement.Parent;
-        SyntaxList<StatementSyntax> statements;
-
-        switch (blockNode)
+        var block = statement.Parent;
+        var statements = block switch
         {
-            case BlockStatementSyntax blockStatement:
-                statements = blockStatement.Statements;
-                break;
-            case BlockSyntax blockExpression:
-                statements = blockExpression.Statements;
-                break;
-            default:
-                return false;
-        }
+            BlockStatementSyntax body => body.Statements,
+            BlockSyntax expression => expression.Statements,
+            _ => default,
+        };
+        if (statements.Count == 0 || !SameLocation(statements[^1], statement))
+            return Tail.None;
 
-        if (statements.Count == 0)
-            return false;
+        if (block is BlockSyntax branch && IsBranchValueConsumed(branch, model, useAsyncResultType))
+            return Tail.Returned;
 
-        var trailingStatement = statements[^1];
-        if (trailingStatement.SyntaxTree != expressionStatement.SyntaxTree ||
-            trailingStatement.Span != expressionStatement.Span)
-        {
-            return false;
-        }
-
-        if (blockNode is BlockSyntax branchBlock &&
-            IsBranchValueConsumed(branchBlock, semanticModel, useAsyncResultType))
-        {
-            return true;
-        }
-
-        return CallableReturnsValue(GetCallableOwner(blockNode), semanticModel, useAsyncResultType);
+        var owner = block?.Parent is ArrowExpressionClauseSyntax arrow ? arrow.Parent : block?.Parent;
+        return ClassifyCallable(owner, model, useAsyncResultType);
     }
 
-    private static bool CallableReturnsValue(SyntaxNode? owner, SemanticModel semanticModel, bool useAsyncResultType)
+    private static Tail ClassifyCallable(SyntaxNode? owner, SemanticModel model, bool useAsyncResultType)
     {
-        if (useAsyncResultType && owner is not null &&
-            semanticModel.GetDeclaredSymbol(owner) is MethodSymbol { IsAsync: true } asyncMethod)
-        {
-            return ReturnsValue(AsyncReturnTypeUtilities.ExtractAsyncResultType(
-                semanticModel.Compilation, asyncMethod.ReturnType));
-        }
+        if (owner is null)
+            return Tail.None;
+
+        var declared = useAsyncResultType || owner is BaseMethodDeclarationSyntax or FunctionStatementSyntax
+            or PropertyDeclarationSyntax or IndexerDeclarationSyntax
+            ? model.GetDeclaredSymbol(owner) : null;
+
+        // Async lambdas also have a method symbol. Their delegate returns the task itself.
+        if (useAsyncResultType && declared is MethodSymbol { IsAsync: true } asyncMethod)
+            return ClassifyType(AsyncReturnTypeUtilities.ExtractAsyncResultType(model.Compilation, asyncMethod.ReturnType));
 
         return owner switch
         {
-            PropertyDeclarationSyntax property => ReturnsValue((semanticModel.GetDeclaredSymbol(property) as PropertySymbol)?.Type),
-            IndexerDeclarationSyntax indexer => ReturnsValue((semanticModel.GetDeclaredSymbol(indexer) as PropertySymbol)?.Type),
-            BaseMethodDeclarationSyntax method => ReturnsValue(semanticModel.GetDeclaredSymbol(method) as MethodSymbol),
-            FunctionStatementSyntax function => ReturnsValue(semanticModel.GetDeclaredSymbol(function) as MethodSymbol),
-            AccessorDeclarationSyntax accessor => AccessorReturnsValue(accessor, semanticModel),
-            FunctionExpressionSyntax functionExpression => LambdaReturnsValue(functionExpression, semanticModel),
-            _ => false,
+            PropertyDeclarationSyntax or IndexerDeclarationSyntax =>
+                ReturnsValue((declared as PropertySymbol)?.Type) ? Tail.Returned : Tail.None,
+            BaseMethodDeclarationSyntax or FunctionStatementSyntax => ClassifyType((declared as MethodSymbol)?.ReturnType),
+            AccessorDeclarationSyntax accessor => ClassifyType(GetAccessorReturnType(accessor, model)),
+            FunctionExpressionSyntax lambda => ClassifyType(GetLambdaReturnType(lambda, model)),
+            _ => Tail.None,
         };
     }
 
-    private static bool IsTrailingValueInUnitCallable(
-        ExpressionStatementSyntax expressionStatement,
-        SemanticModel semanticModel)
+    private static Tail ClassifyType(TypeSymbol? type)
     {
-        if (!TryGetTrailingBlock(expressionStatement, out var blockNode))
-            return false;
+        if (ReturnsValue(type))
+            return Tail.Returned;
 
-        TypeSymbol? returnType = GetCallableOwner(blockNode) switch
-        {
-            BaseMethodDeclarationSyntax method =>
-                (semanticModel.GetDeclaredSymbol(method) as MethodSymbol)?.ReturnType,
-            FunctionStatementSyntax function =>
-                (semanticModel.GetDeclaredSymbol(function) as MethodSymbol)?.ReturnType,
-            AccessorDeclarationSyntax accessor =>
-                GetAccessorReturnType(accessor, semanticModel),
-            FunctionExpressionSyntax functionExpression =>
-                GetLambdaReturnType(functionExpression, semanticModel),
-            _ => null,
-        };
-
-        return returnType?.SpecialType is SpecialType.System_Unit or SpecialType.System_Void;
+        return type?.SpecialType is SpecialType.System_Unit or SpecialType.System_Void ? Tail.Unit : Tail.None;
     }
 
-    private static SyntaxNode? GetCallableOwner(SyntaxNode blockNode)
-        => blockNode.Parent is ArrowExpressionClauseSyntax arrowExpression
-            ? arrowExpression.Parent
-            : blockNode.Parent;
-
-    private static bool TryGetTrailingBlock(
-        ExpressionStatementSyntax expressionStatement,
-        [NotNullWhen(true)] out SyntaxNode? blockNode)
-    {
-        blockNode = expressionStatement.Parent;
-        var statements = blockNode switch
-        {
-            BlockStatementSyntax blockStatement => blockStatement.Statements,
-            BlockSyntax blockExpression => blockExpression.Statements,
-            _ => default,
-        };
-
-        if (statements.Count == 0)
-            return false;
-
-        var trailingStatement = statements[^1];
-        return trailingStatement.SyntaxTree == expressionStatement.SyntaxTree &&
-               trailingStatement.Span == expressionStatement.Span;
-    }
+    private static bool SameLocation(SyntaxNode left, SyntaxNode right)
+        => left.SyntaxTree == right.SyntaxTree && left.Span == right.Span;
 
     private static bool IsBranchValueConsumed(BlockSyntax blockExpression, SemanticModel semanticModel, bool useAsyncResultType)
     {
@@ -266,44 +213,37 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
             switch (current.Parent)
             {
                 case IfExpressionSyntax ifExpression
-                    when ifExpression.Expression.SyntaxTree == current.SyntaxTree &&
-                         ifExpression.Expression.Span == current.Span:
+                    when SameLocation(ifExpression.Expression, current):
                     current = ifExpression;
                     continue;
 
                 case IfPatternExpressionSyntax ifPatternExpression
-                    when ifPatternExpression.Expression.SyntaxTree == current.SyntaxTree &&
-                         ifPatternExpression.Expression.Span == current.Span:
+                    when SameLocation(ifPatternExpression.Expression, current):
                     current = ifPatternExpression;
                     continue;
 
                 case ElseExpressionClauseSyntax { Parent: IfExpressionSyntax ifExpression } elseClause
-                    when elseClause.Expression.SyntaxTree == current.SyntaxTree &&
-                         elseClause.Expression.Span == current.Span:
+                    when SameLocation(elseClause.Expression, current):
                     current = ifExpression;
                     continue;
 
                 case ElseExpressionClauseSyntax { Parent: IfPatternExpressionSyntax ifPatternExpression } elseClause
-                    when elseClause.Expression.SyntaxTree == current.SyntaxTree &&
-                         elseClause.Expression.Span == current.Span:
+                    when SameLocation(elseClause.Expression, current):
                     current = ifPatternExpression;
                     continue;
 
                 case MatchArmSyntax { Parent: MatchExpressionSyntax matchExpression } matchArm
-                    when matchArm.Expression.SyntaxTree == current.SyntaxTree &&
-                         matchArm.Expression.Span == current.Span:
+                    when SameLocation(matchArm.Expression, current):
                     current = matchExpression;
                     continue;
 
                 case MatchArmSyntax { Parent: PostfixMatchExpressionSyntax matchExpression } matchArm
-                    when matchArm.Expression.SyntaxTree == current.SyntaxTree &&
-                         matchArm.Expression.Span == current.Span:
+                    when SameLocation(matchArm.Expression, current):
                     current = matchExpression;
                     continue;
 
                 case ParenthesizedExpressionSyntax parenthesized
-                    when parenthesized.Expression.SyntaxTree == current.SyntaxTree &&
-                         parenthesized.Expression.Span == current.Span:
+                    when SameLocation(parenthesized.Expression, current):
                     current = parenthesized;
                     continue;
 
@@ -311,10 +251,10 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
                     return IsImplicitValueReturnTarget(statement, semanticModel, useAsyncResultType);
 
                 case ArrowExpressionClauseSyntax arrow:
-                    return CallableReturnsValue(arrow.Parent, semanticModel, useAsyncResultType);
+                    return ClassifyCallable(arrow.Parent, semanticModel, useAsyncResultType) == Tail.Returned;
 
                 case FunctionExpressionSyntax lambda:
-                    return CallableReturnsValue(lambda, semanticModel, useAsyncResultType);
+                    return ClassifyCallable(lambda, semanticModel, useAsyncResultType) == Tail.Returned;
 
                 default:
                     return current.Parent is not null
@@ -325,16 +265,6 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
                         and not ArrowExpressionClauseSyntax;
             }
         }
-    }
-
-    private static bool AccessorReturnsValue(AccessorDeclarationSyntax accessor, SemanticModel semanticModel)
-    {
-        if (accessor.Keyword.Text != "get")
-            return false;
-
-        return accessor.Parent?.Parent is PropertyDeclarationSyntax property &&
-               semanticModel.GetDeclaredSymbol(property) is PropertySymbol propertySymbol &&
-               ReturnsValue(propertySymbol.Type);
     }
 
     private static TypeSymbol? GetAccessorReturnType(
@@ -350,9 +280,6 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
             : null;
     }
 
-    private static bool LambdaReturnsValue(FunctionExpressionSyntax functionExpression, SemanticModel semanticModel)
-        => ReturnsValue(GetLambdaReturnType(functionExpression, semanticModel));
-
     private static TypeSymbol? GetLambdaReturnType(
         FunctionExpressionSyntax functionExpression,
         SemanticModel semanticModel)
@@ -361,9 +288,6 @@ public sealed class UnusedExpressionResultAnalyzer : DiagnosticAnalyzer
         var delegateType = typeInfo.ConvertedType as NamedTypeSymbol ?? typeInfo.Type as NamedTypeSymbol;
         return delegateType?.GetDelegateInvokeMethod()?.ReturnType;
     }
-
-    private static bool ReturnsValue(MethodSymbol? method)
-        => ReturnsValue(method?.ReturnType);
 
     private static bool ReturnsValue(TypeSymbol? type)
         => type is not null &&
