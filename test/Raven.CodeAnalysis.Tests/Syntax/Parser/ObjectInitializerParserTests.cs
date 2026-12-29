@@ -8,6 +8,21 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 
 public class ObjectInitializerParserTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData(" // separate block\n")]
+    public void BlockOnNextLineIsNotAnInvocationInitializer(string separator)
+    {
+        var tree = SyntaxTree.ParseText("Push(item)" + separator + "{ current = next }");
+        Assert.Empty(tree.GetDiagnostics());
+        var root = tree.GetRoot();
+        var call = Assert.Single(root.DescendantNodes().OfType<InvocationExpressionSyntax>());
+        Assert.Null(call.Initializer);
+        Assert.Single(root.DescendantNodes().OfType<BlockStatementSyntax>());
+    }
+
     [Fact]
     public void ObjectInitializer_OmittedArgumentList_ParsesOnTypeName()
     {

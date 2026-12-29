@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a parser bug that could discard a standalone block after a call.
+  An object initializer must open on the same line as the argument list.
+
 - Fixed false errors in document diagnostics for inherited interface
   properties, methods and conversions across source files.
 

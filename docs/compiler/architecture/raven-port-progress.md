@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Respect line breaks after invocations (2026-12-29)
+
+The 509801c97 seed compiled all 2,869 inputs and emitted a .NET library in
+1,885 seconds. Both identity checks passed. Direct tests stalled in
+ConstructedNamedTypeSymbol.ToFullyQualifiedMetadataName. Stopped the run
+after 2,483 passes and five failures in regressions added since the build.
+Two stack samples and a reduced loop showed a block after Stack.Push
+had been consumed as an initializer, discarding the update to current.
+
+Both parsers now honor the existing grammar after explicit argument lists.
+The LF, CRLF and comment regressions failed before the fix. The C# seed and
+Raven parser hybrid each passed seven initializer cases, 206 adjacent cases
+and the same 7,724 parity cases. Both verified and ran the reduced loop,
+returning 1. The refreshed C# parity project including the initializer
+fixture passed 7,736 cases. Whole Raven parity remains a separate check.
+
 ## Demand-driven interface inheritance across documents (2026-12-29)
 
 The unchanged NullableConversion source also failed its isolated document

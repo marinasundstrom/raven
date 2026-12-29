@@ -8791,6 +8791,14 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### Invocation and block boundaries
+
+Both parsers apply the same newline check to an initializer after an explicit
+argument list as to one after a bare name. In statement position a new line
+after a call ends the invocation. A following block retains its own scope
+and effects. Header contexts still reserve the brace for the body.
+This follows the existing grammar and requires no token or highlighting change.
+
 ### Indexed interface headers in document diagnostics
 
 A document can refer to an interface declared in another syntax tree before

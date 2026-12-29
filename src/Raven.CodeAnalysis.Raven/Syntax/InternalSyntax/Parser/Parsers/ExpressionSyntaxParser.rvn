@@ -1385,13 +1385,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                     return expr
                 }
                 let argumentList = ParseArgumentListSyntax()
-                // An object initializer may immediately follow an invocation: Foo(...) { ... }
-                // But in statement/header contexts (for/if/while conditions), `{` begins the body block,
-                // so we must not consume it as an initializer.
-                var initializer: ObjectInitializerExpressionSyntax? = null
-                if (!_stopOnOpenBrace && PeekToken().IsKind(SyntaxKind.OpenBraceToken)) {
-                    initializer = ParseObjectInitializerExpression()
-                }
+                let initializer = ParseInvocationInitializer()
                 expr = InvocationExpression(expr, argumentList, initializer)
             } else if (token.IsKind(SyntaxKind.DotToken) || token.IsKind(SyntaxKind.ArrowToken)) {
                 if TreatNewlinesAsTokens && HasLeadingNewLine(token) &&
@@ -2872,6 +2866,19 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
             TryConsumeTerminator(out terminatorToken)
         }
         return WithExpressionEntry(expression, terminatorToken)
+    }
+
+    private func ParseInvocationInitializer() -> ObjectInitializerExpressionSyntax? {
+        if _stopOnOpenBrace {
+            return null
+        }
+
+        let next = PeekToken()
+        return if next.IsKind(SyntaxKind.OpenBraceToken) && !HasLeadingNewLine(next) {
+            ParseObjectInitializerExpression()
+        } else {
+            null
+        }
     }
 
     private func ParseObjectInitializerExpression() -> ObjectInitializerExpressionSyntax {

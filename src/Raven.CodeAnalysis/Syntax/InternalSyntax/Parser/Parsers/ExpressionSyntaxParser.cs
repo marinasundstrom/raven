@@ -1690,13 +1690,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
                 var argumentList = ParseArgumentListSyntax();
 
-                // An object initializer may immediately follow an invocation: Foo(...) { ... }
-                // But in statement/header contexts (for/if/while conditions), `{` begins the body block,
-                // so we must not consume it as an initializer.
-                ObjectInitializerExpressionSyntax? initializer = null;
-                if (!_stopOnOpenBrace && PeekToken().IsKind(SyntaxKind.OpenBraceToken))
-                    initializer = ParseObjectInitializerExpression();
-
+                var initializer = ParseInvocationInitializer();
                 expr = InvocationExpression(expr, argumentList, initializer);
             }
             else if (token.IsKind(SyntaxKind.DotToken) || token.IsKind(SyntaxKind.ArrowToken)) // Member Access
@@ -3661,6 +3655,17 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         }
 
         return WithExpressionEntry(expression, terminatorToken);
+    }
+
+    private ObjectInitializerExpressionSyntax? ParseInvocationInitializer()
+    {
+        if (_stopOnOpenBrace)
+            return null;
+
+        var next = PeekToken();
+        return next.IsKind(SyntaxKind.OpenBraceToken) && !HasLeadingNewLine(next)
+            ? ParseObjectInitializerExpression()
+            : null;
     }
 
     private ObjectInitializerExpressionSyntax ParseObjectInitializerExpression()

@@ -70,7 +70,9 @@ let window = Window {
 ```
 
 A bare type followed by braces invokes its parameterless constructor. Braces
-can also follow an explicit constructor call:
+can also follow an explicit constructor call. Put the opening brace on the
+same line as the closing parenthesis. In statement position a brace on the
+next line starts a separate block.
 
 ```raven
 let person = Person("Ada") {
