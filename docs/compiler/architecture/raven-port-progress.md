@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve optional syntax list semantics in both generators (2026-12-29)
+
+The nullable green constraints slot caused two failures. The generated Raven
+property exposed a nullable list to TypeParameterConstraintAnalyzer. The C#
+getter passed the absent slot to a constructor requiring a green list.
+Both generators now expose a default list for an absent slot in both output
+languages. Nullable inputs remain valid. Update treats an omitted list and
+the default value as equivalent, preserving identity on repeated removal.
+
+Both public API tests reproduced ArgumentNullException before the fix.
+On .NET 11 the C# seed and a hybrid using the IL-verified generated Raven
+getter and Update on C# syntax infrastructure passed both cases, the same
+627 adjacent tests and 7,709 parity tests. The build script succeeded with
+documentation generation disabled. Run generator parity after the build,
+as concurrent regeneration can remove inputs during compilation. The
+serial run passed 81 C# and 80 Raven generator cases. Regenerating the
+1,011 Raven files separately produced byte-identical output. Direct source
+checks passed for the analyzer and both layers of the generated type
+parameter node and factory. No native neoCLR execution was involved.
+
 ## Port inclusive syntax ancestor lookup (2026-12-29)
 
 Port both root-namespace GetAncestor overloads needed by SequencePointSource.

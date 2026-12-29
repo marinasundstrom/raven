@@ -68,6 +68,14 @@ node annotation update returns the same node.
 `SyntaxFactory.MissingToken(kind)` is valid. It retains its kind and its
 position in the list even though its width is zero.
 
+## Optional syntax lists
+
+A generated list property exposes an empty list when its optional slot is
+absent. For example, `SyntaxFactory.TypeParameter` without constraints yields
+a node whose `Constraints.Count` is zero. `WithConstraints(null)` removes the
+list and preserves the original node when the slot is already absent.
+The constructor and update methods still accept nullable list arguments.
+
 ## Separated syntax lists
 
 `SeparatedSyntaxList<TNode>.Count` counts nodes. `GetWithSeparators()` enumerates

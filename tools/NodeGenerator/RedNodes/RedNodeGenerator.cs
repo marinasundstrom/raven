@@ -177,6 +177,11 @@ public static class RedNodeGenerator
                         )),
                     ReturnStatement(IdentifierName(redFieldName))
                 );
+                if (isNullable)
+                {
+                    var absent = ParseStatement($"if (Green.GetSlot({slotIndex}) is null) return default;");
+                    getBlock = getBlock.WithStatements(getBlock.Statements.Insert(0, absent));
+                }
             }
             else
             {
@@ -423,23 +428,19 @@ public static class RedNodeGenerator
                 IdentifierName("kind")));
         }
 
-        // Add property parameters and constructor args
-        for (int i = 0; i < node.Slots.Count; i++)
+        finalParams.AddRange(updateParams);
+        ctorArgs.AddRange(updateArgs);
+
+        // An omitted list and its default value expose the same empty red list.
+        for (var i = 0; i < updateArgs.Count; i++)
         {
             var prop = node.Slots[i];
-            var param = updateParams[i];
+            var value = updateArgs[i].Expression;
+            if (prop.IsNullable && IsListType(prop.FullTypeName))
+                value = ParenthesizedExpression(BinaryExpression(SyntaxKind.CoalesceExpression,
+                    value, DefaultExpression(ParseTypeName(MapRedType(prop.FullTypeName, false)))));
 
-            finalParams.Add(param);
-        }
-
-        ctorArgs.AddRange(updateArgs.Select(arg => arg));
-
-        // Property inequality checks
-        if (updateArgs.Count > 0)
-        {
-            conditions.AddRange(updateArgs
-                .Zip(node.Slots, (arg, prop) =>
-                    BinaryExpression(SyntaxKind.NotEqualsExpression, IdentifierName(prop.Name), arg.Expression)));
+            conditions.Add(BinaryExpression(SyntaxKind.NotEqualsExpression, IdentifierName(prop.Name), value));
         }
 
         var condition = conditions.Count == 0

@@ -172,6 +172,10 @@ public static class RedNodeGenerator
                         )),
                     ReturnStatement(IdentifierName(redFieldName))
                 )
+                if isNullable {
+                    let absent = ParseStatement("if (Green.GetSlot(${slotIndex}) is null) return default;")
+                    getBlock = getBlock!.WithStatements(getBlock!.Statements.Insert(0, absent))
+                }
             }
             else
             {
@@ -407,23 +411,19 @@ public static class RedNodeGenerator
                 IdentifierName("kind")))
         }
 
-        // Add property parameters and constructor args
-        for i in 0..node.Slots.Count
-        {
+        finalParams.AddRange(updateParams)
+        ctorArgs.AddRange(updateArgs)
+
+        // An omitted list and its default value expose the same empty red list.
+        for i in 0..updateArgs.Count {
             let prop = node.Slots[i]
-            let param = updateParams[i]
+            var value = updateArgs[i].Expression
+            if prop.IsNullable && IsListType(prop.FullTypeName) {
+                value = ParenthesizedExpression(BinaryExpression(SyntaxKind.CoalesceExpression,
+                    value, DefaultExpression(ParseTypeName(MapRedType(prop.FullTypeName, false)))))
+            }
 
-            finalParams.Add(param)
-        }
-
-        ctorArgs.AddRange(updateArgs.Select(arg => arg))
-
-        // Property inequality checks
-        if (updateArgs.Count > 0)
-        {
-            conditions.AddRange(updateArgs
-                .Zip(node.Slots, (arg, prop) =>
-                    BinaryExpression(SyntaxKind.NotEqualsExpression, IdentifierName(prop.Name), arg.Expression)))
+            conditions.Add(BinaryExpression(SyntaxKind.NotEqualsExpression, IdentifierName(prop.Name), value))
         }
 
         let condition = if conditions.Count == 0 { LiteralExpression(SyntaxKind.FalseLiteralExpression) } else { conditions.Aggregate((a, b) => BinaryExpression(SyntaxKind.LogicalOrExpression, a, b)) }

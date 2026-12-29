@@ -11,6 +11,31 @@ namespace Raven.GeneratorParity.Tests;
 [Trait("Target", "DotNet")]
 public class RedNodeGeneratorTests
 {
+    [Theory]
+    [InlineData("List", "SyntaxList<ExpressionSyntax>")]
+    [InlineData("SeparatedList", "SeparatedSyntaxList<ExpressionSyntax>")]
+    public void OptionalListAcceptsNullAndExposesANonNullableValue(string kind, string listType)
+    {
+        var node = new SyntaxNodeModel
+        {
+            Name = "Container",
+            Inherits = "Node",
+            Slots = [new() { Name = "Items", Type = kind, ElementType = "Expression", IsNullable = true }]
+        };
+
+        var root = RedNodeGenerator.GenerateRedNode(node, []);
+        Assert.Empty(root.GetDiagnostics());
+        var property = Assert.Single(root.DescendantNodes().OfType<PropertyDeclarationSyntax>());
+        Assert.Equal(listType, property.Type.ToString());
+        var withItems = root.DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.Text == "WithItems");
+        Assert.Equal(listType + "?", Assert.Single(withItems.ParameterList.Parameters).Type!.ToString());
+
+        var raven = RavenRedNodeGenerator.GenerateNode(node, []);
+        Assert.Contains($"val Items: {listType} {{", raven);
+        Assert.Contains($"func WithItems(items: {listType}?)", raven);
+        Assert.Contains($"return default({listType})", raven);
+    }
+
     [Fact]
     public void ConcreteNodeExposesSlotsUpdatesAndVisitorDispatch()
     {

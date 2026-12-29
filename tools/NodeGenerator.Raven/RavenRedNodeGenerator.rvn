@@ -37,7 +37,11 @@ public static partial class RavenRedNodeGenerator {
             let greenArguments = string.Join(", ", arguments)
             Line(builder, "    init(${parameters}) : self(InternalSyntax.${name}(${greenArguments}), null, 0) { }")
             let updateArguments = string.Join(", ", Arguments(node, slots))
-            let comparisons = slots.Select(s => s.Name + " != " + Camel(s.Name)).ToList()
+            let comparisons = slots.Select(s => s.Name + " != " + (if s.IsNullable && IsList(s.FullTypeName) {
+                "(${Camel(s.Name)} ?? default(${MapType(s.FullTypeName, false)}))"
+            } else {
+                Camel(s.Name)
+            })).ToList()
             if node.HasExplicitKind {
                 comparisons.Insert(0, "Kind != kind")
             }
@@ -67,7 +71,7 @@ public static partial class RavenRedNodeGenerator {
             Line(builder, "    override func Accept<T>(visitor: SyntaxVisitor<T>) -> T => visitor.Visit${node.Name}(self)")
         }
         for slot in node.Slots.Where(s => node.IsAbstract && s.IsAbstract && !s.IsInherited) {
-            Line(builder, "    abstract val ${slot.Name}: ${MapType(slot.FullTypeName, slot.IsNullable)} { get; }")
+            Line(builder, "    abstract val ${slot.Name}: ${MapType(slot.FullTypeName, slot.IsNullable && !IsList(slot.FullTypeName))} { get; }")
         }
         let nodeCases = List<string>()
         var index = 0
@@ -75,7 +79,7 @@ public static partial class RavenRedNodeGenerator {
         {
             let slot = slots[index]
             let rawType = slot.FullTypeName
-            let type = MapType(rawType, slot.IsNullable)
+            let type = MapType(rawType, slot.IsNullable && !IsList(rawType))
             let requiredType = MapType(rawType, false)
             let propertyModifier = if slot.IsInherited { "override " } else { "" }
             let access = "Green.GetSlot(" + index + ")"
@@ -94,7 +98,7 @@ public static partial class RavenRedNodeGenerator {
                 Line(builder, "    private field ${fieldName}: ${requiredType} = default(${requiredType})")
                 Line(builder, "    ${propertyModifier}val ${slot.Name}: ${type} { get {")
                 if slot.IsNullable {
-                    Line(builder, "        if ${access} is null { return null }")
+                    Line(builder, "        if ${access} is null { return default(${requiredType}) }")
                 }
                 Line(builder, "        if ${fieldName} == default(${requiredType}) { ${fieldName} = ${requiredType}((InternalSyntax.SyntaxList)${access}!, self, ${position}) }")
                 Line(builder, "        return ${fieldName}")
