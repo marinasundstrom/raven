@@ -547,6 +547,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentInfoContractTests.cs" Link="DocumentInfoContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/EditorTests.cs" Link="EditorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionTextTests.cs" Link="Completion/CompletionTextTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionSiteTests.cs" Link="Completion/CompletionSiteTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/ImportCompletionTests.cs" Link="Completion/ImportCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/MacroFragmentCompletionTests.cs" Link="Completion/MacroFragmentCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/MacroInvocationCompletionTests.cs" Link="Completion/MacroInvocationCompletionTests.cs" />

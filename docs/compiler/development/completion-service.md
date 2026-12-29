@@ -33,6 +33,21 @@ names, including a declaration literally named `__import_wildcard`.
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 
+## Caret and fallback behavior
+
+The synchronous and asynchronous APIs use the same keyword fallback when
+semantic setup or completion fails. For example, an editor may submit a
+tree from a newer document snapshot than the compilation. An explicitly
+canceled asynchronous request still propagates cancellation.
+
+The caret determines whether the user is in comment or literal text,
+where fallback offers no items. Lookup may use an earlier token across
+whitespace, but a fallback edit after whitespace inserts at the caret.
+Within an identifier, fallback filters on the prefix up to the caret
+and replaces the whole identifier. The metrics include the failure type
+and time spent attempting the failed stage as well as producing fallback
+items.
+
 ## Macro names and arguments
 
 Completing a freestanding macro name replaces the name and keeps the existing

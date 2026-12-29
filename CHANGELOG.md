@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Async completion now uses the same keyword fallback as synchronous
+  completion when the semantic model is unavailable. Fallback respects the
+  caret and avoids replacing previous identifiers or editing comments and
+  literal text.
+
 - Macro completion preserves the colon when editing a named argument and
   excludes names used by other arguments. Freestanding macro names are now
   offered in type-member and namespace declaration syntax.

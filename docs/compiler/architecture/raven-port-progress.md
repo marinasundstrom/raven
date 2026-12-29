@@ -20,6 +20,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port completion caret and keyword fallback (2026-12-29)
+
+CompletionSite captures the caret and semantic lookup token separately.
+Both implementations inspect trivia without concatenating lists, reuse
+the token when lookup stays at the caret and match the typed prefix when
+replacing an identifier. A fallback after whitespace inserts at the caret.
+Comments and literal text suppress fallback, including when semantic setup
+fails. Availability inside interpolated expressions is covered separately.
+
+Six new public C# service cases originally threw on the asynchronous path
+for a detached syntax tree. The measured path now preserves cancellation,
+reports setup failures and accounts for time spent before fallback. It
+uses timestamp differences instead of allocating stopwatches. No speedup
+has been measured.
+
+The 27 new shared cases and 60 earlier completion cases matched by name
+on .NET 11. The original C# completion suite passed 322 before and 356
+after. The Raven host compiled the 31-input component against the hybrid
+snapshot and IL verification passed. Service integration remains C# only
+pending the ordinary provider port. No whole-library rebuild or native
+neoCLR execution was performed.
+
 ## Port macro name and parameter completion (2026-12-29)
 
 The ordinary provider now lets MacroInvocationCompletion populate its working

@@ -1,14 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.Macros;
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
@@ -24,11 +23,6 @@ public class CompletionService
         bool UsedFallback,
         string? FailureType);
 
-    internal static readonly ImmutableArray<string> BasicKeywords =
-    [
-        "if", "else", "while", "for", "return", "let", "var", "const", "new", "true", "false", "null"
-    ];
-
     /// <summary>
     /// Gets the completion items available at the specified position.
     /// </summary>
@@ -38,88 +32,28 @@ public class CompletionService
     /// <returns>A sequence of completion items applicable at the position.</returns>
     public IEnumerable<CompletionItem> GetCompletions(Compilation compilation, SyntaxTree syntaxTree, int position)
     {
-        // Completion requests typically originate from the caret position which
-        // lies *after* the character that triggered completion.  Because
-        // FindToken looks for the token that contains the provided position and
-        // token spans are end-exclusive, passing the caret position directly
-        // results in the token to the right being returned.  Adjust the search
-        // position to ensure the token to the left of the caret is used.
-        var searchPosition = Math.Max(0, position - 1);
-        var sourceText = syntaxTree.GetText();
-        var content = sourceText.ToString();
-        var isWhitespaceOnlyLinePosition = IsWhitespaceOnlyLinePosition(content, position);
-        while (searchPosition > 0 &&
-               searchPosition < content.Length &&
-               char.IsWhiteSpace(content[searchPosition]))
-            searchPosition--;
-        var token = syntaxTree.GetRoot().FindToken(searchPosition);
+        var site = CompletionSite.Create(syntaxTree, position);
         try
         {
-            var semanticModel = compilation.GetSemanticModel(syntaxTree);
-
-            return GetCompletions(
-                token,
-                semanticModel,
-                position,
-                isWhitespaceOnlyLinePosition,
-                CancellationToken.None);
+            return GetCompletions(site, compilation.GetSemanticModel(syntaxTree), CancellationToken.None);
         }
         catch
         {
-            // Keep completion usable in lightweight/editor scenarios where semantic setup
-            // may fail (for example, missing metadata references).
-            return GetBasicKeywordCompletions(token, position);
+            return site.GetFallback();
         }
     }
 
     public IEnumerable<CompletionItem> GetCompletions(SemanticModel semanticModel, int position)
     {
-        var syntaxTree = semanticModel.SyntaxTree;
-        var searchPosition = Math.Max(0, position - 1);
-        var sourceText = syntaxTree.GetText();
-        var content = sourceText.ToString();
-        var isWhitespaceOnlyLinePosition = IsWhitespaceOnlyLinePosition(content, position);
-        while (searchPosition > 0 &&
-               searchPosition < content.Length &&
-               char.IsWhiteSpace(content[searchPosition]))
-        {
-            searchPosition--;
-        }
-
-        var token = syntaxTree.GetRoot().FindToken(searchPosition);
+        var site = CompletionSite.Create(semanticModel.SyntaxTree, position);
         try
         {
-            return GetCompletions(
-                token,
-                semanticModel,
-                position,
-                isWhitespaceOnlyLinePosition,
-                CancellationToken.None);
+            return GetCompletions(site, semanticModel, CancellationToken.None);
         }
         catch
         {
-            return GetBasicKeywordCompletions(token, position);
+            return site.GetFallback();
         }
-    }
-
-    private static bool IsWhitespaceOnlyLinePosition(string content, int position)
-    {
-        if ((uint)position > (uint)content.Length)
-            return false;
-
-        for (var i = position - 1; i >= 0; i--)
-        {
-            var ch = content[i];
-            if (ch is ' ' or '\t')
-                continue;
-
-            if (ch is '\r' or '\n')
-                return true;
-
-            return false;
-        }
-
-        return true;
     }
 
     /// <summary>
@@ -176,21 +110,14 @@ public class CompletionService
         int position,
         out CompletionComputation completion)
     {
-        var providerStopwatch = System.Diagnostics.Stopwatch.StartNew();
+        var start = Stopwatch.GetTimestamp();
         if (!ImportCompletion.TryGet(compilation, syntaxTree, position, out var items))
         {
-            providerStopwatch.Stop();
             completion = default;
             return false;
         }
 
-        providerStopwatch.Stop();
-        completion = new CompletionComputation(
-            items,
-            SemanticModelMs: 0,
-            ProviderMs: providerStopwatch.Elapsed.TotalMilliseconds,
-            UsedFallback: false,
-            FailureType: null);
+        completion = new CompletionComputation(items, 0, Stopwatch.GetElapsedTime(start).TotalMilliseconds, false, null);
         return true;
     }
 
@@ -204,13 +131,27 @@ public class CompletionService
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var semanticModelMs = 0d;
-        var semanticModelStopwatch = System.Diagnostics.Stopwatch.StartNew();
-        var semanticModel = compilation.GetSemanticModel(syntaxTree);
-        semanticModelStopwatch.Stop();
-        semanticModelMs = semanticModelStopwatch.Elapsed.TotalMilliseconds;
+        var start = Stopwatch.GetTimestamp();
+        SemanticModel model;
+        try
+        {
+            model = compilation.GetSemanticModel(syntaxTree);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var fallbackStart = Stopwatch.GetTimestamp();
+            var items = CompletionSite.Create(syntaxTree, position).GetFallback();
+            return new CompletionComputation(items, elapsed, Stopwatch.GetElapsedTime(fallbackStart).TotalMilliseconds,
+                UsedFallback: true, ex.GetType().Name);
+        }
 
-        return GetCompletionsWithMetrics(semanticModel, position, semanticModelMs, cancellationToken);
+        return GetCompletionsWithMetrics(model, position, cancellationToken, Stopwatch.GetElapsedTime(start).TotalMilliseconds);
     }
 
     internal CompletionComputation GetCompletionsWithMetrics(SemanticModel semanticModel, int position)
@@ -219,45 +160,17 @@ public class CompletionService
     private CompletionComputation GetCompletionsWithMetrics(
         SemanticModel semanticModel,
         int position,
-        CancellationToken cancellationToken)
-        => GetCompletionsWithMetrics(semanticModel, position, semanticModelMs: 0d, cancellationToken);
-
-    private CompletionComputation GetCompletionsWithMetrics(
-        SemanticModel semanticModel,
-        int position,
-        double semanticModelMs,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        double semanticModelMs = 0)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var searchPosition = Math.Max(0, position - 1);
-        var syntaxTree = semanticModel.SyntaxTree;
-        var sourceText = syntaxTree.GetText();
-        var content = sourceText.ToString();
-        var isWhitespaceOnlyLinePosition = IsWhitespaceOnlyLinePosition(content, position);
-        while (searchPosition > 0 &&
-               searchPosition < content.Length &&
-               char.IsWhiteSpace(content[searchPosition]))
-        {
-            searchPosition--;
-        }
-
-        var token = syntaxTree.GetRoot().FindToken(searchPosition);
-        var providerMs = 0d;
-
+        var site = CompletionSite.Create(semanticModel.SyntaxTree, position);
+        var start = Stopwatch.GetTimestamp();
         try
         {
-            var providerStopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var items = GetCompletions(
-                    token,
-                    semanticModel,
-                    position,
-                    isWhitespaceOnlyLinePosition,
-                    cancellationToken)
-                .ToImmutableArray();
-            providerStopwatch.Stop();
-            providerMs = providerStopwatch.Elapsed.TotalMilliseconds;
-
-            return new CompletionComputation(items, semanticModelMs, providerMs, UsedFallback: false, FailureType: null);
+            var items = GetCompletions(site, semanticModel, cancellationToken).ToImmutableArray();
+            return new CompletionComputation(items, semanticModelMs, Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                UsedFallback: false, FailureType: null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -265,23 +178,21 @@ public class CompletionService
         }
         catch (Exception ex)
         {
-            var fallbackStopwatch = System.Diagnostics.Stopwatch.StartNew();
-            var items = GetBasicKeywordCompletions(token, position).ToImmutableArray();
-            fallbackStopwatch.Stop();
-            providerMs += fallbackStopwatch.Elapsed.TotalMilliseconds;
-            return new CompletionComputation(items, semanticModelMs, providerMs, UsedFallback: true, ex.GetType().Name);
+            cancellationToken.ThrowIfCancellationRequested();
+            var items = site.GetFallback();
+            return new CompletionComputation(items, semanticModelMs, Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                UsedFallback: true, ex.GetType().Name);
         }
     }
 
     private static IEnumerable<CompletionItem> GetCompletions(
-        SyntaxToken token,
+        CompletionSite site,
         SemanticModel semanticModel,
-        int position,
-        bool forceInsertionAtCaret,
         CancellationToken cancellationToken)
     {
+        var position = site.Position;
         var hasMacroFragment = MacroFragmentCompletion.TryGetToken(
-            token,
+            site.Token,
             semanticModel,
             position,
             cancellationToken,
@@ -291,13 +202,15 @@ public class CompletionService
             out var fragmentLocals);
         if (hasMacroFragment)
         {
+            if (site.IsNonCode)
+                return [];
             return CompletionProvider.GetCompletionsForMacroFragment(
                 fragmentToken,
                 semanticModel,
                 invocation!,
                 fragmentLocals,
                 position,
-                forceInsertionAtCaret || fragmentToken.Kind == SyntaxKind.None);
+                site.ForceInsertionAtCaret || fragmentToken.Kind == SyntaxKind.None);
         }
 
         if (invocation is not null && resolutionContext is not null &&
@@ -312,32 +225,6 @@ public class CompletionService
             return macroCompletions;
         }
 
-        return CompletionProvider.GetCompletions(
-            token,
-            semanticModel,
-            position,
-            forceInsertionAtCaret: forceInsertionAtCaret);
-    }
-
-    internal static IEnumerable<CompletionItem> GetBasicKeywordCompletions(SyntaxToken token, int position)
-    {
-        var prefix = token.IsKind(SyntaxKind.IdentifierToken)
-            ? token.ValueText
-            : token.Parent is IdentifierNameSyntax { Identifier.IsMissing: false } identifierName
-                ? identifierName.Identifier.ValueText
-                : string.Empty;
-
-        var replacementSpan = token.IsKind(SyntaxKind.IdentifierToken)
-            ? token.Span
-            : token.Parent is IdentifierNameSyntax { Identifier.IsMissing: false } identifier
-                ? identifier.Identifier.Span
-                : new TextSpan(position, 0);
-
-        return BasicKeywords
-            .Where(k => string.IsNullOrEmpty(prefix) || k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            .Select(keyword => new CompletionItem(
-                DisplayText: keyword,
-                InsertionText: keyword,
-                ReplacementSpan: replacementSpan));
+        return site.IsNonCode ? [] : CompletionProvider.GetCompletions(site, semanticModel);
     }
 }

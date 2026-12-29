@@ -15,7 +15,14 @@ public static class CompletionProvider
         SemanticModel model,
         int position,
         bool forceInsertionAtCaret = false)
-        => GetCompletionsCore(token, model, position, forceInsertionAtCaret, semanticContext: null);
+    {
+        if (position > 0 && CompletionSite.IsNonCodePosition(model.SyntaxTree.GetRoot().FindToken(position - 1), position))
+            return [];
+        return GetCompletionsCore(token, model, position, forceInsertionAtCaret, semanticContext: null);
+    }
+
+    internal static IEnumerable<CompletionItem> GetCompletions(CompletionSite site, SemanticModel model)
+        => GetCompletionsCore(site.Token, model, site.Position, site.ForceInsertionAtCaret, semanticContext: null);
 
     internal static IEnumerable<CompletionItem> GetCompletionsForMacroFragment(
         SyntaxToken token,
@@ -34,9 +41,6 @@ public static class CompletionProvider
         SyntaxNode? semanticContext,
         ImmutableArray<MacroFragmentLocal> fragmentLocals = default)
     {
-        if (IsNonCodePosition(model.SyntaxTree, position))
-            return [];
-
         var sourceText = model.SyntaxTree.GetText();
 
         var completions = new List<CompletionItem>();
@@ -2949,9 +2953,9 @@ public static class CompletionProvider
         if (shouldOfferKeywords)
         {
             var keywordPrefix = isArgumentStartToken ? string.Empty : tokenValueText;
-            foreach (var keyword in CompletionService.BasicKeywords.Where(k => string.IsNullOrEmpty(keywordPrefix) || k.StartsWith(keywordPrefix, StringComparison.OrdinalIgnoreCase)))
+            foreach (var keyword in CompletionSite.BasicKeywords)
             {
-                if (seen.Add(keyword))
+                if (keyword.StartsWith(keywordPrefix, StringComparison.OrdinalIgnoreCase) && seen.Add(keyword))
                 {
                     completions.Add(new CompletionItem(
                         DisplayText: keyword,
@@ -2963,43 +2967,5 @@ public static class CompletionProvider
         }
 
         return completions;
-    }
-
-    private static bool IsNonCodePosition(SyntaxTree tree, int position)
-    {
-        if (position <= 0)
-            return false;
-
-        var token = tree.GetRoot().FindToken(position - 1);
-        foreach (var trivia in token.LeadingTrivia.Concat(token.TrailingTrivia))
-        {
-            if (position <= trivia.Span.Start || position > trivia.Span.End)
-                continue;
-
-            if (trivia.Kind is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.DocumentationCommentTrivia)
-                return true;
-
-            if (trivia.Kind == SyntaxKind.MultiLineCommentTrivia &&
-                (position < trivia.Span.End || !trivia.Text.EndsWith("*/", StringComparison.Ordinal)))
-                return true;
-        }
-
-        if (position <= token.Span.Start || position > token.Span.End)
-            return false;
-
-        if (token.Parent is InterpolatedStringTextSyntax || token.Kind == SyntaxKind.StringStartToken)
-            return true;
-
-        if (token.Kind == SyntaxKind.MultiLineStringLiteralToken)
-            return position < token.Span.End || token.Text.Length < 6 ||
-                !token.Text.EndsWith("\"\"\"", StringComparison.Ordinal);
-
-        if (token.Kind is SyntaxKind.StringLiteralToken or SyntaxKind.CharacterLiteralToken)
-        {
-            var delimiter = token.Kind == SyntaxKind.CharacterLiteralToken ? '\'' : '"';
-            return position < token.Span.End || token.Text.Length < 2 || token.Text[^1] != delimiter;
-        }
-
-        return false;
     }
 }
