@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port workspace identities (2026-12-29)
+
+Ported LanguageNames and the solution, project and document IDs. The IDs
+are readonly record structs on both sides. Retained private constructors,
+opaque GUIDs, get-only parent links, default values and path formatting.
+Hash codes remain suitable for in-memory collections and are not stable
+serialized identifiers.
+
+Five shared cases passed against the original C# structs and both record
+implementations. All 12 adjacent C# document tests passed. On .NET 11,
+the component built by `6bfaa20f4` passed ILVerify and all 8,123 shared
+cases matched, plus 64 Raven-specific tests.
+
 ## Port local immutability analysis (2026-12-29)
 
 Ported RAV9004. Six initial C# failures exposed unsafe shared-keyword
