@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block assignment binding (2026-12-29)
+
+Seven Raven partials connect block binding to assignment, member and
+element writes, increments, compound operators, mutation, patterns and
+deconstruction. Both implementations now share one conversion helper
+within each binder. It checks the input type and applies the conversion
+to the storage type. Member writes can use different types for those
+steps. Compound right operands skip lambda rebinding.
+
+The temporary .NET 11 harness passes the binder as an explicit receiver
+and inlines the Raven base binder's factory getter. It redirects 56 new
+methods and getters alongside the 99 pattern methods. C# still owns the
+temporary counter, deconstruction state, assignment algorithms and
+unported dependencies such as argument conversion and lambda checking.
+A separate .NET fixture exercises the Raven explicit interface property
+by saving, setting and restoring nullable assignment state.
+
+The C# seed, the hybrid and the hybrid rebuilt by that hybrid each
+passed the same 1,284 focused tests and 7,709 parity tests as the
+pre-change baseline. Both Raven assemblies passed IL verification.
+All three hosts passed the assignment state fixture and compiled a
+neoCLR compound assignment probe. The interpreter and JIT each printed
+8 after addition and 6 after subtraction.
+
 ## Keep an interface branch when the other branch boxes (2026-12-29)
 
 The deconstruction lookup exposed RAV1503 in both branch orders when

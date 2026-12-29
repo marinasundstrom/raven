@@ -1,0 +1,58 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : AssignmentServices {
+    private field _tempCounter: int
+
+    protected override func BindAssignment(leftSyntax: ExpressionSyntax, rightSyntax: ExpressionSyntax,
+        node: SyntaxNode, operatorTokenKind: SyntaxKind, boundRight: BoundExpression? = null) -> BoundExpression =>
+        AssignmentBinding(self, self, _diagnostics).Bind(leftSyntax, rightSyntax, node, operatorTokenKind, boundRight)
+
+    func AssignmentServices.BindLeft(syntax: ExpressionSyntax) -> BoundExpression =>
+        BindExpressionAllowingEvent(syntax)
+
+    func AssignmentServices.CanSubscribe(accessor: MethodSymbol, syntax: SyntaxNode) -> bool =>
+        EnsureMemberAccessible(accessor, syntax.GetLocation(), GetSymbolKindForDiagnostic(accessor))
+
+    private func BindExpressionAllowingEvent(syntax: ExpressionSyntax) -> BoundExpression {
+        let bound = match syntax {
+            IdentifierNameSyntax identifier => BindIdentifierName(identifier, allowEventAccess: true, applyFlowNarrowing: false)
+            MemberAccessExpressionSyntax access => BindMemberAccessExpression(access, allowEventAccess: true)
+            MemberBindingExpressionSyntax binding => BindMemberBindingExpression(binding, allowEventAccess: true)
+            _ => BindExpression(syntax)
+        }
+        CacheBoundNode(syntax, bound)
+        return bound
+    }
+
+    private func ConvertValueForAssignment(value: BoundExpression, targetType: TypeSymbol,
+        syntax: SyntaxNode) -> BoundExpression =>
+        if value.Type is null then value else ConvertAssignmentInput(value, targetType, targetType, syntax, bindLambda: true)
+
+    private func ConvertAssignmentInput(value: BoundExpression, input: TypeSymbol, storage: TypeSymbol,
+        syntax: SyntaxNode, bindLambda: bool) -> BoundExpression {
+        if storage.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value) {
+            return value
+        }
+
+        let right = if bindLambda then BindLambdaToDelegateIfNeeded(value, input) else value
+        if !IsAssignable(input, right, out let conversion) {
+            ReportCannotAssignFromTypeToType(right.Type ?? Compilation!.ErrorTypeSymbol, input, syntax.GetLocation())
+            return BoundErrorExpression(storage, null, BoundExpressionReason.TypeMismatch)
+        }
+        return ApplyConversion(right, storage, conversion, syntax)
+    }
+
+    private func CreateTempLocal(nameHint: string, type: TypeSymbol, syntax: SyntaxNode) -> SourceLocalSymbol {
+        let containingType = _containingSymbol.ContainingType as NamedTypeSymbol
+        let containingNamespace = _containingSymbol.ContainingNamespace
+        let name = "<${nameHint}>__${_tempCounter++}"
+        let location = syntax.GetLocation()
+        let syntaxReferences = GetDeclaringSyntaxReferences(syntax)
+
+        return SourceLocalSymbol(name, type, true, _containingSymbol, containingType, containingNamespace,
+            [location], syntaxReferences, isImplicitlyDeclared: true)
+    }
+}

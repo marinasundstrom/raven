@@ -15,7 +15,6 @@ namespace Raven.CodeAnalysis;
 partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
     private MethodGroupBinding? _invocationResolver;
-    private int _tempCounter;
 
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
@@ -151,26 +150,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     internal int ActiveLocalLookupCountForTesting => _locals.Count;
 
-    private SourceLocalSymbol CreateTempLocal(string nameHint, TypeSymbol type, SyntaxNode syntax)
-    {
-        var containingType = _containingSymbol.ContainingType as NamedTypeSymbol;
-        var containingNamespace = _containingSymbol.ContainingNamespace;
-        var name = $"<{nameHint}>__{_tempCounter++}";
-        var location = syntax.GetLocation() ?? Location.None;
-        var syntaxReferences = GetDeclaringSyntaxReferences(syntax);
-
-        return new SourceLocalSymbol(
-            name,
-            type,
-            isMutable: true,
-            _containingSymbol,
-            containingType,
-            containingNamespace,
-            [location],
-            syntaxReferences,
-            isImplicitlyDeclared: true);
-    }
-
     private BoundExpression BindImplicitParameterlessConstructionIfNeeded(BoundExpression expression, ExpressionSyntax syntax, TypeSymbol? targetType = null)
     {
         if (expression is not BoundTypeExpression typeExpression)
@@ -248,22 +227,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression PrepareRightForAssignment(BoundExpression right, TypeSymbol targetType, SyntaxNode syntax)
-    {
-        if (targetType.TypeKind != TypeKind.Error && ShouldAttemptConversion(right))
-        {
-            if (!IsAssignable(targetType, right, out var conversion))
-            {
-                ReportCannotAssignFromTypeToType(right.Type!, targetType, syntax.GetLocation());
-                return new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
-            }
-
-            right = ApplyConversion(right, targetType, conversion, syntax);
-        }
-
-        return right;
-    }
-
     BoundExpression TupleExpressionServices.BindElement(ExpressionSyntax syntax, TypeSymbol? expected) =>
         expected is null ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, expected);
 
@@ -323,30 +286,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             syntax.GetLocation());
         return new BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch);
     }
-
-    bool IncrementServices.DiscardsStatement(ExpressionStatementSyntax statement) =>
-        !IsImplicitReturnTarget(statement) || (_containingSymbol is MethodSymbol method &&
-            GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void);
-
-    bool IncrementServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
-        EnsureLambdaCompatible(parameter, lambda);
-
-    BoundInvocationExpression? IncrementServices.Invoke(MethodSymbol method, BoundArgument[] arguments,
-        BoundExpression receiver, SyntaxNode syntax, SyntaxNode call)
-    {
-        if (!EnsureMemberAccessible(method, syntax.GetLocation(), GetSymbolKindForDiagnostic(method)))
-            return null;
-        ReportMemberUseDiagnostics(method, syntax.GetLocation());
-        return new BoundInvocationExpression(method, ConvertArguments(method.Parameters, arguments, call), receiver);
-    }
-
-    LocalSymbol IncrementServices.Temporary(string name, TypeSymbol type, SyntaxNode syntax) =>
-        CreateTempLocal(name, type, syntax);
-
-    BoundExpression? IncrementServices.Unary(SyntaxKind kind, BoundExpression value, ExpressionSyntax syntax) =>
-        UserDefinedOperatorBinding.Bind(this, kind, value, null, syntax.GetLocation(), syntax, null, syntax);
-
-    TypeSymbol IncrementServices.Int32Type => Compilation.GetSpecialType(SpecialType.System_Int32);
 
     protected override bool IsAwaitExpressionAllowed() => AwaitExpressionBinding.Allowed(this);
 
@@ -547,10 +486,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
         return TryConstructGeneric(definition, arguments, definition.Arity) ?? definition;
     }
-
-    private BoundExpression? TryBindInstanceCompoundAssignment(BoundExpression left, ExpressionSyntax? rightSyntax,
-        SyntaxNode leftSyntax, SyntaxKind operatorToken, bool returnInvocation = false) =>
-        InstanceOperatorBinding.Bind(this, this, _diagnostics, left, rightSyntax, leftSyntax, operatorToken, returnInvocation);
 
     TypeSymbol? LiteralBindingServices.LiteralTarget(ExpressionSyntax syntax) => GetTargetType(syntax);
 
@@ -821,38 +756,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     private TypeSymbol ResolveTypeSyntaxOrError(TypeSyntax typeSyntax, RefKind refKindHint = RefKind.None)
     {
         return BindTypeSyntaxAndReport(typeSyntax, refKindHint: refKindHint);
-    }
-
-    private bool HasAccessibleAssignmentSetter(PropertySymbol property, BoundExpression? receiver) =>
-        MemberWriteAccess.HasSetter(this, property, receiver);
-
-    private static BoundExpression? GetReceiver(BoundExpression left) => MemberAssignmentBinding.Receiver(left);
-
-    private BoundExpression BindExpressionAllowingEvent(ExpressionSyntax syntax)
-    {
-        var bound = syntax switch
-        {
-            IdentifierNameSyntax identifier => BindIdentifierName(
-                identifier,
-                allowEventAccess: true,
-                applyFlowNarrowing: false),
-            MemberAccessExpressionSyntax memberAccess => BindMemberAccessExpression(memberAccess, allowEventAccess: true),
-            MemberBindingExpressionSyntax memberBinding => BindMemberBindingExpression(memberBinding, allowEventAccess: true),
-            _ => BindExpression(syntax)
-        };
-
-        CacheBoundNode(syntax, bound);
-        return bound;
-    }
-
-
-    private bool CanAssignToField(FieldSymbol fieldSymbol, BoundExpression? receiver, SyntaxNode syntax)
-    {
-        if (MemberWriteAccess.CanWriteField(_containingSymbol, fieldSymbol, receiver))
-            return true;
-
-        _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(syntax.GetLocation());
-        return false;
     }
 
     protected bool IsAssignable(TypeSymbol targetType, BoundExpression sourceExpression, out Conversion conversion)

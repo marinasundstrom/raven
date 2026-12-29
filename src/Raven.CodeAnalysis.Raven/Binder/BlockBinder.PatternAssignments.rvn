@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : PatternAssignmentServices {
+    private func BindPatternForAssignment(syntax: PatternSyntax, input: TypeSymbol, node: SyntaxNode,
+        keyword: SyntaxKind) -> BoundPattern =>
+        PatternAssignmentBinding.Bind(self, _diagnostics, syntax, input, node, keyword)
+
+    private func BindVariableDesignationForAssignment(syntax: VariableDesignationSyntax,
+        input: TypeSymbol, isMutable: bool) -> BoundPattern =>
+        PatternAssignmentBinding.BindDesignation(self, _diagnostics, syntax, input,
+            if isMutable then SyntaxKind.VarKeyword else SyntaxKind.LetKeyword)
+
+    func PatternAssignmentServices.BindStructural(syntax: PatternSyntax, input: TypeSymbol,
+        keyword: SyntaxKind) -> BoundPattern => BindHeaderPattern(keyword, syntax, input)
+
+    func PatternAssignmentServices.IsRefutable(input: TypeSymbol, pattern: BoundPattern) -> bool =>
+        ParameterPatternCoverage.FindFailure(self, input, pattern) is not null
+
+    func PatternAssignmentServices.Register(pattern: BoundPattern) => RegisterConditionLocals(pattern)
+
+    protected override func BindPatternAssignment(patternSyntax: PatternSyntax, right: BoundExpression,
+        node: SyntaxNode, declarationBindingKeywordKind: SyntaxKind = SyntaxKind.None) -> BoundExpression =>
+        PatternAssignmentBinding.BindAssignment(self, _diagnostics, patternSyntax, right, node, declarationBindingKeywordKind)
+
+    val PatternAssignmentServices.Factory: BoundNodeFactory => BoundFactory
+
+    val PatternAssignmentServices.Stores: DeconstructionAssignmentServices => self
+
+    var PatternAssignmentServices.CurrentAssignment: DeconstructionAssignmentContext? { get; set; }
+
+    func PatternAssignmentServices.LookupLocal(name: string) -> LocalSymbol? =>
+        if _locals.TryGetValue(name, out let local) then local.Symbol else LookupSymbol(name) as LocalSymbol
+
+    func PatternAssignmentServices.ResolveStorage(syntax: TypeSyntax, location: Location) -> TypeSymbol =>
+        EnsureTypeValidForStorageLocation(EnsureTypeAccessible(ResolveTypeSyntaxOrError(syntax), location), location)
+
+    func PatternAssignmentServices.CanAssign(target: TypeSymbol, source: TypeSymbol) -> bool =>
+        IsAssignable(target, source, out _)
+
+    func PatternAssignmentServices.ReportAssignmentMismatch(source: TypeSymbol, target: TypeSymbol, location: Location) =>
+        ReportCannotAssignFromTypeToType(source, target, location)
+}

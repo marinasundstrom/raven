@@ -16,7 +16,7 @@ partial class BlockBinder : ObjectInitializerServices
     bool CompoundOperatorServices.Checked(SyntaxNode? syntax) => IsCheckedContext(syntax);
 
     BoundExpression RightOperandServices.Prepare(BoundExpression right, TypeSymbol target, ExpressionSyntax syntax) =>
-        PrepareRightForAssignment(right, target, syntax);
+        ConvertAssignmentInput(right, target, target, syntax, bindLambda: false);
 
     BoundExpression CompoundOperatorServices.Binary(SyntaxKind kind, BoundExpression left, BoundExpression right,
         ExpressionSyntax syntax) => BinaryExpressionBinding.Resolve(this, kind, left, right, syntax.GetLocation(), null, null, syntax.Parent);
@@ -26,4 +26,8 @@ partial class BlockBinder : ObjectInitializerServices
 
     BoundExpression CompoundOperatorServices.ConvertResult(BoundExpression value, TypeSymbol target, ExpressionSyntax syntax) =>
         ConvertValueForAssignment(value, target, syntax);
+
+    private BoundExpression? TryBindInstanceCompoundAssignment(BoundExpression left, ExpressionSyntax? rightSyntax,
+        SyntaxNode leftSyntax, SyntaxKind operatorToken, bool returnInvocation = false) =>
+        InstanceOperatorBinding.Bind(this, this, _diagnostics, left, rightSyntax, leftSyntax, operatorToken, returnInvocation);
 }

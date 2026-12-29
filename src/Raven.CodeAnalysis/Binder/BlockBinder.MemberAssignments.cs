@@ -6,18 +6,7 @@ partial class BlockBinder : IncrementServices
 {
     BoundExpression MemberAssignmentServices.ConvertInput(BoundExpression value, TypeSymbol input,
         TypeSymbol storage, ExpressionSyntax syntax)
-    {
-        if (storage.TypeKind == TypeKind.Error || !ShouldAttemptConversion(value))
-            return value;
-
-        var right = BindLambdaToDelegateIfNeeded(value, input);
-        if (!IsAssignable(input, right, out var conversion))
-        {
-            ReportCannotAssignFromTypeToType(right.Type, input, syntax.GetLocation());
-            return new BoundErrorExpression(storage, null, BoundExpressionReason.TypeMismatch);
-        }
-        return ApplyConversion(right, storage, conversion, syntax);
-    }
+        => ConvertAssignmentInput(value, input, storage, syntax, bindLambda: true);
 
     bool MemberAssignmentServices.CanRead(PropertySymbol property, SyntaxNode syntax)
     {
@@ -34,11 +23,45 @@ partial class BlockBinder : IncrementServices
         property.SetMethod?.MethodKind == MethodKind.InitOnly && !MemberWriteAccess.CanInitialize(_containingSymbol, property, receiver);
 
     bool MemberAssignmentServices.HasSetter(PropertySymbol property, BoundExpression? receiver) =>
-        HasAccessibleAssignmentSetter(property, receiver);
+        MemberWriteAccess.HasSetter(this, property, receiver);
 
     FieldSymbol? MemberAssignmentServices.FieldOnly(PropertySymbol property) =>
         MemberWriteAccess.FieldOnly(property);
 
     FieldSymbol? MemberAssignmentServices.WritableBacking(PropertySymbol property, BoundExpression left) =>
-        MemberWriteAccess.WritableBacking(_containingSymbol, property, GetReceiver(left));
+        MemberWriteAccess.WritableBacking(_containingSymbol, property, MemberAssignmentBinding.Receiver(left));
+
+    private bool CanAssignToField(FieldSymbol fieldSymbol, BoundExpression? receiver, SyntaxNode syntax)
+    {
+        if (MemberWriteAccess.CanWriteField(_containingSymbol, fieldSymbol, receiver))
+            return true;
+
+        _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(syntax.GetLocation());
+        return false;
+    }
+
+    bool IncrementServices.DiscardsStatement(ExpressionStatementSyntax statement) =>
+        !IsImplicitReturnTarget(statement) || (_containingSymbol is MethodSymbol method &&
+            GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void);
+
+    bool IncrementServices.Compatible(ParameterSymbol parameter, BoundFunctionExpression lambda) =>
+        EnsureLambdaCompatible(parameter, lambda);
+
+    BoundInvocationExpression? IncrementServices.Invoke(MethodSymbol method, BoundArgument[] arguments,
+        BoundExpression receiver, SyntaxNode syntax, SyntaxNode call)
+    {
+        var location = syntax.GetLocation();
+        if (!EnsureMemberAccessible(method, location, GetSymbolKindForDiagnostic(method)))
+            return null;
+        ReportMemberUseDiagnostics(method, location);
+        return new BoundInvocationExpression(method, ConvertArguments(method.Parameters, arguments, call), receiver);
+    }
+
+    LocalSymbol IncrementServices.Temporary(string name, TypeSymbol type, SyntaxNode syntax) =>
+        CreateTempLocal(name, type, syntax);
+
+    BoundExpression? IncrementServices.Unary(SyntaxKind kind, BoundExpression value, ExpressionSyntax syntax) =>
+        UserDefinedOperatorBinding.Bind(this, kind, value, null, syntax.GetLocation(), syntax, null, syntax);
+
+    TypeSymbol IncrementServices.Int32Type => Compilation.GetSpecialType(SpecialType.System_Int32);
 }

@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGroupServices, AssignmentServices, ElementAccessServices, IndexerOverloadServices
+partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGroupServices, ElementAccessServices, IndexerOverloadServices
 {
     ImmutableArray<MethodSymbol> MemberReceiverServices.ReceiverMethods(string name, TypeSymbol receiverType, Location location, bool isStatic)
     {
@@ -319,31 +319,6 @@ partial class BlockBinder : MemberAccessServices, ConstructorServices, MethodGro
     void IndexerOverloadServices.Ambiguous(PropertySymbol first, PropertySymbol second, bool setter,
         SeparatedSyntaxList<ArgumentSyntax> syntax) =>
         IndexerAccessBinding.Ambiguous(_diagnostics, first, second, setter, syntax);
-
-    protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax,
-        SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null) =>
-        new AssignmentBinding(this, this, _diagnostics).Bind(leftSyntax, rightSyntax, node, operatorTokenKind, boundRight);
-
-    BoundExpression AssignmentServices.BindLeft(ExpressionSyntax syntax) => BindExpressionAllowingEvent(syntax);
-
-    bool AssignmentServices.CanSubscribe(MethodSymbol accessor, SyntaxNode syntax) =>
-        EnsureMemberAccessible(accessor, syntax.GetLocation(), GetSymbolKindForDiagnostic(accessor));
-
-    private BoundExpression ConvertValueForAssignment(BoundExpression value, TypeSymbol targetType, SyntaxNode syntax)
-    {
-        if (targetType.TypeKind == TypeKind.Error || value.Type is null || !ShouldAttemptConversion(value))
-            return value;
-
-        value = BindLambdaToDelegateIfNeeded(value, targetType);
-
-        if (!IsAssignable(targetType, value, out var conversion))
-        {
-            ReportCannotAssignFromTypeToType(value.Type, targetType, syntax.GetLocation());
-            return new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
-        }
-
-        return ApplyConversion(value, targetType, conversion, syntax);
-    }
 
     protected override bool HasUnreachableEndPoint(BlockStatementSyntax block)
     {
