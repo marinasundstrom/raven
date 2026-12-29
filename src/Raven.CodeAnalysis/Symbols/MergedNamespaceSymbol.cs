@@ -160,15 +160,20 @@ internal sealed partial class MergedNamespaceSymbol : SymbolBase, NamespaceSymbo
 
     public TypeSymbol? LookupType(string name)
     {
-        var candidates = ImmutableArray.CreateBuilder<TypeSymbol>();
-
+        NamedTypeSymbol? first = null;
+        List<TypeSymbol>? matches = null;
         foreach (var ns in _namespaces)
         {
-            if (ns.LookupType(name) is { } type)
-                candidates.Add(type);
+            if (ns.LookupType(name) is not NamedTypeSymbol type)
+                continue;
+
+            if (first is null)
+                first = type;
+            else
+                (matches ??= [first]).Add(type);
         }
 
-        return TypeLookupUtilities.SelectBestTypeByName(candidates.ToImmutable());
+        return matches is null ? first : TypeLookupUtilities.SelectBestTypeByName(matches);
     }
 
     public ImmutableArray<NamedTypeSymbol> GetExtensionMethodContainers(string methodName)

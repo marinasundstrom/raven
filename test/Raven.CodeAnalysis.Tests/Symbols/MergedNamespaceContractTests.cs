@@ -84,6 +84,25 @@ public sealed class MergedNamespaceContractTests
     }
 
     [Fact]
+    public void LookupIgnoresNonNamedTypesAndConsidersLaterProviders()
+    {
+        var parameter = Make<TypeParameterSymbol>(SymbolKind.TypeParameter, "Item");
+        var first = Named("First", "Example.Item");
+        var second = Named("Second", "Example.Item");
+        Set(first, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+        Set(second, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+        Set(first, "get_Arity", 0);
+        Set(second, "get_Arity", 0);
+        var ignored = new Namespace("", [parameter]);
+        var left = new Namespace("", [first]);
+        var right = new Namespace("", [second]);
+
+        Assert.Null(new MergedNamespaceSymbol([ignored], null).LookupType("Item"));
+        Assert.Same(first, new MergedNamespaceSymbol([ignored, left], null).LookupType("Item"));
+        Assert.Null(new MergedNamespaceSymbol([left, ignored, right], null).LookupType("Item"));
+    }
+
+    [Fact]
     public void DocumentationMergesInProviderOrderAndPreservesSingleComments()
     {
         var first = DocumentationComment.Create(DocumentationFormat.Markdown, "First");

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Avoid collecting single merged namespace matches (2026-12-29)
+
+Both implementations keep the first named type and allocate candidate storage
+only for a second named match. The existing selector still resolves duplicates,
+source precedence and ambiguity. A shared regression mixes non-named results
+with later matching providers.
+
+On .NET 11 the C# seed and a hybrid running the Raven lookup body passed the
+same 13 namespace contracts, 100 focused tests and 7,709 parity tests. The
+Raven probe passed IL verification. These runs cover the lookup change only,
+without qualifying the full Raven compiler or a native neoCLR host.
+
 ## Port the remaining BlockBinder services (2026-12-29)
 
 The Raven partials now cover branch scopes and conversions, match

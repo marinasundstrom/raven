@@ -131,13 +131,27 @@ internal partial class MergedNamespaceSymbol : SymbolBase, NamespaceSymbol, INam
     }
 
     func LookupType(name: string) -> TypeSymbol? {
-        let candidates = ImmutableArray.CreateBuilder<TypeSymbol>()
+        var first: NamedTypeSymbol? = null
+        var matches: List<TypeSymbol>? = null
         for ns in _namespaces {
-            if let type: TypeSymbol = ns.LookupType(name) {
+            let type: NamedTypeSymbol = ns.LookupType(name) else {
+                continue
+            }
+
+            if let candidates: List<TypeSymbol> = matches {
                 candidates.Add(type)
+            } else if let previous: NamedTypeSymbol = first {
+                matches = [previous, type]
+            } else {
+                first = type
             }
         }
-        return TypeLookupUtilities.SelectBestTypeByName(candidates.ToImmutable())
+
+        return if let candidates: List<TypeSymbol> = matches {
+            TypeLookupUtilities.SelectBestTypeByName(candidates)
+        } else {
+            first
+        }
     }
 
     func GetExtensionMethodContainers(methodName: string) -> ImmutableArray<NamedTypeSymbol> {
