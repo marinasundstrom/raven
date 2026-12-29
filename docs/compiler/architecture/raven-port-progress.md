@@ -20,6 +20,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port MSBuild project saving (2026-12-29)
+
+Extracted the [MSBuild project writer](../workspace-snapshots.md#saving-workspace-projects)
+and ported it to Raven. Both implementations resolve a bare filename before
+creating directories, reuse the written paths for explicit source items,
+and match existing XML items before inserting new ones. Repeated saves
+retain plugin metadata and source links. Simple wildcard includes and
+excludes use the SDK matcher. The host chooses whether to retain project
+references for metadata dependencies.
+
+The writers visit property groups in reverse order once to update the
+last unconditional values. The previous service searched the XML for each
+setting. No timing or allocation benchmark was run for project saving.
+
+Six shared cases cover namespaced items, globs and exclusions, repeated
+plugin references, property and analyzer settings, bare filenames and
+explicit neoCLR metadata dependencies on the .NET host.
+
+On .NET 11 the C# suite passed 8,459 tests. The 61-input Raven component
+passed IL verification and all 8,523 cases, including all 8,459 shared
+names plus 64 Raven-only cases. Ten C# project service integration cases
+passed before and after the extraction. The Raven component used the
+self-built library from `0b8c9fe37`. This slice did not rebuild the whole
+library or run native neoCLR.
+
 ## Port workspace project loading (2026-12-29)
 
 Extracted the [workspace loader](../workspace-snapshots.md#loading-a-workspace-project)

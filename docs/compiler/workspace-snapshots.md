@@ -183,6 +183,28 @@ metadata provider supplies the target's references and options. Host compiler
 plugins can still run, but their host assemblies do not become target metadata
 references in that mode.
 
+### Saving workspace projects
+
+The .NET host resolves the project filename before writing files. Relative
+document paths resolve against that directory. With default compile items
+disabled, the writer uses the same paths for source files and XML includes.
+It skips generated prelude and target framework attribute files under `obj`.
+An existing item keeps its XML namespace and metadata, including `Link` and
+`PrivateAssets`. A single wildcard include such as `src/**/*.rvn` covers
+matching documents unless an `Exclude` pattern applies. An excluded source
+explicitly present in the workspace gets a separate include.
+
+Saving updates the last unconditional declaration of a managed property
+and leaves conditional groups alone. The writer edits the project XML
+directly. It does not evaluate conditions, expand property expressions or
+reconcile imported item rules. Review projects using those constructs
+after changing source membership.
+
+The project system preserves references when dependencies were opened as
+metadata, including when an explicit metadata format matches the configured
+provider. Such dependencies need not appear as source projects in the
+workspace. The default target remains .NET.
+
 ### Explicit metadata project graphs
 
 The MSBuild service delegates build ordering, reference collection and

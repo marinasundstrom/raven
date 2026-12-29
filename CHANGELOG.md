@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Saving an MSBuild workspace project now accepts bare filenames, keeps
+  metadata on existing source and plugin items, and avoids adding duplicate
+  plugin references or sources already included by a simple wildcard.
+  Conditional property groups and explicit metadata dependencies survive saves.
+
 - Opening a workspace project now rejects cyclic source references before
   publishing the solution. Relative and absolute paths to the same project
   reuse one workspace project. Source dependencies reuse the evaluation

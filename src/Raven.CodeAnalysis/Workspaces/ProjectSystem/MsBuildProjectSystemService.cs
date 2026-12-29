@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Xml.Linq;
 
 using Raven.CodeAnalysis.Macros;
 
@@ -161,106 +160,16 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     public void SaveProject(Project project, string filePath)
     {
         ArgumentNullException.ThrowIfNull(project);
-        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
-
-        var projectDirectory = Path.GetDirectoryName(filePath) ?? Environment.CurrentDirectory;
-        Directory.CreateDirectory(projectDirectory);
-
-        foreach (var document in project.Documents.Where(static doc => ShouldPersistDocument(doc)))
+        var preserveReferences = _projectReferenceLoadMode == ProjectReferenceLoadMode.Metadata;
+        if (!preserveReferences && _metadataProvider is not null && File.Exists(project.FilePath))
         {
-            var path = document.FilePath;
-            if (string.IsNullOrWhiteSpace(path))
-                path = Path.Combine(projectDirectory, RavenFileExtensions.HasRavenExtension(document.Name) ? document.Name : document.Name + RavenFileExtensions.Raven);
-            else if (!Path.IsPathRooted(path))
-                path = Path.Combine(projectDirectory, path);
-
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, document.Text.ToString());
+            MsBuildLocatorRegistration.EnsureRegistered();
+            var evaluation = _evaluationCache.Evaluate(project.FilePath, _requestedTargetFramework, _requestedConfiguration);
+            preserveReferences = string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"),
+                _metadataProvider.MetadataFormat, StringComparison.OrdinalIgnoreCase);
         }
 
-        var projectDocument = File.Exists(filePath)
-            ? XDocument.Load(filePath, LoadOptions.PreserveWhitespace)
-            : new XDocument(new XElement("Project"));
-        var root = projectDocument.Root ?? new XElement("Project");
-        if (projectDocument.Root is null)
-            projectDocument.Add(root);
-
-        UpdateProperty(root, "AssemblyName", project.AssemblyName);
-        UpdateProperty(root, "TargetFramework", project.TargetFramework);
-        UpdateProperty(root, "RavenTargetPlatform", (project.CompilationOptions?.TargetPlatform ?? TargetPlatform.DotNet).ToString());
-        UpdateProperty(root, "OutputType", MapOutputType(project.CompilationOptions?.OutputKind ?? OutputKind.ConsoleApplication));
-        UpdateProperty(root, "AllowUnsafeBlocks", (project.CompilationOptions?.AllowUnsafe ?? false).ToString().ToLowerInvariant());
-        UpdateProperty(root, "RavenAllowGlobalStatements", (project.CompilationOptions?.AllowGlobalStatements ?? true).ToString().ToLowerInvariant());
-        UpdateProperty(root, "RavenAllowNamespaceMembers", (project.CompilationOptions?.AllowNamespaceMembers ?? true).ToString().ToLowerInvariant());
-        UpdateProperty(root, "RavenAllowNamespaceMemberImports", (project.CompilationOptions?.AllowNamespaceMemberImports ?? true).ToString().ToLowerInvariant());
-        UpdateProperty(root, "RavenFrameworkProjections", (project.CompilationOptions?.FrameworkProjectionMode ?? FrameworkProjectionMode.Standard).ToString());
-        UpdateProperty(root, "RavenAllowNullableValueTypes", (project.CompilationOptions?.AllowNullableValueTypes ?? true).ToString().ToLowerInvariant());
-        UpdateProperty(root, "EnableIsNotNullNarrowing", (project.CompilationOptions?.EnableIsNotNullNarrowing ?? false).ToString().ToLowerInvariant());
-        var compilationOptions = project.CompilationOptions;
-        UpdateProperty(root, "RavenRunAnalyzers", (compilationOptions?.RunAnalyzers ?? true).ToString().ToLowerInvariant());
-        RemoveProperty(root, "EnableNullFlowAnalysis");
-        RemoveProperty(root, "RavenEnableNullFlowAnalysis");
-        if (compilationOptions is not null && !compilationOptions.DisabledAnalyzers.IsEmpty)
-            UpdateProperty(root, "RavenDisabledAnalyzers", AnalyzerOptionUtilities.FormatAnalyzerNameSet(compilationOptions.DisabledAnalyzers));
-        else
-            RemoveProperty(root, "RavenDisabledAnalyzers");
-        if (compilationOptions is not null && !compilationOptions.EnabledAnalyzers.IsEmpty)
-            UpdateProperty(root, "RavenEnabledAnalyzers", AnalyzerOptionUtilities.FormatAnalyzerNameSet(compilationOptions.EnabledAnalyzers));
-        else
-            RemoveProperty(root, "RavenEnabledAnalyzers");
-
-        if (compilationOptions?.ReturnedValueHandlingModeConfigured == true)
-            UpdateProperty(root, "RavenReturnedValueHandlingMode", ReturnedValueHandlingOptions.ToProjectFileValue(compilationOptions.ReturnedValueHandlingMode));
-        else
-            RemoveProperty(root, "RavenReturnedValueHandlingMode");
-        RemoveProperty(root, "RavenReturnedValueHandling");
-
-        RemoveProperty(root, "MembersPublicByDefault");
-        RemoveProperty(root, "RavenMembersPublicByDefault");
-
-        var documentationOptions = project.DocumentationOptions;
-        UpdateProperty(root, "GenerateDocumentationFile", ((documentationOptions?.GenerateXmlDocumentation) ?? false).ToString().ToLowerInvariant());
-        UpdateProperty(root, "GenerateMarkdownDocumentationFile", ((documentationOptions?.GenerateMarkdownDocumentation) ?? false).ToString().ToLowerInvariant());
-        UpdateProperty(root, "GenerateXmlDocumentationFromMarkdownComments", ((documentationOptions?.GenerateXmlDocumentationFromMarkdownComments) ?? false).ToString().ToLowerInvariant());
-
-        if (!string.IsNullOrWhiteSpace(documentationOptions?.XmlDocumentationFile))
-            UpdateProperty(root, "DocumentationFile", documentationOptions!.XmlDocumentationFile);
-        else
-            RemoveProperty(root, "DocumentationFile");
-
-        if (!string.IsNullOrWhiteSpace(documentationOptions?.MarkdownDocumentationOutputPath))
-            UpdateProperty(root, "MarkdownDocumentationOutputPath", documentationOptions!.MarkdownDocumentationOutputPath);
-        else
-            RemoveProperty(root, "MarkdownDocumentationOutputPath");
-
-        if (UsesExplicitCompileItems(root))
-            RewriteCompileItems(root, project, projectDirectory);
-        RewriteManagedProjectReferences(root, project, projectDirectory);
-
-        projectDocument.Save(filePath);
-    }
-
-    private static bool ShouldPersistDocument(Document document)
-    {
-        if (!RavenFileExtensions.HasRavenExtension(document.Name) &&
-            (document.FilePath is null || !RavenFileExtensions.HasRavenExtension(document.FilePath)))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(document.FilePath))
-            return true;
-
-        var filePath = document.FilePath!;
-        var matchesGeneratedDocument = RavenFileExtensions.All.Any(
-            ext => filePath.EndsWith($".TargetFrameworkAttribute.g{ext}", StringComparison.OrdinalIgnoreCase) ||
-                   filePath.EndsWith($".Prelude.g{ext}", StringComparison.OrdinalIgnoreCase));
-        if (!matchesGeneratedDocument)
-            return true;
-
-        var normalizedPath = filePath.Replace('\\', '/');
-        var segments = normalizedPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return !segments.Any(segment => segment.Equals("obj", StringComparison.OrdinalIgnoreCase));
+        MsBuildProjectWriter.Save(project, filePath, preserveReferences);
     }
 
     private string BuildRavenCompilerPluginProject(
@@ -500,155 +409,4 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         if (File.Exists(path))
             File.Delete(path);
     }
-
-    private static bool IsProjectFileExtension(string extension)
-        => string.Equals(extension, ".rvnproj", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(extension, ".csproj", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(extension, ".fsproj", StringComparison.OrdinalIgnoreCase);
-
-    private static bool UsesExplicitCompileItems(XElement root)
-    {
-        var value = root
-            .Descendants()
-            .Where(static element => string.Equals(element.Name.LocalName, "EnableDefaultCompileItems", StringComparison.OrdinalIgnoreCase))
-            .Select(static element => element.Value)
-            .LastOrDefault();
-
-        return bool.TryParse(value, out var enabled) && !enabled;
-    }
-
-    private static void RewriteCompileItems(XElement root, Project project, string projectDirectory)
-    {
-        var compileElements = root
-            .Descendants()
-            .Where(static element => string.Equals(element.Name.LocalName, "Compile", StringComparison.OrdinalIgnoreCase))
-            .Where(static element =>
-            {
-                var include = (string?)element.Attribute("Include");
-                return !string.IsNullOrWhiteSpace(include) && RavenFileExtensions.HasRavenExtension(include);
-            })
-            .ToArray();
-
-        foreach (var element in compileElements)
-            element.Remove();
-
-        var documents = project.Documents
-            .Where(ShouldPersistDocument)
-            .Select(doc => doc.FilePath ?? doc.Name)
-            .Where(static path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => Path.IsPathRooted(path!)
-                ? Path.GetRelativePath(projectDirectory, path!)
-                : path!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        if (documents.Length == 0)
-            return;
-
-        var itemGroup = new XElement(root.GetDefaultNamespace() + "ItemGroup");
-        foreach (var path in documents)
-            itemGroup.Add(new XElement(root.GetDefaultNamespace() + "Compile", new XAttribute("Include", path)));
-
-        root.Add(itemGroup);
-    }
-
-    private static void RewriteManagedProjectReferences(XElement root, Project project, string projectDirectory)
-    {
-        var projectSystem = project.Solution.Services.ProjectSystemService;
-        var managedReferenceElements = root
-            .Descendants()
-            .Where(static element => string.Equals(element.Name.LocalName, "ProjectReference", StringComparison.OrdinalIgnoreCase))
-            .Where(element =>
-            {
-                var include = (string?)element.Attribute("Include");
-                if (string.IsNullOrWhiteSpace(include))
-                    return false;
-
-                var path = Path.IsPathRooted(include)
-                    ? include
-                    : Path.GetFullPath(Path.Combine(projectDirectory, include));
-
-                return projectSystem?.CanOpenProject(path) == true;
-            })
-            .ToArray();
-
-        foreach (var element in managedReferenceElements)
-            element.Remove();
-
-        var projectReferences = project.ProjectReferences
-            .Select(reference => project.Solution.GetProject(reference.ProjectId))
-            .Where(static referencedProject => referencedProject?.FilePath is not null)
-            .Select(static referencedProject => referencedProject!.FilePath!);
-        var compilerPluginReferences = project.MacroReferences
-            .Select(static reference => reference.SourceProjectFilePath)
-            .Where(static path => !string.IsNullOrWhiteSpace(path))
-            .Select(static path => path!);
-        var references = projectReferences
-            .Concat(compilerPluginReferences)
-            .Select(path => Path.GetRelativePath(projectDirectory, path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        if (references.Length == 0)
-            return;
-
-        var itemGroup = new XElement(root.GetDefaultNamespace() + "ItemGroup");
-        foreach (var path in references)
-            itemGroup.Add(new XElement(root.GetDefaultNamespace() + "ProjectReference", new XAttribute("Include", path)));
-
-        root.Add(itemGroup);
-    }
-
-    private static void UpdateProperty(XElement root, string name, string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            RemoveProperty(root, name);
-            return;
-        }
-
-        var property = root
-            .Elements()
-            .Where(static element => string.Equals(element.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase))
-            .Elements()
-            .FirstOrDefault(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase));
-
-        if (property is not null)
-        {
-            property.Value = value;
-            return;
-        }
-
-        var propertyGroup = root
-            .Elements()
-            .FirstOrDefault(static element => string.Equals(element.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase));
-
-        propertyGroup ??= AddPropertyGroup(root);
-        propertyGroup.Add(new XElement(root.GetDefaultNamespace() + name, value));
-    }
-
-    private static void RemoveProperty(XElement root, string name)
-    {
-        var properties = root
-            .Elements()
-            .Where(static element => string.Equals(element.Name.LocalName, "PropertyGroup", StringComparison.OrdinalIgnoreCase))
-            .Elements()
-            .Where(element => string.Equals(element.Name.LocalName, name, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-
-        foreach (var property in properties)
-            property.Remove();
-    }
-
-    private static XElement AddPropertyGroup(XElement root)
-    {
-        var propertyGroup = new XElement(root.GetDefaultNamespace() + "PropertyGroup");
-        root.AddFirst(propertyGroup);
-        return propertyGroup;
-    }
-
-    private static string MapOutputType(OutputKind outputKind)
-        => outputKind == OutputKind.DynamicallyLinkedLibrary ? "Library" : "Exe";
 }
