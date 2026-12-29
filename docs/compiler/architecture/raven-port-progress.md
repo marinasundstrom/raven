@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port lambda binding services (2026-12-29)
+
+`BlockBinder.FunctionExpressions.rvn` connects initial lambda binding,
+delegate discovery, overload replay and return diagnostics. Each binder
+creates its target table and replay state on first use. Speculative member
+lookup suppresses diagnostics until overload resolution selects a candidate.
+Publishing a replay updates the candidate delegates before caching the body.
+
+The .NET 11 component harness redirected 31 additional methods and property
+getters to Raven, for 516 methods across 52 BlockBinder partials. It checked
+the calls for target recording, speculative lookup, replay, publication and
+return diagnostics. Both the initial assembly and the hybrid rebuild passed
+IL verification and type loading. The C# reference and both hybrids passed
+the same 728 focused tests, 90 adjacent callback and overload tests and
+7,709 broader parity tests. Coverage includes ambiguous extension replay,
+candidate discovery by syntax tree and span, and async lambda execution.
+
+The harness supplies the surrounding C# binder and helper types. Integrating
+the remaining BlockBinder implementation and compiling the complete Raven
+library are still required for self-hosting.
+
 ## Port function returns and statement binding hooks (2026-12-29)
 
 `BlockBinder.Functions.rvn` supplies the five function-return services.

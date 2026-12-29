@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : LambdaReturnServices, LambdaBindingServices, InitialLambdaServices, LambdaTargetServices {
+    private func BindLambdaExpression(syntax: FunctionExpressionSyntax) -> BoundExpression =>
+        InitialLambdaBinding.Bind(self, syntax, GetTargetType(syntax))
+
+    func InitialLambdaServices.Cache(syntax: FunctionExpressionSyntax, result: BoundFunctionExpression) =>
+        CacheBoundNode(syntax, result)
+
+    func InitialLambdaServices.Forget(syntax: SyntaxNode) => RemoveCachedBoundNode(syntax)
+
+    val InitialLambdaServices.Conversions: FunctionExpressionServices => Compilation!
+
+    val InitialLambdaServices.Attributes: AttributeValidationServices => Compilation!
+
+    private field _lambdaTargets: LambdaTargets?
+
+    private val DelegateTargets: LambdaTargets {
+        get {
+            if let existing: LambdaTargets = _lambdaTargets {
+                return existing
+            }
+            let created = LambdaTargets(self)
+            _lambdaTargets = created
+            return created
+        }
+    }
+
+    func InitialLambdaServices.Candidates(syntax: FunctionExpressionSyntax) -> ImmutableArray<NamedTypeSymbol> =>
+        DelegateTargets.Candidates(syntax)
+
+    func LambdaTargetServices.ProbeMember(expression: ExpressionSyntax) -> BoundExpression {
+        // Keep speculative lookup diagnostics private until overload replay.
+        use scope = _diagnostics.CreateNonReportingScope()
+        return if let access: MemberAccessExpressionSyntax = expression {
+            BindMemberAccessExpression(access)
+        } else {
+            BindMemberBindingExpression((MemberBindingExpressionSyntax)expression)
+        }
+    }
+
+    func LambdaTargetServices.LookupAccessible(identifier: IdentifierNameSyntax) -> ImmutableArray<MethodSymbol> {
+        let name = identifier.Identifier
+        let candidates = SymbolQuery(name.ValueText).LookupMethods(self).ToImmutableArray()
+        return GetAccessibleMethods(candidates, name.GetLocation(), reportIfInaccessible: false)
+    }
+
+    func InitialLambdaServices.HasBodyErrors(body: BoundExpression) -> bool => HasExpressionErrors(body)
+
+    func InitialLambdaServices.NaturalDelegate(symbol: SourceLambdaSymbol) -> TypeSymbol =>
+        Compilation!.GetMethodReferenceDelegate(symbol)
+
+    private func ReportSelectedLambdaReturnDiagnostics(lambda: BoundFunctionExpression, targetType: TypeSymbol) =>
+        LambdaReturnAnalysis.ReportDiagnostics(Compilation!, self, _diagnostics, lambda, targetType)
+
+    func LambdaReturnServices.RequiresDiagnostic(expression: BoundExpression, targetType: TypeSymbol) -> bool =>
+        ShouldAttemptConversion(expression) && !IsAssignable(targetType, expression, out _)
+
+    func LambdaReturnServices.ReportConversion(expression: BoundExpression, targetType: TypeSymbol, location: Location) =>
+        ReportCannotConvertExpressionToType(expression, targetType, location)
+
+    private func RecordLambdaTargets(argumentExpression: ExpressionSyntax, methods: ImmutableArray<MethodSymbol>,
+        parameterIndex: int, extensionReceiverImplicit: bool = false, receiverType: TypeSymbol? = null,
+        pipeReceiverImplicit: bool = false, preInferredSubstitutions: Dictionary<TypeParameterSymbol, TypeSymbol>? = null) {
+        let lambda: FunctionExpressionSyntax = argumentExpression else {
+            return
+        }
+        DelegateTargets.Record(lambda, methods, parameterIndex, extensionReceiverImplicit, receiverType,
+            pipeReceiverImplicit, preInferredSubstitutions)
+    }
+
+    func LambdaCandidateServices.NominalTarget(type: NamedTypeSymbol) -> NamedTypeSymbol? =>
+        Compilation!.GetNominalCallableTarget(type)
+
+    private field _lambdas: LambdaBinding?
+
+    private val Lambdas: LambdaBinding {
+        get {
+            if let existing: LambdaBinding = _lambdas {
+                return existing
+            }
+            let created = LambdaBinding(self)
+            _lambdas = created
+            return created
+        }
+    }
+
+    private func EnsureLambdaCompatible(parameter: ParameterSymbol, lambda: BoundFunctionExpression) -> bool =>
+        Lambdas.Accepts(parameter, lambda)
+
+    val LambdaBindingServices.Functions: FunctionExpressionServices => Compilation!
+
+    val LambdaBindingServices.Counters: LambdaReplayInstrumentation => Compilation!.PerformanceInstrumentation.LambdaReplay
+
+    func LambdaBindingServices.HasErrors(lambda: BoundFunctionExpression) -> bool => HasExpressionErrors(lambda)
+
+    func LambdaBindingServices.HasBinding(syntax: SyntaxNode) -> bool => TryGetCachedBoundNode(syntax) is not null
+
+    func LambdaBindingServices.BindBody(unbound: BoundUnboundFunctionExpression, delegateType: NamedTypeSymbol) -> BoundFunctionExpression? =>
+        LambdaBodyReplay.Bind(self, unbound, delegateType)
+
+    val LambdaBodyServices.Owner: Symbol => _containingSymbol
+
+    val LambdaBodyServices.Returns: AsyncReturnTypeServices => Compilation!
+
+    func LambdaBodyServices.References(syntax: SyntaxNode) -> SyntaxReference[] => GetDeclaringSyntaxReferences(syntax)
+
+    func LambdaBodyServices.Resolve(syntax: TypeSyntax) -> TypeSymbol => ResolveTypeSyntaxOrError(syntax)
+
+    val LambdaBodyServices.Parent: Binder => self
+
+    func LambdaBodyServices.UnwrapTarget(target: TypeSymbol) -> TypeSymbol => UnwrapTaskLikeTargetType(UnwrapAlias(target))
+
+    func LambdaBodyServices.ConvertValue(body: BoundExpression, source: TypeSymbol, target: TypeSymbol,
+        syntax: ExpressionSyntax) -> BoundExpression? =>
+        if IsAssignable(target, source, out let conversion) {
+            ApplyConversion(body, target, conversion, syntax)
+        } else {
+            null
+        }
+
+    func LambdaBodyServices.Publish(syntax: FunctionExpressionSyntax, result: BoundFunctionExpression) {
+        DelegateTargets.Set(syntax, result.CandidateDelegates)
+        CacheBoundNode(syntax, result)
+    }
+}
