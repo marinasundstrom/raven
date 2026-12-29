@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve delegating constructor arguments across protected regions (2026-12-29)
+
+The emitted SubmissionVariableSymbol constructor entered two enumeration
+regions with the receiver and earlier arguments still on the stack. For
+base and sibling calls both .NET emitters now store converted arguments
+through the last empty-stack boundary before loading self. Preserve the
+ordinary construction path and retain addresses for by-reference parameters.
+The native linear constructor planner is separate.
+
+Primary base arguments, explicit base calls and self delegation each
+reproduced InvalidProgramException before the fix. On .NET 11 the C#
+and hybrid Raven object creation emitters passed 28 constructor cases,
+257 adjacent cases and 7,724 parity cases. The emitted Raven emitter
+passed IL verification. A separate compilation combining two base
+spreads and an indexed record store had five IL verification errors
+before these two fixes and none with either revised host.
+Direct binding of ObjectCreationEmission.rvn passed without a seed reference.
+
 ## Preserve assignment destinations across nested collection spreads (2026-12-29)
 
 The seed-free .NET 11 compilation of 2,865 Raven inputs at `4afa9fb9a`

@@ -7,6 +7,28 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class SelfConstructorInitializerTests
 {
     [Theory]
+    [InlineData("class Derived(values: List<int>) : Base(values.Count, [...values]) {}")]
+    [InlineData("class Derived : Base { init(values: List<int>) : base(values.Count, [...values]) {} }")]
+    [InlineData("class Derived(val Count: int, val Items: int[]) { init(values: List<int>) : self(values.Count, [...values]) {} }")]
+    public void DelegatingConstructorPreservesEarlierArgumentsAcrossSpread(string derived)
+    {
+        Assert.Equal(42, Execute($$"""
+            import System.Collections.Generic.*
+            open class Base(val Count: int, val Items: int[]) {}
+            {{derived}}
+            static class Probe {
+                static func Run() -> int {
+                    let values = List<int>()
+                    values.Add(41)
+                    let item = Derived(values)
+                    values.Clear()
+                    return item.Count + item.Items[0]
+                }
+            }
+            """));
+    }
+
+    [Theory]
     [InlineData("class Derived : Base { init() : base(42) {} }")]
     [InlineData("class Derived() : Base(42) {}")]
     public void AccessibleBaseOverloadWinsOverPrivateExactMatch(string derived)

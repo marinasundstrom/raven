@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -24,13 +26,18 @@ internal static class ObjectCreationEmission
             return;
         }
 
-        if (receiver is not null)
-            host.EmitExpression(receiver, emitAddress: constructor.ContainingType?.IsValueType == true);
-
         var parameters = constructor.Parameters;
         var index = 0;
-        foreach (var argument in node.Arguments)
-            InvocationArgumentEmission.Emit(host, argument, parameters[index++]);
+        if (receiver is BoundSelfExpression self)
+            index = EmitInitializerArguments(host, node, self);
+        else
+        {
+            if (receiver is not null)
+                host.EmitExpression(receiver, emitAddress: constructor.ContainingType?.IsValueType == true);
+
+            foreach (var argument in node.Arguments)
+                InvocationArgumentEmission.Emit(host, argument, parameters[index++]);
+        }
 
         if (index == 0 && parameters is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Unit }])
             host.EmitUnitValue();
@@ -40,6 +47,33 @@ internal static class ObjectCreationEmission
             DebugUtils.PrintDebug($"[CodeGen:CtorEmit] {constructor} target={node.Type} -> {info.DeclaringType?.FullName}::.ctor");
 
         host.ILGenerator.Emit(receiver is null ? OpCodes.Newobj : OpCodes.Call, info);
+    }
+
+    private static int EmitInitializerArguments(ExpressionGenerator host, BoundObjectCreationExpression node, BoundSelfExpression self)
+    {
+        var arguments = node.Arguments as IReadOnlyList<BoundExpression> ?? node.Arguments.ToArray();
+        var parameters = node.Constructor.Parameters;
+        var count = arguments.Count;
+        while (count > 0 && !BoundNodeFacts.RequiresEmptyStack(arguments[count - 1]))
+            count--;
+
+        // Loading self has no side effects. Keep it off the stack until the last protected argument.
+        var slots = count == 0 ? [] : new IILocal[count];
+        for (var i = 0; i < count; i++)
+        {
+            var parameter = parameters[i];
+            InvocationArgumentEmission.Emit(host, arguments[i], parameter);
+            var type = host.ResolveClrType(parameter.Type);
+            slots[i] = AssignmentEmission.Save(host, RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef ? type.MakeByRefType() : type);
+        }
+
+        host.EmitExpression(self, emitAddress: node.Constructor.ContainingType?.IsValueType == true);
+        foreach (var slot in slots)
+            host.ILGenerator.Emit(OpCodes.Ldloc, slot);
+        for (var i = count; i < arguments.Count; i++)
+            InvocationArgumentEmission.Emit(host, arguments[i], parameters[i]);
+
+        return arguments.Count;
     }
 
     private static ConstructorInfo Resolve(ExpressionGenerator host, MethodSymbol symbol, TypeSymbol? target)

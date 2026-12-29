@@ -2415,6 +2415,14 @@ static/instance filtering and constructor-parameter ownership without depending 
 Compilation. Host runtime tests and portable-plan admission are
 validation of these layers, not evidence of native neoCLR execution.
 
+For .NET constructor delegation, a spread can start a protected region
+before the base or sibling constructor is called. The emitter evaluates
+arguments in order and saves them through the last argument that requires
+an empty stack. It then loads the receiver, restores the saved arguments
+and evaluates any remaining arguments. This also applies to a primary
+constructor's base argument list. By-reference arguments retain their
+storage addresses.
+
 The portable planner resolves constructor calls in `LinearConstructorCall`
 after binding has supplied optional arguments. Explicit `self(...)` and
 `base(...)` calls require one bound argument per target parameter. Implicit
