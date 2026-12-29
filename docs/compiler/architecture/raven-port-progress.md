@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve by-reference signatures on constructed generic members (2026-12-29)
+
+The text of the interop spec still recommended `&expr` for by-reference
+arguments. Corrected it to match existing call syntax. Both span constructor
+regressions bound correctly with `in` and `ref`, then failed during reflection
+lookup. Both .NET resolvers now account for the parameter passing mode after
+substitution and avoid wrapping an existing by-reference type twice.
+
+Both runtime tests now read the borrowed value. The .NET 11 C# build and the
+C# host using the compiled Raven parameter lookup helper passed the same
+7,739 shared tests. The helper verified against its friend assembly. The
+native neoCLR backend does not use this reflection lookup and was not run.
+
 ## Compile the text layer in shared parity (2026-12-29)
 
 Both parity hosts now compile the 13 independent Raven text files against the

@@ -19,7 +19,13 @@ internal static class SubstitutedMemberCodeGenResolver {
 
         let types = Type[](parameters.Length)
         for index in 0..parameters.Length {
-            types[index] = TypeSymbolExtensionsForCodeGen.GetClrType(parameters[index].Type, codeGen)
+            let parameter = parameters[index]
+            let type = TypeSymbolExtensionsForCodeGen.GetClrType(parameter.Type, codeGen)
+            types[index] = if RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef {
+                type.MakeByRefType()
+            } else {
+                type
+            }
         }
 
         return types

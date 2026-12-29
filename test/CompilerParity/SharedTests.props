@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/DebugUtilityContractTests.cs" Link="CodeGen/DebugUtilityContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/SubstitutedReferenceConstructorTests.cs" Link="CodeGen/SubstitutedReferenceConstructorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/DecimalValueContractTests.cs" Link="CodeGen/DecimalValueContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ReflectionEmitAdapterContractTests.cs" Link="CodeGen/ReflectionEmitAdapterContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/FrameworkMonikerContractTests.cs" Link="FrameworkMonikerContractTests.cs" />

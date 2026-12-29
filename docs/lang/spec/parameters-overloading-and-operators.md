@@ -25,7 +25,8 @@ func TryParse(text: string, out result: int) -> bool {
 
 Declaring a parameter with `ref`, `out`, or `in` passes the argument by
 reference. The callee receives an alias to the caller's storage and callers
-supply such arguments with the address-of operator `&expr`. Plain parameters are
+write `ref value`, `out value`, or `in value` at the call site. A writable
+`ref` argument can also satisfy an `in` parameter. Plain parameters are
 readonly. `ref` parameters can be read and assigned, `in` parameters are
 readonly aliases, and `out` parameters must be assigned before the method
 returns. These modifiers already imply by-reference passing, so their declared

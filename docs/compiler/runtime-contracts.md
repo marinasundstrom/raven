@@ -677,6 +677,14 @@ because the bottom type converts to every type.
 
 # Runtime Contracts
 
+## Constructed generic member lookup (.NET only)
+
+Reflection lookup on a constructed type uses the substituted parameter type
+and its passing mode. Apply the CLR by-reference modifier once for a by-reference
+parameter, including an imported readonly reference. Omitting it can miss a
+constructor or select a by-value overload. Native neoCLR emission does not use
+this reflection resolver.
+
 ## Static local functions (neoCLR native emission)
 
 The portable statement lowerer records a local declaration only when the

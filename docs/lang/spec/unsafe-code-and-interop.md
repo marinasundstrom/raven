@@ -219,24 +219,19 @@ By-reference returns must point to storage that outlives the callee. Returning
 `&local` or `&valueParameter` is rejected because those addresses become invalid
 after the function returns.
 
-## `ref`/`out` arguments
+## `ref`, `out`, and `in` arguments
 
 Parameters can also be declared with an explicit by-reference type using
 `&Type`. That form is valid when the type itself is intentionally part of
 the signature. Separately, `ref`, `out`, and `in` declare by-reference
 parameter passing at the call boundary and already imply aliasing, so
 their parameter types are written as plain `Type`, not `&Type`. For
-example, write `ref value: int`, not `ref value: &int`. When a
-by-reference parameter is passed **into** a function, it behaves just
-like a by-reference local: the callee receives an alias to the caller's
-storage and can both read and write through that reference. Reading a parameter
-in a value expression loads the stored value; passing it onward by reference
-preserves the original storage location. These rules also apply to generic
-by-reference parameters. To mark a
-parameter that must be assigned by the callee before returning, place
-`out` before the parameter name. `ref` and `out` parameters are writable
-aliases; `in` parameters are read-only. At call sites, pass the argument with
-the address operator `&`. The argument must refer to assignable storage.
+example, write `ref value: int`, not `ref value: &int`. At the call site,
+write `ref value`, `out value`, or `in value`. The callee receives an alias to
+that storage. Reading the parameter loads its value, and passing it onward by
+reference preserves the original storage location. Generic parameters follow
+the same rules. The expression `&value` takes an address and does not specify
+an argument passing mode.
 
 A `ref` argument may also be passed to a read-only `in` parameter: writable
 storage can be borrowed without granting the callee mutation rights. This applies
@@ -244,12 +239,8 @@ to imported .NET methods as well, including numeric `Volatile.Read` overloads.
 The converse does not make read-only storage writable; `ref` and `out` parameters
 still require the matching writable argument contract.
 
-By-reference locals and fields never use the `out` modifier—`out` is
-only meaningful at the call boundary to signal definite assignment
-responsibilities between caller and callee. Declaring a local with
-`ref`, `out`, and `in` parameters immediately alias existing storage
-locations. The caller provides that storage with `&expr`; `out`
-requires the callee to assign the aliased storage before returning.
+The `out` modifier applies to parameters and arguments. By-reference locals
+and fields do not use it.
 
 Every local declaration has an initializer, so local initialization is checked
 at the declaration itself. An `out` parameter instead must be assigned on every

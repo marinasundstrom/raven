@@ -20,7 +20,13 @@ internal static class SubstitutedMemberCodeGenResolver
 
         var types = new Type[parameters.Length];
         for (var index = 0; index < parameters.Length; index++)
-            types[index] = TypeSymbolExtensionsForCodeGen.GetClrType(parameters[index].Type, codeGen);
+        {
+            var parameter = parameters[index];
+            var type = TypeSymbolExtensionsForCodeGen.GetClrType(parameter.Type, codeGen);
+            types[index] = RefKindFacts.IsByRef(parameter.RefKind) && !type.IsByRef
+                ? type.MakeByRefType()
+                : type;
+        }
 
         return types;
     }
