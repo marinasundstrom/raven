@@ -16,6 +16,24 @@ the entity to exist in both snapshots.
 These guarantees concern concurrent readers of an immutable snapshot.
 Hosts should coordinate edits when publishing a new current solution.
 
+## Converting and persisting workspaces
+
+`ToRavenWorkspace` takes the current snapshot of an `AdhocWorkspace`.
+It reuses immutable project data, including project references, target
+frameworks, options, document IDs and versions. The destination uses its
+own host services and project and document objects. The two workspaces
+publish edits independently. Conversion does not reload files from disk.
+
+`RavenWorkspace.Create` selects the SDK and default framework. Framework
+references are resolved during project loading when the project needs
+them. Adding a project in memory does not inject the host reference pack.
+
+`SaveDocument` resolves a relative path against the current directory.
+`EnableFileWatching` watches Raven sources under the directories of projects
+with paths. Dispose its return value to stop watching. File notifications
+can arrive more than once. A source that disappears or cannot be read
+during a change notification is skipped.
+
 ## Incremental compilation
 
 A workspace keeps separate caches for builds and analysis. A project can reuse

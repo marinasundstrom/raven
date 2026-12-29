@@ -563,6 +563,11 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildCompilerPluginBuilderTests.cs" Link="MsBuildCompilerPluginBuilderTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectLoaderTests.cs" Link="MsBuildProjectLoaderTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildMetadataProjectGraphTests.cs" Link="MsBuildMetadataProjectGraphTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestAssemblyLoader.cs" Link="TestAssemblyLoader.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.cs" Link="MsBuildProjectSystemServiceTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/RavenWorkspaceTests.cs" Link="RavenWorkspaceTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/SolutionProjectPersistenceTests.cs" Link="SolutionProjectPersistenceTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/PersistenceFileWatcherTests.cs" Link="PersistenceFileWatcherTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.Cache.cs" Link="MsBuildProjectSystemServiceTests.Cache.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.Evaluation.cs" Link="MsBuildProjectSystemServiceTests.Evaluation.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerConfigurationRecoveryTests.cs" Link="AnalyzerConfigurationRecoveryTests.cs" />

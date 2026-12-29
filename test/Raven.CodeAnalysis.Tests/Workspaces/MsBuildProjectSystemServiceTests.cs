@@ -21,7 +21,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project><PropertyGroup><RavenTargetPlatform>{platform}</RavenTargetPlatform></PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var project = workspace.CurrentSolution.GetProject(id)!;
             Assert.Empty(project.MetadataReferences);
@@ -75,7 +75,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                 </Project>
                 """);
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var options = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!;
             Assert.Equal(TargetPlatform.DotNet, options.TargetPlatform);
@@ -104,7 +104,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project><PropertyGroup>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var options = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!;
             Assert.Equal(heap, options.UseHeapAsyncStateMachines);
@@ -126,7 +126,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var contract = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.RuntimeUnitContract;
             Assert.Equal(expectedType, contract?.TypeName);
@@ -148,7 +148,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>{property}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             Assert.Equal(expected, workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.AllowArrayCovariance);
         }
@@ -167,7 +167,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><RavenMetadataCoreAssemblyName>Target</RavenMetadataCoreAssemblyName>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var contract = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.RuntimePropagationContract;
             if (assembly is null) { Assert.Null(contract); return; }
@@ -199,7 +199,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false,
                 requestedConfiguration: null, requestedTargetFramework: null, useHostFrameworkReferences: true,
                 compilerSupportReferencePaths: [typeof(Compilation).Assembly.Location]);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             Assert.Equal("Target.Core", project.CompilationOptions!.MetadataImportOptions!.CoreAssemblyName);
@@ -228,7 +228,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var path = Path.Combine(root, "App.rvnproj");
             File.WriteAllText(path, $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework><RavenMetadataCoreAssemblyName>Target.Core</RavenMetadataCoreAssemblyName>{properties}</PropertyGroup></Project>");
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework, projectSystemService: service);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default, projectSystemService: service);
             var id = workspace.OpenProject(path);
             var contract = workspace.CurrentSolution.GetProject(id)!.CompilationOptions!.RuntimeIterationContract;
             if (acquisition is null) { Assert.Null(contract); return; }
@@ -269,7 +269,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
 
             Assert.Single(service.GetProjectReferencePaths(appProjectPath));
             var firstWorkspace = RavenWorkspace.Create(
-                targetFramework: TestMetadataReferences.TargetFramework,
+                targetFramework: TestTargetFramework.Default,
                 projectSystemService: service);
             firstWorkspace.OpenProject(appProjectPath);
 
@@ -282,7 +282,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
 
             Assert.Single(service.GetProjectReferencePaths(appProjectPath));
             var secondWorkspace = RavenWorkspace.Create(
-                targetFramework: TestMetadataReferences.TargetFramework,
+                targetFramework: TestTargetFramework.Default,
                 projectSystemService: service);
             secondWorkspace.OpenProject(appProjectPath);
 
@@ -436,7 +436,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             var service = new MsBuildProjectSystemService(RavenProjectConventions.Default, resolvePackageReferences: false);
             Assert.Empty(service.GetProjectReferencePaths(projectPath));
             var firstWorkspace = RavenWorkspace.Create(
-                targetFramework: TestMetadataReferences.TargetFramework,
+                targetFramework: TestTargetFramework.Default,
                 projectSystemService: service);
 
             File.WriteAllText(sourcePath, "class AfterX { }");
@@ -528,7 +528,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -597,7 +597,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -639,7 +639,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                 Path.Combine(root, "obj", "Debug", "net10.0", "raven", "generated"),
                 evaluation.GeneratedSourceDirectory);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var options = workspace.CurrentSolution.GetProject(projectId)!.CompilationOptions!;
 
@@ -694,7 +694,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                 """);
 
             Environment.SetEnvironmentVariable("NUGET_PACKAGES", globalPackages);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -734,7 +734,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                   </PropertyGroup>
                 </Project>
                 """);
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             Assert.Equal(emit ? Path.Combine(root, outputPath ?? "obj/Debug/net10.0/generated") : null,
@@ -789,7 +789,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
             Assert.Contains(extensionAssemblyPath, evaluation.AnalyzerReferencePaths);
             Assert.Contains(extensionAssemblyPath, evaluation.GeneratorReferencePaths);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -826,7 +826,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -872,7 +872,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -914,7 +914,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -950,7 +950,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -988,7 +988,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                           </Project>
                                           """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -1042,7 +1042,7 @@ public sealed partial class MsBuildProjectSystemServiceTests
                                              </Project>
                                              """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var libProjectId = workspace.OpenProject(libProjectPath);
             var appProjectId = workspace.OpenProject(appProjectPath);
 
@@ -1109,7 +1109,7 @@ func Main() {
                                              </Project>
                                              """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var appProjectId = workspace.OpenProject(appProjectPath);
 
             var appProject = workspace.CurrentSolution.GetProject(appProjectId)!;
@@ -1187,7 +1187,7 @@ func Main() {
                                              </Project>
                                              """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var libProjectId = workspace.OpenProject(libProjectPath);
             var appProjectId = workspace.OpenProject(appProjectPath);
             var appProject = workspace.CurrentSolution.GetProject(appProjectId)!;
@@ -1263,7 +1263,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(projectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             var sourcePath = Path.Combine(root, "main.rvn");
@@ -1394,7 +1394,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var compilation = workspace.GetCompilation(projectId);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
@@ -1500,7 +1500,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
             var compilation = workspace.GetCompilation(projectId);
@@ -1644,7 +1644,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var compilation = workspace.GetCompilation(projectId);
             var project = workspace.CurrentSolution.GetProject(projectId)!;
@@ -1655,7 +1655,7 @@ func Main() {
             var emitResult = compilation.Emit(peStream);
             Assert.True(emitResult.Success, string.Join(Environment.NewLine, emitResult.Diagnostics));
 
-            using var loaded = TestAssemblyLoader.LoadFromStream(peStream, TestMetadataReferences.Default);
+            using var loaded = TestAssemblyLoader.LoadFromStream(peStream, compilation.References);
             var method = loaded.Assembly.GetType("Harness", throwOnError: true)!
                 .GetMethod("Run", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
 
@@ -1753,7 +1753,7 @@ func Main() {
                 </Project>
                 """);
 
-            var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
             var projectId = workspace.OpenProject(appProjectPath);
             var compilation = workspace.GetCompilation(projectId);
             var project = workspace.CurrentSolution.GetProject(projectId)!;

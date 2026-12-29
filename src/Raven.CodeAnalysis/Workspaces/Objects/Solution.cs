@@ -32,6 +32,9 @@ public sealed class Solution
         _projectInfos = projectInfos;
     }
 
+    internal Solution WithWorkspace(Workspace workspace)
+        => new(_info, workspace.Services, workspace, _projectInfos);
+
     public SolutionId Id => _info.Id;
     public VersionStamp Version => _info.Version;
     public HostServices Services { get; }

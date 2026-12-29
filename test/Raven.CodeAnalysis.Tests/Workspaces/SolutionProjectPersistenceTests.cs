@@ -12,6 +12,50 @@ namespace Raven.CodeAnalysis.Tests;
 public class SolutionProjectPersistenceTests
 {
     [Fact]
+    public void SaveDocumentAcceptsBareFileName()
+    {
+        var ws = new AdhocWorkspace();
+        var project = ws.CurrentSolution.AddProject("App").Projects.Single();
+        var document = project.AddDocument("App.rvn", SourceText.From("class App {}"));
+        var file = Guid.NewGuid().ToString("N") + ".rvn";
+        try
+        {
+            document.SaveDocument(file);
+            Assert.Equal("class App {}", File.ReadAllText(file));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void ConversionPreservesProjectGraphAndIsolatesChanges()
+    {
+        var ws = new AdhocWorkspace();
+        var original = ws.CurrentSolution;
+        var app = ProjectId.CreateNew(original.Id);
+        var library = ProjectId.CreateNew(original.Id);
+        var document = DocumentId.CreateNew(library);
+        ws.OpenSolution(original.AddProject(library, "Library")
+            .WithTargetFramework(library, "net10.0")
+            .AddDocument(document, "Library.rvn", SourceText.From("class Before {}"))
+            .AddProject(app, "App")
+            .AddProjectReference(app, new ProjectReference(library)));
+
+        var raven = ws.ToRavenWorkspace();
+        var snapshot = raven.CurrentSolution;
+        Assert.Same(raven, snapshot.Workspace);
+        Assert.Same(raven.Services, snapshot.Services);
+        Assert.Equal(library, Assert.Single(snapshot.GetProject(app)!.ProjectReferences).ProjectId);
+        Assert.Equal("net10.0", snapshot.GetProject(library)!.TargetFramework);
+        Assert.NotSame(ws.CurrentSolution.GetProject(library), snapshot.GetProject(library));
+        raven.TryApplyChanges(snapshot.WithDocumentText(document, SourceText.From("class After {}")));
+        Assert.Equal("class After {}", raven.CurrentSolution.GetDocument(document)!.Text.ToString());
+        Assert.Equal("class Before {}", ws.CurrentSolution.GetDocument(document)!.Text.ToString());
+    }
+
+    [Fact]
     public void AdHocWorkspace_SaveDocument_WritesFile()
     {
         var ws = new AdhocWorkspace();
@@ -25,9 +69,15 @@ public class SolutionProjectPersistenceTests
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, "Program.rvn");
-        doc.SaveDocument(path);
-        Assert.True(File.Exists(path));
-        Assert.Contains("print", File.ReadAllText(path));
+        try
+        {
+            doc.SaveDocument(path);
+            Assert.Equal("print", File.ReadAllText(path));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
     }
 
     [Fact]

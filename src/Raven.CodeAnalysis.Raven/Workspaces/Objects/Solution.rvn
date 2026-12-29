@@ -31,6 +31,9 @@ public class Solution {
         _projectInfos = projectInfos
     }
 
+    internal func WithWorkspace(workspace: Workspace) -> Solution =>
+        Solution(_info, workspace.Services, workspace, _projectInfos)
+
     val Id: SolutionId => _info.Id
 
     val Version: VersionStamp => _info.Version

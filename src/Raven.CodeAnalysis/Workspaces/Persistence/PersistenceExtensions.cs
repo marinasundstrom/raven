@@ -28,8 +28,9 @@ public static class PersistenceExtensions
     {
         if (document is null) throw new ArgumentNullException(nameof(document));
         if (filePath is null) throw new ArgumentNullException(nameof(filePath));
-        Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-        File.WriteAllText(filePath, document.Text.ToString());
+        var fullPath = Path.GetFullPath(filePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+        File.WriteAllText(fullPath, document.Text.ToString());
     }
 
     public static IDisposable EnableFileWatching(this Workspace workspace)

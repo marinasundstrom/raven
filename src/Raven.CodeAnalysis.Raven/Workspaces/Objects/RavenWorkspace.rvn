@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+import System.Linq.*
+
+/// A workspace that resolves framework references when loading projects.
+public class RavenWorkspace : Workspace {
+    private readonly field _sdkVersion: string
+
+    private init(sdkVersion: string, defaultTargetFramework: string,
+        projectSystemService: IProjectSystemService?, workspaceEventSink: IWorkspaceEventSink?)
+        : base("Raven", HostServices(SyntaxTreeProvider(), PersistenceService(),
+            projectSystemService ?? MsBuildProjectSystemService(), workspaceEventSink)) {
+        _sdkVersion = sdkVersion
+        DefaultTargetFramework = defaultTargetFramework
+    }
+
+    static func Create(sdkVersion: string? = null, targetFramework: string? = null,
+        projectSystemService: IProjectSystemService? = null, workspaceEventSink: IWorkspaceEventSink? = null) -> RavenWorkspace {
+        var pattern = sdkVersion
+        if let version: string = sdkVersion {
+            if !string.IsNullOrWhiteSpace(version) && !version.Contains('*') && !version.Contains('?') {
+                pattern = version + "*"
+            }
+        }
+
+        let resolved = TargetFrameworkResolver.ResolveLatestInstalledVersion(pattern, targetFramework)
+        return RavenWorkspace(pattern ?? "*", resolved.Moniker.ToTfm(), projectSystemService, workspaceEventSink)
+    }
+
+    internal val DefaultTargetFramework: string { get; }
+
+    internal func GetFrameworkReferences(targetFramework: string) -> MetadataReference[] {
+        let version = TargetFrameworkResolver.ResolveVersion(targetFramework)
+        let paths = TargetFrameworkResolver.GetReferenceAssemblies(version, _sdkVersion)
+        if paths.Length == 0 {
+            return [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]
+        }
+
+        return paths.Where(File.Exists).Select(MetadataReference.CreateFromFile).ToArray()
+    }
+
+    func AddProject(name: string, filePath: string? = null, assemblyName: string? = null,
+        compilationOptions: CompilationOptions? = null, targetFramework: string? = null,
+        documentationOptions: ProjectDocumentationOptions? = null, parseOptions: ParseOptions? = null) -> ProjectId {
+        let options = compilationOptions ?? CompilationOptions(OutputKind.ConsoleApplication)
+        let solution = CurrentSolution
+        let projectId = ProjectId.CreateNew(solution.Id)
+        let added = solution.AddProject(projectId, name, filePath, assemblyName, options, documentationOptions, parseOptions)
+        TryApplyChanges(added.WithTargetFramework(projectId, targetFramework))
+        return projectId
+    }
+}

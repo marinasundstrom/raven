@@ -20,6 +20,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port RavenWorkspace and persistence (2026-12-29)
+
+Ported project service callbacks, opening, saving and file watching.
+Converting an ad hoc workspace preserves solution data and rebinds the
+project objects to their new host. The workspaces can be edited independently.
+Both implementations avoid an unused eager SDK reference array. Watchers
+register before enabling notifications and no longer retain a project
+snapshot. Relative project paths and bare document names work.
+
+On .NET 11 all 83 workspace cases passed against the Raven component and
+both full libraries. The C# reference passed 110 adjacent cases, including
+the original 81 workspace cases. The C# bootstrap compiler emitted a fresh
+Raven library from 2,983 sources with 194 references in 48 minutes 48 seconds.
+The SHA-256 was `b56ed4247fe884151b29e4f3340834cead24eadd750366407cdd621c21acc85d`.
+The assembly loaded by the parity runner matched the emitted file byte for
+byte. All 8,536 C# test cases matched by name in the 8,600 passing Raven
+cases, including all six new event cases. The remaining 64 are Raven-only.
+IL verification found the same three unverifiable methods as the previous
+build in FormatTargetName, Attribute and EmitDecimal. No new issues appeared.
+
+The input snapshot follows `8c7bafa0d` with the event and workspace changes.
+It excludes the later code actions tested separately while the build ran.
+This was a C#-seeded library build, not a new self-build or native run.
+
 ## Bind nullable delegate targets and event reads (2026-12-29)
 
 The Raven workspace watcher's constructor and disposal exposed a delegate

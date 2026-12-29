@@ -54,34 +54,35 @@ public class PersistenceService
             _workspace.WorkspaceChanged += OnWorkspaceChanged;
         }
 
-        private static bool IsSource(string path) =>
-            RavenFileExtensions.HasRavenExtension(path);
-
         private void WatchProject(Project project)
         {
-            var path = project.FilePath;
-            if (string.IsNullOrEmpty(path))
+            if (string.IsNullOrEmpty(project.FilePath))
                 return;
-            var dir = Path.GetDirectoryName(path)!;
-            var watcher = new FileSystemWatcher(dir)
+
+            var id = project.Id;
+            var watcher = new FileSystemWatcher(Path.GetDirectoryName(Path.GetFullPath(project.FilePath))!)
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
                 IncludeSubdirectories = true,
-                EnableRaisingEvents = true,
                 Filter = "*.*"
             };
-            watcher.Created += (s, e) => OnChanged(project.Id, e);
-            watcher.Changed += (s, e) => OnChanged(project.Id, e);
-            watcher.Deleted += (s, e) => OnDeleted(project.Id, e);
-            watcher.Renamed += (s, e) => OnRenamed(project.Id, e);
-            _watchers[project.Id] = watcher;
+            watcher.Created += (_, e) => OnChanged(id, e.FullPath);
+            watcher.Changed += (_, e) => OnChanged(id, e.FullPath);
+            watcher.Deleted += (_, e) => OnDeleted(id, e.FullPath);
+            watcher.Renamed += (_, e) =>
+            {
+                OnDeleted(id, e.OldFullPath);
+                OnChanged(id, e.FullPath);
+            };
+            _watchers[id] = watcher;
+            watcher.EnableRaisingEvents = true;
         }
 
         private void OnWorkspaceChanged(object? sender, WorkspaceChangeEventArgs e)
         {
             if (e.Kind == WorkspaceChangeKind.ProjectAdded && e.ProjectId is { } pid)
             {
-                var project = _workspace.CurrentSolution.GetProject(pid);
+                var project = e.NewSolution.GetProject(pid);
                 if (project is not null)
                     WatchProject(project);
             }
@@ -92,52 +93,47 @@ public class PersistenceService
             }
         }
 
-        private void OnChanged(ProjectId projectId, FileSystemEventArgs e)
+        private void OnChanged(ProjectId id, string path)
         {
-            if (!IsSource(e.FullPath))
-                return;
-            try
-            {
-                var solution = _workspace.CurrentSolution;
-                var project = solution.GetProject(projectId);
-                if (project is null)
-                    return;
-                var doc = project.Documents.FirstOrDefault(d => string.Equals(d.FilePath, e.FullPath, StringComparison.OrdinalIgnoreCase));
-                var text = SourceText.From(File.ReadAllText(e.FullPath));
-                if (doc is null)
-                {
-                    var docId = DocumentId.CreateNew(projectId);
-                    solution = solution.AddDocument(docId, Path.GetFileName(e.FullPath), text, e.FullPath);
-                }
-                else
-                {
-                    solution = solution.WithDocumentText(doc.Id, text);
-                }
-                _workspace.TryApplyChanges(solution);
-            }
-            catch
-            {
-                // ignore file read errors
-            }
-        }
-
-        private void OnDeleted(ProjectId projectId, FileSystemEventArgs e)
-        {
-            if (!IsSource(e.FullPath))
+            if (!RavenFileExtensions.HasRavenExtension(path))
                 return;
             var solution = _workspace.CurrentSolution;
-            var project = solution.GetProject(projectId);
-            var doc = project?.Documents.FirstOrDefault(d => string.Equals(d.FilePath, e.FullPath, StringComparison.OrdinalIgnoreCase));
-            if (doc is null)
+            if (solution.GetProject(id) is not { } project)
                 return;
-            solution = solution.RemoveDocument(doc.Id);
-            _workspace.TryApplyChanges(solution);
+            var document = project.Documents.FirstOrDefault(d => string.Equals(d.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            if (ReadSource(path) is not { } text)
+                return;
+
+            var updated = document is not null
+                ? solution.WithDocumentText(document.Id, text)
+                : solution.AddDocument(DocumentId.CreateNew(id), Path.GetFileName(path), text, path);
+            _workspace.TryApplyChanges(updated);
         }
 
-        private void OnRenamed(ProjectId projectId, RenamedEventArgs e)
+        private static SourceText? ReadSource(string path)
         {
-            OnDeleted(projectId, new FileSystemEventArgs(WatcherChangeTypes.Deleted, Path.GetDirectoryName(e.OldFullPath)!, Path.GetFileName(e.OldFullPath)));
-            OnChanged(projectId, new FileSystemEventArgs(WatcherChangeTypes.Created, Path.GetDirectoryName(e.FullPath)!, Path.GetFileName(e.FullPath)));
+            try
+            {
+                return SourceText.From(File.ReadAllText(path));
+            }
+            catch (IOException)
+            {
+                return null;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
+        private void OnDeleted(ProjectId id, string path)
+        {
+            if (!RavenFileExtensions.HasRavenExtension(path))
+                return;
+            var solution = _workspace.CurrentSolution;
+            var document = solution.GetProject(id)?.Documents.FirstOrDefault(d => string.Equals(d.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            if (document is not null)
+                _workspace.TryApplyChanges(solution.RemoveDocument(document.Id));
         }
 
         public void Dispose()
