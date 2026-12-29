@@ -57,15 +57,9 @@ public static class BoundTreePrinter
             return;
         }
 
-        var cache = GetBoundNodeCache(model, view);
-        if (cache.Count == 0)
-        {
-            ForceBind(model, view);
-            cache = GetBoundNodeCache(model, view);
-        }
-
-        var nodeToSyntax = BuildNodeToSyntaxMap(cache);
-        var roots = GetSyntacticRootNodes(cache);
+        var cache = model.CollectBoundTreeNodes(view);
+        var nodeToSyntax = BoundTreeProjection.BuildNodeToSyntaxMap(cache);
+        var roots = BoundTreeProjection.GetSyntacticRootNodes(cache);
         if (cache.Count > 0)
             PopulateMissingSyntaxMappings(model, roots, nodeToSyntax);
 
@@ -175,66 +169,6 @@ public static class BoundTreePrinter
             => new(name, Node: null, children);
     }
 
-    private static Dictionary<SyntaxNode, (Binder, BoundNode)> GetBoundNodeCache(SemanticModel model, BoundTreeView view)
-    {
-        var fieldName = view switch
-        {
-            BoundTreeView.Original => "_boundNodeCache2",
-            BoundTreeView.Lowered => "_loweredBoundNodeCache2",
-            _ => "_boundNodeCache2"
-        };
-        var field = typeof(SemanticModel).GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Instance);
-        if (field?.GetValue(model) is IEnumerable<KeyValuePair<SyntaxNode, (Binder, BoundNode)>> cache)
-            return cache.ToDictionary(static kvp => kvp.Key, static kvp => kvp.Value);
-
-        var property = typeof(SemanticModel).GetProperty(fieldName, BindingFlags.NonPublic | BindingFlags.Instance);
-        if (property?.GetValue(model) is IEnumerable<KeyValuePair<SyntaxNode, (Binder, BoundNode)>> propertyCache)
-            return propertyCache.ToDictionary(static kvp => kvp.Key, static kvp => kvp.Value);
-
-        return [];
-    }
-
-    private static void ForceBind(SemanticModel model, BoundTreeView view)
-    {
-        var root = model.SyntaxTree.GetRoot();
-        foreach (var node in root.DescendantNodesAndSelf())
-        {
-            switch (node)
-            {
-                case StatementSyntax:
-                case ExpressionSyntax:
-                    try
-                    {
-                        model.GetBoundNode(node, view);
-                    }
-                    catch
-                    {
-                        // Ignore nodes that cannot be bound (e.g. declarations).
-                    }
-
-                    break;
-            }
-        }
-    }
-
-    private static Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> BuildNodeToSyntaxMap(
-     Dictionary<SyntaxNode, (Binder Binder, BoundNode Node)> cache)
-    {
-        var map = new Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)>(ReferenceEqualityComparer.Instance);
-
-        foreach (var kvp in cache)
-        {
-            var syntax = kvp.Key;
-            var binder = kvp.Value.Binder;
-            var node = kvp.Value.Node;
-
-            if (!map.ContainsKey(node))
-                map[node] = (syntax, binder);
-        }
-
-        return map;
-    }
-
     private static void PopulateMissingSyntaxMappings(
         SemanticModel model,
         IEnumerable<BoundNode> roots,
@@ -273,90 +207,6 @@ public static class BoundTreePrinter
 
         foreach (var child in EnumerateChildNodes(GetChildren(node, includeChildPropertyNames: false, groupChildCollections: false, displayCollectionIndices: false)))
             PopulateMissingSyntaxMappings(model, child, nodeToSyntax, visited, binderForChildren);
-    }
-
-    private static List<BoundNode> GetSyntacticRootNodes(Dictionary<SyntaxNode, (Binder Binder, BoundNode Node)> cache)
-    {
-        // A syntactic root is a bound node whose syntax span is not strictly contained
-        // within another cached syntax span that was bound by the *same binder instance*.
-        // This keeps separate roots for different binder regions (e.g. top-level vs method body).
-
-        var entries = cache.Select(kvp => (Syntax: kvp.Key, Binder: kvp.Value.Binder, Node: kvp.Value.Node)).ToList();
-
-        static bool ContainsStrict(TextSpan outer, TextSpan inner)
-            => outer.Start <= inner.Start && outer.End >= inner.End && (outer.Start != inner.Start || outer.End != inner.End);
-
-        var roots = new List<(SyntaxNode Syntax, Binder Binder, BoundNode Node)>();
-
-        foreach (var e in entries)
-        {
-            var isContainedBySameBinder = false;
-
-            foreach (var other in entries)
-            {
-                if (ReferenceEquals(other.Syntax, e.Syntax))
-                    continue;
-
-                if (!ReferenceEquals(other.Binder, e.Binder))
-                    continue;
-
-                if (ContainsStrict(other.Syntax.Span, e.Syntax.Span))
-                {
-                    isContainedBySameBinder = true;
-                    break;
-                }
-            }
-
-            if (!isContainedBySameBinder)
-                roots.Add(e);
-        }
-
-        roots.Sort((a, b) =>
-        {
-            var cmp = a.Syntax.Span.Start.CompareTo(b.Syntax.Span.Start);
-            if (cmp != 0)
-                return cmp;
-
-            // If same start, prefer the larger span first.
-            cmp = b.Syntax.Span.Length.CompareTo(a.Syntax.Span.Length);
-            if (cmp != 0)
-                return cmp;
-
-            return string.Compare(a.Node.GetType().Name, b.Node.GetType().Name, StringComparison.Ordinal);
-        });
-
-        // Deduplicate in case multiple syntax nodes map to the same bound node.
-        var unique = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
-        var result = new List<BoundNode>();
-        foreach (var r in roots)
-        {
-            if (unique.Add(r.Node))
-                result.Add(r.Node);
-        }
-
-        return result;
-    }
-
-    private static int CompareSyntax(
-     IReadOnlyDictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
-     BoundNode left,
-     BoundNode right)
-    {
-        var hasLeft = nodeToSyntax.TryGetValue(left, out var leftInfo);
-        var hasRight = nodeToSyntax.TryGetValue(right, out var rightInfo);
-
-        if (!hasLeft && !hasRight)
-            return string.Compare(left.GetType().Name, right.GetType().Name, StringComparison.Ordinal);
-        if (!hasLeft)
-            return -1;
-        if (!hasRight)
-            return 1;
-
-        var comparison = leftInfo.Syntax.Span.Start.CompareTo(rightInfo.Syntax.Span.Start);
-        if (comparison != 0)
-            return comparison;
-
-        return string.Compare(left.GetType().Name, right.GetType().Name, StringComparison.Ordinal);
     }
 
     private static void PrintRoot(

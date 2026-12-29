@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port bound tree snapshots and root selection (2026-12-29)
+
+Both semantic models collect the requested original or lowered view
+directly. The C# printer now uses the same helpers as the Raven port for
+the first syntax mapping of each bound node and for root selection.
+The printer no longer reflects over private semantic model fields.
+
+Sort by source start, wider span first, then node kind. Track the furthest
+end separately for each binder instance. A strictly contained entry in
+that binder cannot be a root. Equal spans remain peers and duplicate bound
+nodes are suppressed by reference identity. This replaces a pairwise scan
+with a sort and one pass. Root formatting and child traversal remain C#.
+
+On .NET 11 the original and updated C# printers and a hybrid using the
+three emitted Raven methods passed original, lowered and combined view
+tests and 13 adjacent tests. Both updated paths also passed a shared
+root identity and span test and the same 7,709 parity tests. The probe
+passed IL verification. For 2,000 sibling literal expressions inserted in
+reverse order, the original and updated implementations all produced the
+expected sequence. Three runs after one warmup averaged 513 ms on the
+original, 2.4 ms on C# and 3.7 ms on the hybrid. This local measurement
+includes the order check and excludes parsing and printing.
+All 2,863 Raven inputs parsed and the new projection file passed document
+diagnostics without the C# reference.
+
 ## Port binder tree printing (2026-12-29)
 
 Both printers ask the semantic model to group syntax nodes by binder

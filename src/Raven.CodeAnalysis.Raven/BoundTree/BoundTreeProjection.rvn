@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class SemanticModel {
+    internal func CollectBoundTreeNodes(view: BoundTreeView) -> Dictionary<SyntaxNode, (Binder: Binder, Node: BoundNode)> {
+        let cache = if view == BoundTreeView.Lowered then _loweredBoundNodeCache2 else _boundNodeCache2
+        if cache.IsEmpty {
+            for node in SyntaxTree.GetRoot().DescendantNodesAndSelf() {
+                if node is not (StatementSyntax or ExpressionSyntax) {
+                    continue
+                }
+
+                try {
+                    _ = GetBoundNode(node, view)
+                } catch {
+                    // The debug printer should still render the nodes that could be bound.
+                }
+            }
+        }
+
+        return cache.ToDictionary(static func(entry) => entry.Key, static func(entry) => entry.Value)
+    }
+}
+
+internal static class BoundTreeProjection {
+    internal static func BuildNodeToSyntaxMap(
+        cache: Dictionary<SyntaxNode, (Binder: Binder, Node: BoundNode)>
+    ) -> Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)> {
+        let map = Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)>(ReferenceEqualityComparer.Instance)
+        for entry in cache {
+            map.TryAdd(entry.Value.Node, (entry.Key, entry.Value.Binder))
+        }
+        return map
+    }
+
+    private readonly record struct Entry(Span: TextSpan, Binder: Binder, Node: BoundNode)
+
+    internal static func GetSyntacticRootNodes(cache: Dictionary<SyntaxNode, (Binder: Binder, Node: BoundNode)>) -> List<BoundNode> {
+        let entries = List<Entry>(cache.Count)
+        for item in cache {
+            entries.Add(Entry(item.Key.Span, item.Value.Binder, item.Value.Node))
+        }
+
+        entries.Sort(static func(left, right) {
+            let start = left.Span.Start.CompareTo(right.Span.Start)
+            if start != 0 {
+                return start
+            }
+
+            let length = right.Span.Length.CompareTo(left.Span.Length)
+            return if length != 0 then length else string.CompareOrdinal(left.Node.GetType().Name, right.Node.GetType().Name)
+        })
+
+        // Wider spans sort first at each start. Only the furthest end in the
+        // same binder can hide this entry, and equal spans remain peers.
+        let outer = Dictionary<Binder, TextSpan>(ReferenceEqualityComparer.Instance)
+        let unique = HashSet<BoundNode>(ReferenceEqualityComparer.Instance)
+        let roots = List<BoundNode>()
+        for entry in entries {
+            if outer.TryGetValue(entry.Binder, out let span) && span.End >= entry.Span.End {
+                if span != entry.Span {
+                    continue
+                }
+            } else {
+                outer[entry.Binder] = entry.Span
+            }
+
+            if unique.Add(entry.Node) {
+                roots.Add(entry.Node)
+            }
+        }
+
+        return roots
+    }
+}
