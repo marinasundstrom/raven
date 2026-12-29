@@ -6,6 +6,8 @@ the finished compiler easier to maintain. Include the member, the proposed
 change, the reason to defer it, and a test that would detect a change in
 behavior. Mark an entry resolved with the implementing commit when it lands.
 
+Use the [post-port design review](post-port-design-review.md) for API redesign, language changes and candidates for removal. Keep local implementation and performance work here.
+
 ## Deferred proposal for conditional access (2026-12-15)
 
 [Issue #1290](https://github.com/marinasundstrom/raven/issues/1290) proposes

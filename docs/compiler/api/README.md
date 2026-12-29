@@ -2,6 +2,8 @@
 
 This document outlines the API of the Raven compiler, providing guidance on syntax analysis, semantic analysis, and code generation.
 
+See the [post-port API design review](../architecture/post-port-design-review.md#compiler-api-design) for proposed changes and migration checks. The current API remains in effect.
+
 For analyzer, source-generator, refactoring, and language-server hot paths, see
 the [Compiler API performance guidance](performance.md).
 

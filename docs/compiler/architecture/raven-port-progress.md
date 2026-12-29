@@ -20,6 +20,8 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
+
 ## Load standard macros in both parity hosts (2026-12-29)
 
 The Raven test fixture compiles the original macro sources against the

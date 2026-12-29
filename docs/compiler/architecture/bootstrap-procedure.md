@@ -1,5 +1,7 @@
 # Staged bootstrap procedure
 
+Before freezing the seed, review the [compiler API, language and legacy behavior proposals](post-port-design-review.md). Record a decision for each affected contract.
+
 ## Long-term goal
 
 One Raven compiler source tree should build and run on .NET and neoCLR.
