@@ -45,9 +45,14 @@ public sealed class PortableExecutableReference : MetadataReference
 {
     public string FilePath { get; }
 
-    internal PortableExecutableReference(string filePath)
+    internal bool IsRuntimeDiscovery { get; }
+
+    internal PortableExecutableReference(string filePath) : this(filePath, false) { }
+
+    internal PortableExecutableReference(string filePath, bool isRuntimeDiscovery)
     {
         FilePath = filePath;
+        IsRuntimeDiscovery = isRuntimeDiscovery;
     }
 
     public override bool Equals(object? obj)

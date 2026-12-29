@@ -28,6 +28,12 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
         {
             assembly = LoadMetadataAssembly(fullPath);
         }
+        catch (IOException error) when (portable.IsRuntimeDiscovery &&
+            error is FileNotFoundException or DirectoryNotFoundException && !File.Exists(fullPath))
+        {
+            // A temporary host assembly may disappear after runtime discovery.
+            return null;
+        }
         catch (BadImageFormatException)
         {
             // Mixed MSBuild inputs may include native PE files. Preserve their

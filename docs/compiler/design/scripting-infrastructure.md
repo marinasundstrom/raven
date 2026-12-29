@@ -171,7 +171,13 @@ loader details into compiler APIs.
 On .NET, `ScriptOptions.Default` takes a snapshot of platform and loaded
 assembly paths. Each submission rechecks those paths before compilation.
 A temporary assembly that has disappeared since discovery is omitted from
-the submission without modifying the options. References supplied through
+the submission without modifying the options. The .NET loader also handles
+deletion between this check and the actual metadata read. It skips only a
+discovered reference whose path is missing when a file or directory lookup
+fails. Explicit file references keep the normal load behavior. The internal
+discovery flag does not change path equality or hashing.
+
+References supplied through
 `AddReferences` remain in caller order, including duplicates and missing
 files. Hosts must keep explicitly supplied files available while in use.
 

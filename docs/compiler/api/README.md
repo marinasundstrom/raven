@@ -472,7 +472,13 @@ The generated signature preserves array rank and places generic arguments on
 the type that declares them. For example, `List<int>.Enumerator` retains both
 the constructed list and the nested enumerator name.
 
-Optional metadata references supplement the runtime references. Failed emission
+Optional metadata references supplement the runtime references. Discovery
+skips missing paths. If a discovered file or its parent directory disappears
+before metadata import, the .NET loader omits that reference. A path also
+supplied explicitly during discovery retains its position and must remain
+available once accepted. Ordinary compilation references are still required.
+
+Failed emission
 throws `RavenCompilationException` with the full diagnostic collection in
 `Diagnostics`. Successful compilation loads the assembly into the default
 .NET load context.

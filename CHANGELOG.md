@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- .NET runtime compilation and scripting now tolerate a temporary host
+  assembly disappearing after discovery but before metadata loading.
+  Explicitly requested references still report missing files at load time.
+
 - Implementing missing interface members now preserves static properties
   and local line endings, emits identical stubs only once and avoids a
   spare blank line before an inline closing brace.

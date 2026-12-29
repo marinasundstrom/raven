@@ -44,8 +44,13 @@ public abstract class MetadataReference : IEquatable<MetadataReference> {
 public class PortableExecutableReference : MetadataReference {
     val FilePath: string { get; }
 
-    internal init(filePath: string) {
+    internal val IsRuntimeDiscovery: bool { get; }
+
+    internal init(filePath: string) : self(filePath, false) { }
+
+    internal init(filePath: string, isRuntimeDiscovery: bool) {
         FilePath = filePath
+        IsRuntimeDiscovery = isRuntimeDiscovery
     }
 
     override func Equals(obj: object?) -> bool {

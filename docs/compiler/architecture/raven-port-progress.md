@@ -20,6 +20,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Tolerate vanished runtime discoveries on .NET (2026-12-29)
+
+The interface parity run uncovered a race between runtime compilation
+and workspace cleanup. AnswerMacros.dll existed at reference discovery
+and its directory disappeared before the metadata read. In both sources
+a discovered file now carries its origin to the .NET loader. The loader
+skips a missing file or directory only when that reference was discovered
+and the path is gone. An explicit request for the same path wins without
+changing reference order. File reference equality remains path-based.
+This concerns runtime host discovery. Native neoCLR image loading does
+not use this .NET discovery mechanism.
+
+Two deterministic cases removed the file or parent directory between
+discovery and setup. Both failed when run against the previous Raven
+loader with the new resolver. They passed on both corrected versions,
+including controls for explicit references. The 17 focused cases matched.
+
+On .NET 11 all 35 adjacent C# cases passed. All 8,628 shared cases
+matched by name, including the original runtime failure. Raven passed
+8,692 cases including 64 Raven-only cases. The compiler built the Raven
+reference, resolver, semantic loader and its interface. The temporary
+host used the new reference state and seven compiled methods with the
+previous parser and code-action components. IL verification reported the
+same three existing findings. This was component validation, without a
+fresh whole-library self-build or native execution.
+
 ## Port implementation of missing interface members (2026-12-29)
 
 Both providers group reported signatures by contract and walk each

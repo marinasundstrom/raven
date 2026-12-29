@@ -7,42 +7,55 @@ internal static class RuntimeMetadataReferenceResolver
     internal static ImmutableArray<MetadataReference> CreateReferences(
         IEnumerable<MetadataReference>? additionalReferences = null)
     {
-        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var platform = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
+        var paths = platform?.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) ?? [];
+        return CreateReferencesFromPaths(paths, additionalReferences, AppDomain.CurrentDomain.GetAssemblies());
+    }
+
+    internal static ImmutableArray<MetadataReference> CreateReferencesFromPaths(
+        IEnumerable<string> paths, IEnumerable<MetadataReference>? additionalReferences,
+        System.Reflection.Assembly[]? loaded = null)
+    {
+        var indices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var references = ImmutableArray.CreateBuilder<MetadataReference>();
+        foreach (var path in paths)
+            AddPath(indices, references, path, true);
 
-        void AddPath(string? path)
+        if (loaded is not null)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-                return;
-
-            var fullPath = Path.GetFullPath(path);
-            if (paths.Add(fullPath))
-                references.Add(MetadataReference.CreateFromFile(fullPath));
-        }
-
-        if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string platformAssemblies)
-        {
-            foreach (var path in platformAssemblies.Split(
-                         Path.PathSeparator,
-                         StringSplitOptions.RemoveEmptyEntries))
+            foreach (var assembly in loaded)
             {
-                AddPath(path);
+                if (!assembly.IsDynamic)
+                    AddPath(indices, references, assembly.Location, true);
             }
-        }
-
-        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-        {
-            if (!assembly.IsDynamic)
-                AddPath(assembly.Location);
         }
 
         if (additionalReferences is not null)
         {
             foreach (var reference in additionalReferences.OfType<PortableExecutableReference>())
-                AddPath(reference.FilePath);
+                AddPath(indices, references, reference.FilePath, false);
         }
 
         return references.DrainToImmutable();
+    }
+
+    private static void AddPath(Dictionary<string, int> indices, ImmutableArray<MetadataReference>.Builder references,
+        string? path, bool discovered)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return;
+
+        var fullPath = Path.GetFullPath(path);
+        if (indices.TryGetValue(fullPath, out var index))
+        {
+            // An explicit request takes precedence without changing reference order.
+            if (!discovered && references[index] is PortableExecutableReference { IsRuntimeDiscovery: true })
+                references[index] = MetadataReference.CreateFromFile(fullPath);
+            return;
+        }
+
+        indices.Add(fullPath, references.Count);
+        references.Add(new PortableExecutableReference(fullPath, discovered));
     }
 
     // Only the discovered prefix is optional. Preserve explicit references in caller order.

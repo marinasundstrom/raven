@@ -23,6 +23,10 @@ internal partial class DotNetSemanticDataLoader(session: DotNetMetadataSession, 
         var assembly: Assembly? = null
         try {
             assembly = LoadMetadataAssembly(fullPath)
+        } catch (IOException error) when portable.IsRuntimeDiscovery &&
+            error is FileNotFoundException or DirectoryNotFoundException && !File.Exists(fullPath) {
+            // A temporary host assembly may disappear after runtime discovery.
+            return null
         } catch (BadImageFormatException) {
             // Native PE files in mixed MSBuild input lists do not supply CLI symbols.
             return null

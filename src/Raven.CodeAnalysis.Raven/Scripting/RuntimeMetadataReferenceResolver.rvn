@@ -8,39 +8,57 @@ import System.Linq.*
 
 internal static class RuntimeMetadataReferenceResolver {
     internal static func CreateReferences(additionalReferences: IEnumerable<MetadataReference>? = null) -> ImmutableArray<MetadataReference> {
-        let paths = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        let paths: string[] = if let platform: string = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") {
+            platform.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        } else {
+            Array.Empty<string>()
+        }
+        return CreateReferencesFromPaths(paths, additionalReferences, AppDomain.CurrentDomain.GetAssemblies())
+    }
+
+    internal static func CreateReferencesFromPaths(
+        paths: IEnumerable<string>, additionalReferences: IEnumerable<MetadataReference>?,
+        loaded: System.Reflection.Assembly[]? = null
+    ) -> ImmutableArray<MetadataReference> {
+        let indices = Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
         let references = ImmutableArray.CreateBuilder<MetadataReference>()
-
-        func AddPath(path: string?) {
-            if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
-                return
-            }
-
-            let fullPath = Path.GetFullPath(path!)
-            if paths.Add(fullPath) {
-                references.Add(MetadataReference.CreateFromFile(fullPath))
-            }
+        for path in paths {
+            AddPath(indices, references, path, true)
         }
 
-        if let platformAssemblies: string = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") {
-            for path in platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) {
-                AddPath(path)
-            }
-        }
-
-        for assembly in AppDomain.CurrentDomain.GetAssemblies() {
-            if !assembly.IsDynamic {
-                AddPath(assembly.Location)
+        if let assemblies: System.Reflection.Assembly[] = loaded {
+            for assembly in assemblies {
+                if !assembly.IsDynamic {
+                    AddPath(indices, references, assembly.Location, true)
+                }
             }
         }
 
         if let additional: IEnumerable<MetadataReference> = additionalReferences {
             for reference in additional.OfType<PortableExecutableReference>() {
-                AddPath(reference.FilePath)
+                AddPath(indices, references, reference.FilePath, false)
             }
         }
-
         return references.DrainToImmutable()
+    }
+
+    private static func AddPath(
+        indices: Dictionary<string, int>, references: ImmutableArray<MetadataReference>.Builder,
+        path: string?, discovered: bool
+    ) {
+        if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
+            return
+        }
+        let fullPath = Path.GetFullPath(path!)
+        if indices.TryGetValue(fullPath, out let index) {
+            // An explicit request takes precedence without changing reference order.
+            if !discovered && references[index] is PortableExecutableReference { IsRuntimeDiscovery: true } {
+                references[index] = MetadataReference.CreateFromFile(fullPath)
+            }
+            return
+        }
+        indices.Add(fullPath, references.Count)
+        references.Add(PortableExecutableReference(fullPath, discovered))
     }
 
     // Only the discovered prefix is optional. Preserve explicit references in caller order.

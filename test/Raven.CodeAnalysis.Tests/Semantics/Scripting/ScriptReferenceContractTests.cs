@@ -39,6 +39,43 @@ public sealed class ScriptReferenceContractTests
         Assert.Equal(path, Assert.Single(paths.Where(p => p.StartsWith(directory.Path, StringComparison.Ordinal))));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyDiscoveredRuntimeFilesCanVanishBeforeMetadataLoad(bool deleteDirectory)
+    {
+        using var directory = new TemporaryDirectory();
+        var folder = Directory.CreateDirectory(Path.Combine(directory.Path, "plugin"));
+        var path = Path.Combine(folder.FullName, "plugin.dll");
+        File.Copy(typeof(ScriptReferenceContractTests).Assembly.Location, path);
+        var explicitFile = MetadataReference.CreateFromFile(path);
+        var discovered = RuntimeMetadataReferenceResolver.CreateReferencesFromPaths([path], null);
+        var requested = RuntimeMetadataReferenceResolver.CreateReferencesFromPaths([path], [explicitFile]);
+        Assert.Single(discovered);
+        Assert.Single(requested);
+        if (deleteDirectory)
+            folder.Delete(recursive: true);
+        else
+            File.Delete(path);
+
+        var core = MetadataReference.CreateFromFile(typeof(object).Assembly.Location);
+        Compilation Create(MetadataReference reference) =>
+            Compilation.Create("Transient", [], [core, reference], new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        var compilation = Create(discovered[0]);
+        Assert.NotNull(compilation.GetAssemblyOrModuleSymbol(core));
+        Assert.Null(compilation.GetAssemblyOrModuleSymbol(discovered[0]));
+
+        foreach (var reference in new[] { explicitFile, requested[0] })
+        {
+            var failure = Record.Exception(() => Create(reference).GetAssemblyOrModuleSymbol(core));
+            if (deleteDirectory)
+                Assert.IsType<DirectoryNotFoundException>(failure);
+            else
+                Assert.IsType<FileNotFoundException>(failure);
+        }
+    }
+
     [Fact]
     public void SubmissionSkipsVanishedRuntimePathsButKeepsExplicitReferences()
     {
