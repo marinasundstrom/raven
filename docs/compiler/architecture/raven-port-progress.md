@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share function and declaration semantics (2026-12-30)
+
+Replaced nine explicit links with both complete directories. MSBuild resolved all 88 tracked files once each per parity project, adding 79 files. The isolated test host also compiled ImportedInitPropertyTests.cs for the metadata fixture used by constructor binding.
+
+The original C# suite, C# parity project and standalone Raven library from `6e8be086a` passed the same 1,474 cases by name and multiplicity on .NET 11. These include invocation and inference, partial declarations, parameter binding, and target-specific semantic checks using host references. This run did not execute native neoCLR programs.
+
 ## Share semantic diagnostics and remove friend lookup allocations (2026-12-30)
 
 Both parity projects resolve all 86 Semantics/Diagnostics files exactly once, adding 75 files. The original C# suite and C# parity host matched on 790 cases from 92 classes on .NET 11. The standalone Raven library at `6e8be086a` passed 788. Two warm friend-access allocation tests measured 80 bytes per call in Raven, including denied requests.
