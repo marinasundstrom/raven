@@ -10,6 +10,19 @@ internal static class ConversionExpressionEmission
     {
         var source = node.Expression.Type!;
         var conversion = node.Conversion;
+        // A null reference alone does not carry the generic stack type at a join or return.
+        if (source.TypeKind == TypeKind.Null && !conversion.IsUserDefined &&
+            node.Type!.GetNonNullableType() is TypeParameterSymbol)
+        {
+            if (node.Expression is not BoundLiteralExpression)
+            {
+                host.EmitRequiredValue(node.Expression);
+                host.ILGenerator.Emit(OpCodes.Pop);
+            }
+            host.EmitDefaultValue(node.Type!);
+            return;
+        }
+
         if (node.Expression is BoundTypeExpression)
         {
             var candidate = conversion.IsUserDefined && conversion.MethodSymbol is { Parameters.Length: 1 } method

@@ -8791,6 +8791,14 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### Generic null results in .NET emission
+
+When a built-in conversion takes a null expression to a reference-constrained
+type parameter, emit the default of that parameter. This preserves the stack
+type at returns and conditional joins, including after null suppression.
+Evaluate nonliteral expressions once before replacing the null result so
+block effects survive. User-defined conversions retain their own behavior.
+
 ### Generic null patterns in CLI emission
 
 Null tests on a generic type parameter use the CLI boxed representation before

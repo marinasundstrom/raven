@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic null results in .NET emission (2026-12-29)
+
+The first whole-library image exposed incorrect generic stack types. A small
+fixture reproduced three IL verification errors for suppressed null and a
+conditional block. Both conversion emitters now preserve the target type
+and run block effects once. The new Debug and Release cases failed before
+the fix. On .NET 11 the C# seed and Raven conversion hybrid each passed
+14 generic tests, 123 adjacent tests and the same 7,724 parity cases. The
+fixture verified on both paths. The changed Raven file bound without errors
+among 2,869 inputs. The ongoing whole-image build predates this fix.
+
 ## Preserve delegating constructor arguments across protected regions (2026-12-29)
 
 The emitted SubmissionVariableSymbol constructor entered two enumeration

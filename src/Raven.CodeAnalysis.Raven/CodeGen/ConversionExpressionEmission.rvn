@@ -8,6 +8,17 @@ internal static class ConversionExpressionEmission {
     internal static func Emit(host: ExpressionGenerator, node: BoundConversionExpression) {
         let source = node.Expression.Type!
         let conversion = node.Conversion
+        // A null reference alone does not carry the generic stack type at a join or return.
+        if source.TypeKind == TypeKind.Null && !conversion.IsUserDefined &&
+            node.Type!.GetNonNullableType() is TypeParameterSymbol {
+            if node.Expression is not BoundLiteralExpression {
+                host.EmitRequiredValue(node.Expression)
+                host.ILGenerator.Emit(OpCodes.Pop)
+            }
+            host.EmitDefaultValue(node.Type!)
+            return
+        }
+
         if node.Expression is BoundTypeExpression {
             let candidate = if conversion.IsUserDefined && conversion.MethodSymbol is MethodSymbol { Parameters.Length: 1 } method {
                 method.Parameters[0].Type

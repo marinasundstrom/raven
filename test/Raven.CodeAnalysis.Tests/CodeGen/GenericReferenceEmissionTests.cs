@@ -20,6 +20,60 @@ public sealed class GenericReferenceEmissionTests(ITestOutputHelper output)
     [Trait("Target", "DotNet")]
     [InlineData(OptimizationLevel.Debug)]
     [InlineData(OptimizationLevel.Release)]
+    public void GenericNullResultsPreserveTheirTargetTypeAndBlockEffects(OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            open class Node {}
+            static class Entry {
+                static var Calls: int = 0
+
+                static func Missing<T>() -> T where T: Node => null!
+
+                static func Choose<T>(missing: bool, value: T) -> T? where T: class {
+                    return if missing {
+                        Calls += 1
+                        null
+                    } else {
+                        value
+                    }
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericNullResults", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
+        var path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.dll");
+        try
+        {
+            using (var stream = File.Create(path))
+            {
+                var result = compilation.Emit(stream);
+                Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            }
+
+            using var image = File.OpenRead(path);
+            using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+            var entry = loaded.Assembly.GetType("Entry")!;
+            var node = loaded.Assembly.GetType("Node")!;
+            Assert.Null(entry.GetMethod("Missing")!.MakeGenericMethod(node).Invoke(null, null));
+            var choose = entry.GetMethod("Choose")!.MakeGenericMethod(typeof(string))
+                .CreateDelegate<Func<bool, string, string?>>();
+            Assert.Equal("kept", choose(false, "kept"));
+            Assert.Null(choose(true, "ignored"));
+            Assert.Equal(1, entry.GetProperty("Calls")!.GetValue(null));
+
+            if (IlVerifyTestHelper.TryResolve(_output))
+                Assert.True(IlVerifyRunner.Verify(null, path, compilation), "Generic null results failed IL verification.");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
     public void GenericDeclarationCaptureChecksObjectBeforeStoring(OptimizationLevel optimization)
     {
         var tree = SyntaxTree.ParseText("""
