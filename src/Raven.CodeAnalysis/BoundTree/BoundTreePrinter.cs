@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -158,17 +157,6 @@ public static class BoundTreePrinter
         return false;
     }
 
-    private readonly record struct ChildEntry(string? Name, BoundNode? Node, IReadOnlyList<ChildEntry>? Children)
-    {
-        public bool IsGroup => Node is null;
-
-        public static ChildEntry ForNode(BoundNode node, string? name)
-            => new(name, node, Children: null);
-
-        public static ChildEntry ForGroup(string name, IReadOnlyList<ChildEntry> children)
-            => new(name, Node: null, children);
-    }
-
     private static void PopulateMissingSyntaxMappings(
         SemanticModel model,
         IEnumerable<BoundNode> roots,
@@ -205,8 +193,8 @@ public static class BoundTreePrinter
         if (nodeToSyntax.TryGetValue(node, out info))
             binderForChildren = info.Binder;
 
-        foreach (var child in EnumerateChildNodes(GetChildren(node, includeChildPropertyNames: false, groupChildCollections: false, displayCollectionIndices: false)))
-            PopulateMissingSyntaxMappings(model, child, nodeToSyntax, visited, binderForChildren);
+        foreach (var child in BoundTreeChildren.GetChildren(node, false, false, false))
+            PopulateMissingSyntaxMappings(model, child.Node!, nodeToSyntax, visited, binderForChildren);
     }
 
     private static void PrintRoot(
@@ -252,24 +240,6 @@ public static class BoundTreePrinter
         var key = MaybeColorize("SynthesizedMethod", AnsiColor.BrightGreen);
         var value = MaybeColorize(FormatSymbol(method), AnsiColor.Cyan);
         Console.WriteLine($"{coloredName} [{key}={value}]");
-    }
-
-    private static IEnumerable<BoundNode> EnumerateChildNodes(IEnumerable<ChildEntry> entries)
-    {
-        foreach (var entry in entries)
-        {
-            if (!entry.IsGroup)
-            {
-                yield return entry.Node!;
-                continue;
-            }
-
-            if (entry.Children is null)
-                continue;
-
-            foreach (var child in EnumerateChildNodes(entry.Children))
-                yield return child;
-        }
     }
 
     private static List<(MethodSymbol Method, BoundBlockStatement Body)> GetSynthesizedMethodRoots(
@@ -334,7 +304,7 @@ public static class BoundTreePrinter
         bool showBinderOnlyOnChange,
         int? parentBinderId)
     {
-        var children = GetChildren(node, includeChildPropertyNames, groupChildCollections, displayCollectionIndices).ToList();
+        var children = BoundTreeChildren.GetChildren(node, includeChildPropertyNames, groupChildCollections, displayCollectionIndices);
         for (var i = 0; i < children.Count; i++)
         {
             PrintRecursive(
@@ -356,7 +326,7 @@ public static class BoundTreePrinter
     }
 
     private static void PrintRecursive(
-        ChildEntry child,
+        BoundTreeChild child,
         IReadOnlyDictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
         string indent,
         bool isLast,
@@ -435,7 +405,7 @@ public static class BoundTreePrinter
         if (nodeToSyntax.TryGetValue(node, out var syntax))
             visitedSyntaxes.Add(syntax.Syntax);
 
-        var children = GetChildren(node, includeChildPropertyNames, groupChildCollections, displayCollectionIndices).ToList();
+        var children = BoundTreeChildren.GetChildren(node, includeChildPropertyNames, groupChildCollections, displayCollectionIndices);
         for (var i = 0; i < children.Count; i++)
         {
             var childIndent = indent + (isLast ? "    " : "│   ");
@@ -455,141 +425,6 @@ public static class BoundTreePrinter
                 showBinderOnlyOnChange,
                 currentBinderId);
         }
-    }
-
-    private static IEnumerable<ChildEntry> GetChildren(BoundNode node, bool includeChildPropertyNames, bool groupChildCollections, bool displayCollectionIndices)
-    {
-        var visitedContainers = new HashSet<object>(ReferenceEqualityComparer.Instance);
-
-        foreach (var property in node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (property.GetIndexParameters().Length > 0)
-                continue;
-
-            if (ShouldSkipProperty(property.Name))
-                continue;
-
-            var value = property.GetValue(node);
-            if (value is null)
-                continue;
-
-            // When requested, group enumerable children under a single property header.
-            if (groupChildCollections && value is IEnumerable enumerable && value is not string)
-            {
-                if (IsDefaultImmutableArray(value))
-                    continue;
-
-                var grouped = new List<ChildEntry>();
-                var index = 0;
-                foreach (var item in enumerable)
-                {
-                    var itemName = displayCollectionIndices ? $"[{index}]" : null;
-                    foreach (var child in EnumerateBoundNodeChildren(item, visitedContainers, itemName, displayCollectionIndices))
-                        grouped.Add(child);
-                    index++;
-                }
-
-                if (grouped.Count > 0)
-                    yield return ChildEntry.ForGroup(property.Name, grouped);
-
-                continue;
-            }
-
-            if (!groupChildCollections && displayCollectionIndices && value is IEnumerable enumerable2 && value is not string)
-            {
-                if (IsDefaultImmutableArray(value))
-                    continue;
-
-                var index = 0;
-                foreach (var item in enumerable2)
-                {
-                    var itemName = includeChildPropertyNames ? $"{property.Name}[{index}]" : $"[{index}]";
-                    foreach (var child in EnumerateBoundNodeChildren(item, visitedContainers, itemName, displayCollectionIndices))
-                        yield return child;
-                    index++;
-                }
-
-                continue;
-            }
-
-            foreach (var child in EnumerateBoundNodeChildren(value, visitedContainers, includeChildPropertyNames ? property.Name : null, displayCollectionIndices))
-                yield return child;
-        }
-    }
-
-    private static IEnumerable<ChildEntry> EnumerateBoundNodeChildren(object? value, HashSet<object> visitedContainers, string? name, bool displayCollectionIndices)
-    {
-        if (value is null)
-            yield break;
-
-        if (value is BoundNode bound)
-        {
-            yield return ChildEntry.ForNode(bound, name);
-            yield break;
-        }
-
-        if (value is IEnumerable enumerable && value is not string)
-        {
-            if (IsDefaultImmutableArray(value))
-                yield break;
-
-            // For nested enumerables, keep the same edge name and flow through.
-            var index = 0;
-            foreach (var item in enumerable)
-            {
-                var itemName = name;
-                if (displayCollectionIndices)
-                {
-                    itemName = name is null ? $"[{index}]" : $"{name}[{index}]";
-                }
-
-                foreach (var child in EnumerateBoundNodeChildren(item, visitedContainers, itemName, displayCollectionIndices))
-                    yield return child;
-
-                index++;
-            }
-
-            yield break;
-        }
-
-        var type = value.GetType();
-
-        if (type.IsPrimitive || value is string || value is Enum)
-            yield break;
-
-        if (typeof(Symbol).IsAssignableFrom(type) || typeof(TypeSymbol).IsAssignableFrom(type))
-            yield break;
-
-        if (!string.Equals(type.Namespace, typeof(BoundNode).Namespace, StringComparison.Ordinal))
-            yield break;
-
-        if (!type.Name.StartsWith("Bound", StringComparison.Ordinal))
-            yield break;
-
-        if (!visitedContainers.Add(value))
-            yield break;
-
-        foreach (var property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
-        {
-            if (property.GetIndexParameters().Length > 0)
-                continue;
-
-            if (ShouldSkipProperty(property.Name))
-                continue;
-
-            // Preserve the original edge name when walking through wrapper objects.
-            foreach (var child in EnumerateBoundNodeChildren(property.GetValue(value), visitedContainers, name, displayCollectionIndices))
-                yield return child;
-        }
-    }
-
-    private static bool IsDefaultImmutableArray(object value)
-    {
-        var type = value.GetType();
-        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(ImmutableArray<>))
-            return false;
-
-        return (bool)(type.GetProperty("IsDefault")?.GetValue(value) ?? false);
     }
 
     private static string Describe(
@@ -643,7 +478,7 @@ public static class BoundTreePrinter
             if (property.GetIndexParameters().Length > 0)
                 continue;
 
-            if (ShouldSkipProperty(property.Name))
+            if (BoundTreeChildren.ShouldSkipProperty(property.Name))
                 continue;
 
             var propertyType = property.PropertyType;
@@ -654,15 +489,9 @@ public static class BoundTreePrinter
             if (typeof(IEnumerable).IsAssignableFrom(propertyType) && propertyType != typeof(string))
             {
                 var enumerableValue = property.GetValue(node);
-                if (enumerableValue is null)
+                if (enumerableValue is null || BoundTreeChildren.IsDefaultImmutableArray(enumerableValue))
                     continue;
 
-                if (propertyType.IsGenericType && propertyType.GetGenericTypeDefinition() == typeof(ImmutableArray<>))
-                {
-                    var isDefault = (bool)(enumerableValue.GetType().GetProperty("IsDefault")?.GetValue(enumerableValue) ?? false);
-                    if (isDefault)
-                        continue;
-                }
 
                 var items = new List<string>();
                 var containsBoundNodes = false;
@@ -844,11 +673,6 @@ public static class BoundTreePrinter
         return string.Join(" → ", parts);
     }
 
-    private static bool ShouldSkipProperty(string propertyName)
-        => propertyName is nameof(BoundExpression.Type)
-            or nameof(BoundExpression.Symbol)
-            or nameof(BoundExpression.Reason)
-            or nameof(BoundStatement.Symbol);
 
     private static string FormatType(TypeSymbol type)
     {

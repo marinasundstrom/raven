@@ -56,6 +56,31 @@ public sealed class BoundTreePrinterTests
     [InlineData(BoundTreeView.Both)]
     public void PrintsMethodBodiesInSourceOrder(BoundTreeView view)
     {
+        var text = Print(view);
+        Assert.False(text.Contains("\u001b[", StringComparison.Ordinal));
+        Assert.Contains("BlockStatement", text);
+        Assert.Contains("First", text);
+        Assert.Contains("Second", text);
+        Assert.True(text.IndexOf("First", StringComparison.Ordinal) < text.IndexOf("Second", StringComparison.Ordinal));
+        Assert.Equal(view == BoundTreeView.Both, text.Contains("=== Lowered Bound Tree ===", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true, false, false, "Statements: ReturnStatement")]
+    [InlineData(true, false, true, "Statements[0]: ReturnStatement")]
+    [InlineData(false, false, true, "[0]: ReturnStatement")]
+    [InlineData(true, true, true, "[0]: ReturnStatement")]
+    [InlineData(false, true, false, "ReturnStatement")]
+    public void ChildLabelsReflectGroupingAndIndexOptions(bool names, bool group, bool indices, string label)
+    {
+        var text = Print(BoundTreeView.Original, names, group, indices);
+        Assert.Contains(label, text);
+        Assert.Equal(group, text.Contains("── Statements" + Environment.NewLine, StringComparison.Ordinal));
+        Assert.Equal(2, text.Split("── " + label, StringSplitOptions.None).Length - 1);
+    }
+
+    private static string Print(BoundTreeView view, bool names = false, bool group = false, bool indices = false)
+    {
         var tree = SyntaxTree.ParseText("""
             class Example {
                 func First() -> int {
@@ -76,7 +101,7 @@ public sealed class BoundTreePrinterTests
         try
         {
             Console.SetOut(output);
-            model.PrintBoundTree(view: view, colorize: false);
+            model.PrintBoundTree(names, group, indices, view: view, colorize: false);
         }
         finally
         {
@@ -84,12 +109,6 @@ public sealed class BoundTreePrinterTests
             BoundTreePrinter.Colorize = originalColor;
         }
 
-        var text = output.ToString();
-        Assert.False(text.Contains("\u001b[", StringComparison.Ordinal));
-        Assert.Contains("BlockStatement", text);
-        Assert.Contains("First", text);
-        Assert.Contains("Second", text);
-        Assert.True(text.IndexOf("First", StringComparison.Ordinal) < text.IndexOf("Second", StringComparison.Ordinal));
-        Assert.Equal(view == BoundTreeView.Both, text.Contains("=== Lowered Bound Tree ===", StringComparison.Ordinal));
+        return output.ToString();
     }
 }

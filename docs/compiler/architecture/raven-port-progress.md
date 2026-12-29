@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port bound-tree child discovery (2026-12-29)
+
+Both printers collect children in traversal order with one append routine.
+The flat and grouped paths share indexing and wrapper traversal. A group
+keeps the property header even when individual property labels are off.
+Removing nested iterator chains also removes the final materialization
+step for printing. The ungrouped syntax mapping pass only receives nodes.
+
+On .NET 11 the original C# printer, updated seed and Raven traversal on
+the C# host passed the same nine printer cases and 13 adjacent tests.
+The updated builds also passed the same 7,709 parity tests. The hybrid
+shares the C# child record. A separate probe emitted and verified the
+Raven record together with the traversal using friend access to bound nodes.
+The direct source check reported no errors in BoundTreeChildren.rvn.
+Raven uses explicit comparisons for nameof because the compiler rejects
+those expressions as implicit constant patterns (RAV1617). Revisit that
+difference when checking constant patterns against C#.
+
 ## Validate token list elements at construction (2026-12-29)
 
 The Raven source check exposed nullable green tokens in both construction paths.
