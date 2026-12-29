@@ -1,3 +1,13 @@
+> **Generic construction, 2026-12-29.** The shared binder accepts the
+> constructor guarantee from `new()` or `struct`. The bridge preserves
+> generic constraint flags but lacks an activation operation for `T()`.
+> `TypeParameterActivation` declines the .NET helper and binding reports
+> RAVT009. Native support needs a generic activation operation that can
+> run an explicit parameterless value constructor as well as allocate
+> a class. `NeoClrDoesNotSubstituteTheDotNetActivator` checks the diagnostic
+> on both compiler implementations using the neoCLR semantic model with
+> .NET references. No native program was emitted or executed.
+
 > **Qualified type arguments, 2026-12-29.** The shared binder resolves
 > qualified names and checks accessibility before constructing the generic
 > type. No bridge encoding changes. The C# reference and both Raven hybrids

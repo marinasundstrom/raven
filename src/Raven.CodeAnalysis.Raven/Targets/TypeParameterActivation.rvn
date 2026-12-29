@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis.Targets
+
+import Raven.CodeAnalysis.*
+
+internal static class TypeParameterActivation {
+    static func Resolve(compilation: Compilation, parameter: TypeParameterSymbol) -> MethodSymbol? {
+        if compilation.Options.TargetPlatform != TargetPlatform.DotNet {
+            return null
+        }
+
+        let activator: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Activator") else {
+            return null
+        }
+        if !SymbolEqualityComparer.Default.Equals(activator.ContainingAssembly,
+            compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly) {
+            return null
+        }
+
+        for member in activator.GetMembers("CreateInstance") {
+            if member is MethodSymbol { IsStatic: true, DeclaredAccessibility: Accessibility.Public,
+                Arity: 1, Parameters.Length: 0 } method &&
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, method.TypeParameters[0]) {
+                return method.Construct(parameter)
+            }
+        }
+
+        return null
+    }
+}

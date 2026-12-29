@@ -12,6 +12,11 @@ ordinary conjunctive bounds. Intersection types in value/signature positions are
 **neoCLR only**. Structural union syntax `A | B` is shared; its runtime mapping
 is target-specific.
 
+`T()` uses the ordinary invocation production. When the callee resolves to
+a type parameter, [constructor constraints](functions.md#constructing-a-type-parameter)
+determine whether the call is valid. The neoCLR bridge currently lacks
+this operation.
+
 See [target availability](../../compiler/target-platforms.md#reading-target-availability).
 
 

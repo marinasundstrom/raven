@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `T()` on .NET when `T` has a `new()` or `struct` constraint.
+  The call invokes the actual parameterless constructor. The neoCLR
+  bridge reports RAVT009 until it supports generic construction.
+
 - Fixed completion inside partially typed `self` and `goto` names. Label
   suggestions include forward labels outside an inner block, preserve
   keyword escapes and exclude labels in nested functions.

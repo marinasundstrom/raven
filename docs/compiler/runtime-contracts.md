@@ -1,3 +1,12 @@
+**Type parameter construction.** The binder checks constructor eligibility
+through `SemanticFacts.SatisfiesConstructorConstraint`. The target policy
+in `TypeParameterActivation` selects the public static parameterless
+`System.Activator.CreateInstance<T>()` from the .NET core assembly and
+specializes it with the original type parameter. The semantic model
+preserves the parameter as the result type. The bound invocation uses
+the runtime helper. Missing activation support produces RAVT009.
+The binder rejects an initializer with RAVT010 before generating the call.
+
 **Structured display (.NET only).** The .NET emitter adds the optional
 `Raven.Runtime.CompilerServices.IRavenStructuredDisplay` marker to records,
 unions and their case types. It looks in metadata references first and

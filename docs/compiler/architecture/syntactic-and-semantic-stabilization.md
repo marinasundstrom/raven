@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Calls to a constrained type parameter
+
+Both compilers reported RAV0103 at `T()` in a generic factory even with
+`where T: new()`. Identifier binding already returned a type expression.
+Invocation dispatch handled only named types and repeated name lookup.
+It now recognizes the type parameter after ordinary callee resolution,
+checks the same guarantee as generic argument validation, and asks the
+target for an activation method. Tests exercise method and enclosing-type
+parameters, fresh references, primitive values, explicit struct constructors,
+and rejected calls. See [runtime contracts](../runtime-contracts.md).
+
 ## Completion inside names and across blocks
 
 With `|` marking the caret, the C# provider missed `self` at `se|wrong`

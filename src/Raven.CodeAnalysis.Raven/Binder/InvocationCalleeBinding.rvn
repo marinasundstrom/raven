@@ -164,6 +164,9 @@ internal static class InvocationCalleeBinding {
                 }
                 return MissingCase(host, id)
             }
+            BoundTypeExpression { Type: TypeParameterSymbol parameter } => {
+                return TypeParameterConstruction.Bind(host.Scope, parameter, syntax)
+            }
             BoundTypeExpression { Type: NamedTypeSymbol type } => {
                 if let alternative: BoundExpression = ConstructorAlternative.Bind(host, type, name, syntax) {
                     return alternative

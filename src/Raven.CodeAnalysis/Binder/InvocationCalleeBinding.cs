@@ -145,6 +145,8 @@ internal static class InvocationCalleeBinding
                 if (target is not null)
                     return host.InvokeCase(unionCase, syntax);
                 return MissingCase(host, id);
+            case BoundTypeExpression { Type: TypeParameterSymbol parameter }:
+                return TypeParameterConstruction.Bind(host.Scope, parameter, syntax);
             case BoundTypeExpression { Type: NamedTypeSymbol type }:
                 if (ConstructorAlternative.Bind(host, type, name, syntax) is BoundExpression alternative)
                     return alternative;

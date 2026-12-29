@@ -346,6 +346,23 @@ When several constraints are written, their order is:
 Where supported by the enclosing declaration, generic type parameters may also
 use `out` for covariance or `in` for contravariance.
 
+### Constructing a type parameter
+
+A `new()` constraint guarantees that the type argument can be constructed
+without arguments. A `struct` constraint also provides that guarantee.
+A `class` constraint alone does not.
+
+```raven
+func make<T>() -> T where T: new() => T()
+```
+
+On .NET, `T()` runs an explicit parameterless struct constructor when one
+exists. Use `default(T)` for the zero-initialized value instead.
+Passing arguments to `T` or calling it without a constructor guarantee
+reports RAV1501. The compiler currently rejects object initializers on
+`T()` (RAVT010). The experimental neoCLR target checks the constraint
+but cannot yet emit this call (RAVT009).
+
 ## Local functions
 
 Functions can be declared inside other functions, methods, and block bodies:

@@ -20,6 +20,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Construct a constrained type parameter (2026-12-29)
+
+The analyzer registry needs to construct a generic analyzer constrained
+by its base class and `new()`. Both implementations rejected `T()` with
+RAV0103. See [the reduced case](syntactic-and-semantic-stabilization.md#calls-to-a-constrained-type-parameter)
+and [the .NET helper](../runtime-contracts.md). No new syntax or
+highlighting rule is needed. The semantic model exposes the original
+type parameter as the result, including its declaring method.
+
+All 20 selected cases matched by name and passed with both compilers.
+The .NET 11 runtime tests invoke generic methods with reference and value
+arguments, including a struct whose explicit constructor sets a field to
+42. The neoCLR semantic test checks the missing activation diagnostic.
+All 530 overload-resolution tests passed before and after the C# fix.
+
+ILVerify passed on the three-input Raven component. The temporary host
+linked the new policy and binding helper and the compiled identifier
+dispatch method into the CompletionProvider hybrid. The focused build
+reused the host's unchanged InvocationCalleeServices interface. The
+original generic analyzer factory now compiles with this Raven host.
+The ongoing whole-library build predates this fix.
+
 ## Register the built-in code fixes (2026-12-29)
 
 The Raven registry returns the same 13 providers in the same order as
