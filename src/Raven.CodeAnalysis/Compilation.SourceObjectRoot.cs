@@ -34,8 +34,23 @@ public partial class Compilation
 
     internal bool IsSelectedObjectRoot(NamedTypeSymbol type) => ReferenceEquals(type, _sourceObjectRoot);
 
+    private bool _sourceObjectRootHasBase;
+
+    internal void SetDeclaredBaseType(SourceNamedTypeSymbol type, NamedTypeSymbol baseType)
+    {
+        // Imported classes already derive from the selected root. Keep the invalid
+        // declaration for validation without publishing a cyclic base chain.
+        if (IsSelectedObjectRoot(type))
+        {
+            _sourceObjectRootHasBase = true;
+            return;
+        }
+
+        type.SetBaseType(baseType);
+    }
+
     internal string? ValidateSourceObjectRoot()
-        => _sourceObjectRoot is
+        => !_sourceObjectRootHasBase && _sourceObjectRoot is
         {
             DeclaredAccessibility: Accessibility.Public, IsAbstract: true,
             IsStatic: false, BaseType: null

@@ -26,6 +26,13 @@ public open partial class SemanticModel {
         return ensured
     }
 
+    private func GetObjectToStringMethod() -> MethodSymbol {
+        let objectType = Compilation.GetSpecialType(SpecialType.System_Object)
+        // The source root may still be a declaration shell, even in this file.
+        TryEnsureSourceTypeMethodSignaturesDeclared(objectType, "ToString", out _, out _)
+        return objectType.GetMembers("ToString").OfType<MethodSymbol>().First(static func(method) => method.Parameters.Length == 0)
+    }
+
     private func TryEnsureSourceTypeMethodSignaturesDeclared(receiverType: NamedTypeSymbol, memberName: string,
         out ensuredReceiverType: NamedTypeSymbol, out methods: ImmutableArray<MethodSymbol>) -> bool {
         ensuredReceiverType = receiverType

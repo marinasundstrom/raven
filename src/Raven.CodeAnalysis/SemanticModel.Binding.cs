@@ -2112,7 +2112,7 @@ public partial class SemanticModel
             !SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, baseTypeSymbol) &&
             (typeSymbol.BaseType is null || SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, defaultBaseType)))
         {
-            typeSymbol.SetBaseType(baseTypeSymbol);
+            Compilation.SetDeclaredBaseType(typeSymbol, baseTypeSymbol);
         }
 
         if (!interfaceList.IsDefaultOrEmpty)

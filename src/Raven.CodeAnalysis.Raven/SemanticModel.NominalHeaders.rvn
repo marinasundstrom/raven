@@ -108,7 +108,7 @@ public open partial class SemanticModel {
         if let baseType: NamedTypeSymbol = shape.BaseType {
             if !SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, baseType) &&
                 (typeSymbol.BaseType is null || SymbolEqualityComparer.Default.Equals(typeSymbol.BaseType, defaultBase)) {
-                typeSymbol.SetBaseType(baseType)
+                Compilation.SetDeclaredBaseType(typeSymbol, baseType)
             }
         }
 

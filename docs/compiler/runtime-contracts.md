@@ -7183,6 +7183,19 @@ assembly-symbol resolution portion when integrating that contract; do not merge
 the native backend solely to backport this fix.
 
 
+### Invalid source Object bases (neoCLR only)
+
+When the runtime contract selects a source-defined `System.Object`, that
+symbol must remain the root even during error recovery. For example, an
+imported `System.Exception` already inherits from the selected Object.
+Publishing Exception as Object's base would make interface lookup recurse
+through both symbols indefinitely.
+
+Nominal header binding resolves the declared base and records the violation
+on the compilation. The selected root keeps a null `BaseType`. Runtime
+contract validation reports `RAVT003` and emission fails before writing
+output. Ordinary .NET uses its metadata root as before.
+
 ### Source-root union member completion
 
 Union ToString synthesis now uses the existing lazy source method-signature path

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a stack overflow when a neoCLR source-defined `System.Object` declares
+  a class base. The compiler now reports `RAVT003` and rejects emission.
+
 - Fixed RAV1503 for inferred neoCLR string maps when the runtime supplies
   a checked `HashMap` constructor. The inferred type is `Map<string, V>`.
 

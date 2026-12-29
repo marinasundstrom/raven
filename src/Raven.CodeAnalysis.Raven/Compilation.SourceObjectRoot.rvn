@@ -38,8 +38,21 @@ public open partial class Compilation {
 
     internal func IsSelectedObjectRoot(type: NamedTypeSymbol) -> bool => object.ReferenceEquals(type, _sourceObjectRoot)
 
+    private field _sourceObjectRootHasBase: bool
+
+    internal func SetDeclaredBaseType(type: SourceNamedTypeSymbol, baseType: NamedTypeSymbol) {
+        // Imported classes already derive from the selected root. Keep the invalid
+        // declaration for validation without publishing a cyclic base chain.
+        if IsSelectedObjectRoot(type) {
+            _sourceObjectRootHasBase = true
+            return
+        }
+
+        type.SetBaseType(baseType)
+    }
+
     internal func ValidateSourceObjectRoot() -> string? {
-        if _sourceObjectRoot is SourceNamedTypeSymbol {
+        if !_sourceObjectRootHasBase && _sourceObjectRoot is SourceNamedTypeSymbol {
             DeclaredAccessibility: Accessibility.Public, IsAbstract: true,
             IsStatic: false, BaseType: null
         } root && !root.GetMembers().OfType<FieldSymbol>().Any(static func(member) => !member.IsStatic) {

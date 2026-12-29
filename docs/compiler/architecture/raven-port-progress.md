@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port Object.ToString lookup and prevent cyclic source roots (2026-12-29)
+
+Record and union synthesis in Raven now requests lazy method signatures
+before choosing the parameterless Object.ToString. This keeps the source
+override identity when the selected root follows the consumer in the same
+file or another file.
+
+The existing neoCLR invalid-root test crashed the C# test host with a
+stack overflow for `System.Object : Exception`. Both compilers now record
+the invalid class base during header binding without installing it on the
+selected root. This keeps interface traversal finite and preserves
+`RAVT003` and the refusal to emit. A new test inspects the recovered
+symbol. Four more cover record override identity in both declaration
+orders and file arrangements.
+
+On .NET 11 the C# build and a hybrid running the Raven base assignment,
+root validation and ToString lookup passed matching sets of 85 focused
+tests, 29 source-root tests (overlapping the focused set) and 7,709
+parity tests. The Raven methods passed IL verification. These tests cover
+neoCLR target semantics on the .NET host. They do not execute neoCLR.
+
+All 2,852 Raven inputs parsed. Direct semantic checks passed for the five
+files covering root selection, nominal headers, method lookup, records
+and union members.
+
 ## Bind compilation units and share import resolution (2026-12-29)
 
 The Raven semantic model now builds the compilation-unit scope, publishes

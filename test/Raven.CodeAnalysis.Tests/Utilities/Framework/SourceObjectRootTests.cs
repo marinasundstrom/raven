@@ -73,6 +73,7 @@ public class SourceObjectRootTests
     }
 
     [Theory]
+    [Trait("Target", "NeoCLR")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -85,9 +86,23 @@ public class SourceObjectRootTests
                 case None
             }
             """;
+        AssertSourceRootOverride(union, reverse, sameFile);
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void RecordToStringUsesSourceRootRegardlessOfDeclarationOrder(bool reverse, bool sameFile)
+        => AssertSourceRootOverride("public record class Choice(Value: int)", reverse, sameFile);
+
+    private static void AssertSourceRootOverride(string declaration, bool reverse, bool sameFile)
+    {
         var sources = sameFile
-            ? new[] { reverse ? "namespace System\n" + union + "\n" + Root.Replace("namespace System", "") : Root + "\n" + union }
-            : reverse ? new[] { union, Root } : new[] { Root, union };
+            ? new[] { reverse ? "namespace System\n" + declaration + "\n" + Root.Replace("namespace System", "") : Root + "\n" + declaration }
+            : reverse ? new[] { declaration, Root } : new[] { Root, declaration };
         var compilation = Create(sources);
         Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
         var root = compilation.GetSpecialType(SpecialType.System_Object);
@@ -183,6 +198,18 @@ public class SourceObjectRootTests
         using var output = new MemoryStream();
         Assert.False(compilation.Emit(output).Success);
         Assert.Empty(output.ToArray());
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void InvalidRootBaseDoesNotPublishAnInheritanceCycle()
+    {
+        var compilation = Create(["namespace System\npublic abstract class Object : Exception { }"]);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAVT003");
+        var root = compilation.GetSpecialType(SpecialType.System_Object);
+        Assert.Same(compilation.Assembly.GetTypeByMetadataName("System.Object"), root);
+        Assert.Null(root.BaseType);
+        Assert.Empty(root.AllInterfaces);
     }
 
     [Fact]
