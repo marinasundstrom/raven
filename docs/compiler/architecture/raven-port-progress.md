@@ -20,6 +20,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share node interest and compilation unit import tests (2026-12-29)
+
+The Raven semantic model now exposes the same internal test observations for
+bound-node presence and incremental binder selection as C#. These call the
+existing cache and declaration paths. Consumers continue to use semantic
+queries. No public cache controls were added.
+
+The adjacent C# baseline passed 56 cases. Both C# and the Raven host with
+the two IL-verified methods linked in passed all 42 existing cases by name
+on .NET 11. The tests cover query ordering, symbols before diagnostics,
+lambda scopes and imports across syntax trees.
+
 ## Port framework projection queries on SemanticModel (2026-12-29)
 
 Signature help uses two internal library queries to request projected methods
