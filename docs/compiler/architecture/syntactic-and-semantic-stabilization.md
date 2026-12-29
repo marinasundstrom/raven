@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Qualified alias completion
+
+With the caret after `Ab` in `alias Area = System.Math.Abwrong`, the
+C# completion service returned no `Abs` suggestion. The alias path filtered
+on the entire identifier. Both implementations now use the same prefix
+and replacement rules for qualified aliases and imports. Member eligibility
+still depends on the directive. The shared tests cover overload deduplication,
+the alias equals sign, missing receivers, root and qualified names, and
+the cursor position for a nested type.
+
 ## Qualified names during completion
 
 The Raven import path offered members for `import System<int>.` and

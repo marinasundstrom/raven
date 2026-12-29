@@ -245,6 +245,23 @@ namespace App {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void AliasUsesPrefixBeforeCaret()
+    {
+        const string code = "alias Area = System.Math.Abwrong";
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("test", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var position = code.IndexOf("wrong", StringComparison.Ordinal);
+        var result = new CompletionService().GetCompletionsWithMetrics(compilation, tree, position);
+
+        Assert.False(result.UsedFallback, result.FailureType);
+        var item = Assert.Single(result.Items, candidate => candidate.DisplayText == "Abs");
+        Assert.Equal(new TextSpan(position - 2, "Abwrong".Length), item.ReplacementSpan);
+    }
+
+    [Fact]
     public void GetCompletions_InAliasDirective_ReturnsMembers()
     {
         var code = """

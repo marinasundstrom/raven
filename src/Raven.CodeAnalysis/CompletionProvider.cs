@@ -43,8 +43,6 @@ public static class CompletionProvider
         SyntaxNode? semanticContext,
         ImmutableArray<MacroFragmentLocal> fragmentLocals = default)
     {
-        var sourceText = model.SyntaxTree.GetText();
-
         var completions = new List<CompletionItem>();
         if (MacroInvocationCompletion.AddCompletions(model.Compilation, model.SyntaxTree, token, position, completions))
             return completions;
@@ -178,43 +176,6 @@ public static class CompletionProvider
         (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
             => CompletionText.CreateParts(symbol, model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
 
-        static SyntaxToken? GetImportCompletionNameToken(NameSyntax name)
-            => name switch
-            {
-                SimpleNameSyntax simpleName => simpleName.Identifier,
-                WildcardNameSyntax wildcardName => wildcardName.StartToken,
-                _ => null
-            };
-
-        static TextSpan GetImportCompletionReplacementSpan(SyntaxToken token, int position)
-            => token.IsMissing
-                ? new TextSpan(position, 0)
-                : token.Span;
-
-        static bool IsAtImportCompletionName(QualifiedNameSyntax qualified, SyntaxToken token, int position)
-            => position >= token.Position ||
-               (token.IsMissing && position >= qualified.DotToken.Span.End);
-
-        bool IsImportLineCompletionContext(SyntaxNode node)
-        {
-            var text = sourceText.ToString();
-            var start = Math.Clamp(node.Span.Start, 0, text.Length);
-            var lineStart = start;
-
-            while (lineStart > 0)
-            {
-                var ch = text[lineStart - 1];
-                if (ch is '\r' or '\n')
-                    break;
-
-                lineStart--;
-            }
-
-            var prefix = text.Substring(lineStart, start - lineStart).TrimStart();
-            return prefix.StartsWith("import ", StringComparison.Ordinal) ||
-                   string.Equals(prefix, "import", StringComparison.Ordinal);
-        }
-
         IEnumerable<Symbol> GetNamespaceCompletionMembers(NamespaceSymbol scope)
             => MemberAccessCompletion.NamespaceMembers(model.Compilation, binder, scope);
 
@@ -237,48 +198,6 @@ public static class CompletionProvider
                 Description: SafeToDisplayString(symbol),
                 Symbol: symbol
             ));
-        }
-
-        void AddWildcardImportCompletion(string prefix, TextSpan replacementSpan)
-        {
-            if (!NameMatchesPrefix("*", prefix))
-                return;
-
-            completions.Add(new CompletionItem(
-                DisplayText: "*",
-                InsertionText: "*",
-                ReplacementSpan: replacementSpan,
-                Description: "Import all accessible members"));
-        }
-
-        void AddImportDirectiveMemberCompletions(NamespaceOrTypeSymbol nsOrType, string prefix, TextSpan replacementSpan)
-        {
-            AddWildcardImportCompletion(prefix, replacementSpan);
-
-            var members = nsOrType is NamespaceSymbol importNamespace
-                ? GetNamespaceCompletionMembers(importNamespace)
-                : nsOrType.GetMembers()
-                    .Where(IsAccessible)
-                    .Where(IsImportDirectiveTypeMemberCompletion);
-
-            foreach (var member in members
-                .Where(m => NameMatchesPrefix(m.Name, prefix)))
-            {
-                var (displayText, insertText, dedupKey) = CreateCompletionParts(member);
-                var cursorOffset = member is TypeSymbol ? insertText.Length : (int?)null;
-
-                if (seen.Add(dedupKey))
-                {
-                    completions.Add(new CompletionItem(
-                        DisplayText: displayText,
-                        InsertionText: insertText,
-                        ReplacementSpan: replacementSpan,
-                        CursorOffset: cursorOffset,
-                        Description: SafeToDisplayString(member),
-                        Symbol: member
-                    ));
-                }
-            }
         }
 
         void AddExtensionMemberCompletions(
@@ -563,140 +482,9 @@ public static class CompletionProvider
             return completions;
         }
 
-        var importDirective = token.GetAncestor<ImportDirectiveSyntax>();
-        if (importDirective is not null)
-        {
-            var qualified = token.GetAncestor<QualifiedNameSyntax>();
-            if (qualified is not null && GetImportCompletionNameToken(qualified.Right) is { } importNameToken)
-            {
-                if (IsAtImportCompletionName(qualified, importNameToken, position))
-                {
-                    var symbol = names.Resolve(qualified.Left, isImport: true);
-                    if (symbol is NamespaceOrTypeSymbol nsOrType)
-                    {
-                        var prefix = GetCompletionPrefix(importNameToken);
-                        var nameSpan = GetImportCompletionReplacementSpan(importNameToken, position);
-                        AddImportDirectiveMemberCompletions(nsOrType, prefix, nameSpan);
-                    }
-                    return completions;
-                }
-            }
-
-            if (token.Parent is IdentifierNameSyntax { Parent: ImportDirectiveSyntax })
-            {
-                foreach (var symbol in binder.LookupAvailableSymbols())
-                {
-                    if (symbol is NamespaceOrTypeSymbol nsOrType &&
-                        NameMatchesPrefix(nsOrType.Name, tokenValueText))
-                    {
-                        var (displayText, insertText, dedupKey) = CreateCompletionParts(nsOrType);
-                        var cursorOffset = nsOrType is TypeSymbol ? insertText.Length : (int?)null;
-
-                        if (seen.Add(dedupKey))
-                        {
-                            completions.Add(new CompletionItem(
-                                DisplayText: displayText,
-                                InsertionText: insertText,
-                                ReplacementSpan: replacementSpan,
-                                CursorOffset: cursorOffset,
-                                Description: SafeToDisplayString(nsOrType),
-                                Symbol: nsOrType
-                            ));
-                        }
-                    }
-                }
-                return completions;
-            }
-        }
-
-        var aliasDirective = token.GetAncestor<AliasDirectiveSyntax>();
-        if (aliasDirective is not null)
-        {
-            var qualified = token.GetAncestor<QualifiedNameSyntax>();
-            if (qualified is not null && qualified.Right is SimpleNameSyntax aliasSimple)
-            {
-                var nameToken = aliasSimple.Identifier;
-                if (position >= nameToken.Position)
-                {
-                    var symbol = names.Resolve(qualified.Left, isImport: true);
-                    if (symbol is NamespaceOrTypeSymbol nsOrType)
-                    {
-                        var prefix = nameToken.ValueText;
-                        var nameSpan = nameToken.Span;
-                        var aliasMembers = nsOrType is NamespaceSymbol aliasNamespace
-                            ? GetNamespaceCompletionMembers(aliasNamespace)
-                            : nsOrType.GetMembers().Where(IsAccessible);
-                        foreach (var member in aliasMembers
-                            .Where(m => NameMatchesPrefix(m.Name, prefix)))
-                        {
-                            var (displayText, insertText, dedupKey) = CreateCompletionParts(member);
-                            var cursorOffset = member is TypeSymbol ? insertText.Length : GetDefaultCursorOffset(member, insertText);
-
-                            if (seen.Add(dedupKey))
-                            {
-                                completions.Add(new CompletionItem(
-                                    DisplayText: displayText,
-                                    InsertionText: insertText,
-                                    ReplacementSpan: nameSpan,
-                                    CursorOffset: cursorOffset,
-                                    Description: SafeToDisplayString(member),
-                                    Symbol: member
-                                ));
-                            }
-                        }
-                    }
-                    return completions;
-                }
-            }
-
-            if (token.Parent is IdentifierNameSyntax { Parent: AliasDirectiveSyntax })
-            {
-                foreach (var symbol in binder.LookupAvailableSymbols())
-                {
-                    if (!NameMatchesPrefix(symbol.Name, tokenValueText))
-                        continue;
-
-                    var (displayText, insertText, dedupKey) = CreateCompletionParts(symbol);
-                    var cursorOffset = GetDefaultCursorOffset(symbol, insertText);
-
-                    if (seen.Add(dedupKey))
-                    {
-                        completions.Add(new CompletionItem(
-                            DisplayText: displayText,
-                            InsertionText: insertText,
-                            ReplacementSpan: replacementSpan,
-                            CursorOffset: cursorOffset,
-                            Description: SafeToDisplayString(symbol),
-                            Symbol: symbol
-                        ));
-                    }
-                }
-                return completions;
-            }
-
-            if (token.IsKind(SyntaxKind.EqualsToken))
-            {
-                var span = new TextSpan(position, 0);
-                foreach (var symbol in binder.LookupAvailableSymbols())
-                {
-                    var (displayText, insertText, dedupKey) = CreateCompletionParts(symbol);
-                    var cursorOffset = GetDefaultCursorOffset(symbol, insertText);
-
-                    if (seen.Add(dedupKey))
-                    {
-                        completions.Add(new CompletionItem(
-                            DisplayText: displayText,
-                            InsertionText: insertText,
-                            ReplacementSpan: span,
-                            CursorOffset: cursorOffset,
-                            Description: SafeToDisplayString(symbol),
-                            Symbol: symbol
-                        ));
-                    }
-                }
-                return completions;
-            }
-        }
+        var directives = new DirectiveCompletion(names, hasExistingArgumentList);
+        if (directives.TryAdd(token, position, tokenValueText, replacementSpan, seen, completions))
+            return completions;
 
         if (token.IsKind(SyntaxKind.NewKeyword))
         {
@@ -820,14 +608,9 @@ public static class CompletionProvider
 
         if (MemberAccessCompletion.Create(token, position, forceInsertionAtCaret) is { } access)
         {
-            if (access.OrdinaryAccess is { } ordinary && IsImportLineCompletionContext(ordinary))
+            if (access.OrdinaryAccess is { } ordinary && directives.IsImportLine(ordinary))
             {
-                if (access.Receiver is NameSyntax importReceiver &&
-                    names.Resolve(importReceiver, isImport: true) is { } importSymbol)
-                {
-                    AddImportDirectiveMemberCompletions(importSymbol, access.Prefix, access.ReplacementSpan);
-                }
-
+                directives.AddRecoveredImport(access, seen, completions);
                 return completions;
             }
 
@@ -854,99 +637,7 @@ public static class CompletionProvider
         if (qualifiedName is not null && qualifiedName.Right is SimpleNameSyntax simple &&
             (!forceInsertionAtCaret || simple.Identifier.IsMissing))
         {
-            var isImportLineCompletion = IsImportLineCompletionContext(qualifiedName);
-            Symbol? symbol = names.Resolve(qualifiedName.Left, isImportLineCompletion);
-            var prefix = GetCompletionPrefix(simple.Identifier);
-            var nameSpan = isImportLineCompletion
-                ? GetImportCompletionReplacementSpan(simple.Identifier, position)
-                : simple.Identifier.Span;
-
-            if (symbol is NamespaceOrTypeSymbol nsOrType)
-            {
-                if (isImportLineCompletion)
-                {
-                    AddImportDirectiveMemberCompletions(nsOrType, prefix, nameSpan);
-                    return completions;
-                }
-
-                var qualifiedMembers = nsOrType is NamespaceSymbol qualifiedNamespace
-                    ? GetNamespaceCompletionMembers(qualifiedNamespace)
-                    : nsOrType.GetMembers().Where(IsAccessible);
-                foreach (var member in qualifiedMembers
-                    .Where(m => string.IsNullOrEmpty(prefix)
-                    || NameMatchesPrefix(m.Name, prefix)))
-                {
-                    var (displayText, insertText, dedupKey) = CreateCompletionParts(member);
-                    var cursorOffset = member is TypeSymbol ? insertText.Length : GetDefaultCursorOffset(member, insertText);
-
-                    if (seen.Add(dedupKey))
-                    {
-                        completions.Add(new CompletionItem(
-                            DisplayText: displayText,
-                            InsertionText: insertText,
-                            ReplacementSpan: nameSpan,
-                            CursorOffset: cursorOffset,
-                            Description: SafeToDisplayString(member),
-                            Symbol: member
-                        ));
-                    }
-                }
-
-                return completions;
-            }
-
-            if (isImportLineCompletion)
-                return completions;
-
-            var receiverType = GetTypeFromSymbol(symbol)
-                ?? model.GetTypeInfo(qualifiedName.Left).Type;
-            if (receiverType is TypeSymbol typeSymbolForQualified)
-            {
-                var members = GetInstanceMembersIncludingBase(typeSymbolForQualified)
-                    .Where(IsAccessible);
-
-                foreach (var member in members.Where(m => NameMatchesPrefix(m.Name, prefix)))
-                {
-                    if (member is MethodSymbol method &&
-                        IsSuppressedCompletionMethod(method))
-                    {
-                        continue;
-                    }
-
-                    var (displayText, insertText, dedupKey) = CreateCompletionParts(member);
-                    var cursorOffset = GetDefaultCursorOffset(member, insertText);
-
-                    if (seen.Add(dedupKey))
-                    {
-                        completions.Add(new CompletionItem(
-                            DisplayText: displayText,
-                            InsertionText: insertText,
-                            ReplacementSpan: nameSpan,
-                            CursorOffset: cursorOffset,
-                            Description: SafeToDisplayString(member),
-                            Symbol: member
-                        ));
-                    }
-                }
-
-                if (receiverType is TypeSymbol { TypeKind: not TypeKind.Error } typedReceiver)
-                {
-                    var extensionMembers = ExtensionMemberLookup.Lookup(
-                        binder,
-                        typedReceiver,
-                        includePartialMatches: false,
-                        kinds: ExtensionMemberKinds.InstanceMethods);
-
-                    var qualifiedSite = new ValueCompletion(prefix, nameSpan,
-                        model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
-                    ExtensionCompletion.AddItems(extensionMembers, binder, qualifiedSite, seen, completions);
-                }
-
-                if (completions.Count > 0)
-                    return completions;
-            }
-
-            // In qualified/member-name context, avoid broad fallback suggestions.
+            directives.AddQualified(qualifiedName, simple.Identifier, position, seen, completions);
             return completions;
         }
 

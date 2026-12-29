@@ -41,7 +41,7 @@ internal static class ImportCompletion {
         return true
     }
 
-    private static func IsImportLineCompletionContext(content: string, position: int) -> bool {
+    static func IsImportLineCompletionContext(content: string, position: int) -> bool {
         if position < 0 || position > content.Length {
             return false
         }
@@ -80,43 +80,18 @@ internal static class ImportCompletion {
         return false
     }
 
-    private static func GetImportCompletionReplacementSpan(token: SyntaxToken, position: int) -> TextSpan =>
+    static func GetImportCompletionReplacementSpan(token: SyntaxToken, position: int) -> TextSpan =>
         if token.IsMissing then TextSpan(position, 0) else token.Span
 
-    private static func IsAtImportCompletionName(qualified: QualifiedNameSyntax, token: SyntaxToken, position: int) -> bool =>
+    static func IsAtImportCompletionName(qualified: QualifiedNameSyntax, token: SyntaxToken, position: int) -> bool =>
         position >= token.Position || (token.IsMissing && position >= qualified.DotToken.Span.End)
 
     private static func BuildImportDirectiveMemberCompletions(compilation: Compilation, nsOrType: NamespaceOrTypeSymbol,
         prefix: string, replacementSpan: TextSpan, enableCharKeyword: bool) -> ImmutableArray<CompletionItem> {
         let completions = ImmutableArray.CreateBuilder<CompletionItem>()
         let seen = HashSet<string>(StringComparer.Ordinal)
-        if CompletionText.NameMatchesPrefix("*", prefix) {
-            completions.Add(CompletionItem("*", "*", replacementSpan, Description: "Import all accessible members"))
-        }
-
-        let members = if let importNamespace: NamespaceSymbol = nsOrType {
-            GetNamespaceCompletionMembers(compilation, importNamespace)
-        } else {
-            nsOrType.GetMembers()
-                .Where(IsAccessibleForImportCompletion)
-                .Where(CompletionMembers.IsImportDirectiveTypeMemberCompletion)
-        }
-
-        for member in members {
-            if !CompletionText.NameMatchesPrefix(member.Name, prefix) {
-                continue
-            }
-
-            let (displayText, insertText, dedupKey) = CompletionText.CreateParts(member, enableCharKeyword, false)
-            if !seen.Add(dedupKey) {
-                continue
-            }
-
-            let cursorOffset: int? = if member is TypeSymbol then insertText.Length else null
-            completions.Add(CompletionItem(displayText, insertText, replacementSpan, cursorOffset,
-                CompletionText.SafeToDisplayString(member), member))
-        }
-
+        let site = ValueCompletion(prefix, replacementSpan, enableCharKeyword, false)
+        DirectiveCompletion.AddMembers(nsOrType, null, compilation, site, true, seen, completions)
         return completions.ToImmutable()
     }
 
@@ -127,6 +102,6 @@ internal static class ImportCompletion {
             .Where(IsAccessibleForImportCompletion)
     }
 
-    private static func IsAccessibleForImportCompletion(symbol: Symbol) -> bool =>
+    static func IsAccessibleForImportCompletion(symbol: Symbol) -> bool =>
         symbol.DeclaredAccessibility is Accessibility.NotApplicable or Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
 }

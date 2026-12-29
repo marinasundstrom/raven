@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed qualified alias completion filtering out valid suggestions when
+  editing inside an identifier. Matching stops at the caret and accepting
+  the suggestion replaces the entire identifier.
+
 - Fixed completion treating explicitly generic import names as namespaces
   or types with a different number of type parameters. Ordinary member
   completion now respects a value that shadows a type, and type parameter

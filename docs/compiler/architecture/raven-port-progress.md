@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Directive and qualified-name completion (2026-12-29)
+
+Ported contextual imports, aliases and qualified names. The import fast
+path and provider now share candidate filtering and insertion. Recovery
+uses the same whitespace check as the import fast path, without allocating
+a substring for the line prefix. The [alias caret regression](syntactic-and-semantic-stabilization.md#qualified-alias-completion)
+failed through the C# completion service before the fix and passed afterwards.
+
+On .NET 11, 479 shared cases matched by name. The wider C# suite retained
+all 594 baseline cases and passed 607. The 73-input Raven component passed
+IL verification and ran against the existing hybrid library. No whole-library
+rebuild or native neoCLR execution was part of this check.
+
 ## Namespace and type completion lookup (2026-12-29)
 
 Ported scoped lookup for namespace, type, attribute and import receivers.

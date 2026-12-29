@@ -51,6 +51,13 @@ A missing identifier gets an empty replacement span. The import lookup
 accepts tabs after `import` and keeps the wildcard separate from symbol
 names, including a declaration literally named `__import_wildcard`.
 
+Qualified aliases use the same caret rule. In
+`alias Area = System.Math.Ab|wrong`, the prefix `Ab` matches `Abs`
+and the replacement covers `Abwrong`. Aliases can suggest methods.
+Imports from a type offer nested types and constants, plus the wildcard
+when it matches the prefix. Unresolved qualified directives do not
+offer global names.
+
 Import and contextual lookup both check explicit type arguments on a
 qualified name. For example, `System.Collections.Generic.List<int>`
 selects the one-parameter type. Neither `System<int>` nor

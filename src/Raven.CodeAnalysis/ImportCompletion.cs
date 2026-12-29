@@ -46,7 +46,7 @@ internal static class ImportCompletion
         return true;
     }
 
-    private static bool IsImportLineCompletionContext(string content, int position)
+    internal static bool IsImportLineCompletionContext(string content, int position)
     {
         if ((uint)position > (uint)content.Length)
             return false;
@@ -91,12 +91,12 @@ internal static class ImportCompletion
         return false;
     }
 
-    private static TextSpan GetImportCompletionReplacementSpan(SyntaxToken token, int position)
+    internal static TextSpan GetImportCompletionReplacementSpan(SyntaxToken token, int position)
         => token.IsMissing
             ? new TextSpan(position, 0)
             : token.Span;
 
-    private static bool IsAtImportCompletionName(QualifiedNameSyntax qualified, SyntaxToken token, int position)
+    internal static bool IsAtImportCompletionName(QualifiedNameSyntax qualified, SyntaxToken token, int position)
         => position >= token.Position ||
            (token.IsMissing && position >= qualified.DotToken.Span.End);
 
@@ -110,39 +110,8 @@ internal static class ImportCompletion
         var completions = ImmutableArray.CreateBuilder<CompletionItem>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        if (CompletionText.NameMatchesPrefix("*", prefix))
-        {
-            completions.Add(new CompletionItem(
-                DisplayText: "*",
-                InsertionText: "*",
-                ReplacementSpan: replacementSpan,
-                Description: "Import all accessible members"));
-        }
-
-        var members = nsOrType is NamespaceSymbol importNamespace
-            ? GetNamespaceCompletionMembers(compilation, importNamespace)
-            : nsOrType.GetMembers()
-                .Where(IsAccessibleForImportCompletion)
-                .Where(CompletionMembers.IsImportDirectiveTypeMemberCompletion);
-
-        foreach (var member in members)
-        {
-            if (!CompletionText.NameMatchesPrefix(member.Name, prefix))
-                continue;
-
-            var (displayText, insertText, dedupKey) = CompletionText.CreateParts(member, enableCharKeyword, hasExistingArgumentList: false);
-            if (!seen.Add(dedupKey))
-                continue;
-
-            completions.Add(new CompletionItem(
-                DisplayText: displayText,
-                InsertionText: insertText,
-                ReplacementSpan: replacementSpan,
-                CursorOffset: member is TypeSymbol ? insertText.Length : null,
-                Description: CompletionText.SafeToDisplayString(member),
-                Symbol: member));
-        }
-
+        var site = new ValueCompletion(prefix, replacementSpan, enableCharKeyword, false);
+        DirectiveCompletion.AddMembers(nsOrType, null, compilation, site, true, seen, completions);
         return completions.ToImmutable();
     }
 
@@ -156,7 +125,7 @@ internal static class ImportCompletion
             .Where(IsAccessibleForImportCompletion);
     }
 
-    private static bool IsAccessibleForImportCompletion(Symbol symbol)
+    internal static bool IsAccessibleForImportCompletion(Symbol symbol)
         => symbol.DeclaredAccessibility is Accessibility.NotApplicable
             or Accessibility.Public
             or Accessibility.Internal
