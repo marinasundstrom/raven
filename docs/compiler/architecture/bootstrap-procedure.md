@@ -891,6 +891,12 @@ to produce .NET output where supported, with .NET remaining the default target.
 
 ### Native-host preparation during component ports
 
+Review the [.NET API inventory and neoCLR priorities](neoclr-host-api-inventory.md)
+when a slice adds dependencies. Record new API families and their contract
+tests during the port. Refresh the [signature list](dotnet-apis.tsv) at
+validated checkpoints. Track neoCLR assembly reading, metadata encoding and
+code generation separately from the portable library backlog.
+
 For each ported component that reaches outside shared compiler algorithms, record
 its host dependencies and retain a testable boundary. Extract a contract when a
 concrete dependency needs isolation; defer speculative framework-wide abstractions.

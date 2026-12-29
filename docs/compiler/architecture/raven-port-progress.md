@@ -6,6 +6,9 @@ Raven. The Raven compiler core has rebuilt itself on .NET 11. The ordinary
 component tests and the whole-library self-build are separate checks.
 Native neoCLR hosting remains future work.
 
+The [.NET API inventory](neoclr-host-api-inventory.md) records current
+dependencies, high-risk differences and the proposed first native checks.
+
 The port completion scope is the `Raven.CodeAnalysis` compiler library. Language
 server and surrounding-project translation are deferred; those projects remain
 eligible for fixes needed by compiler integration and stabilization. Preserve the
