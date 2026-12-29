@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 using Raven.CodeAnalysis.Syntax;
@@ -10,6 +11,11 @@ namespace Raven.CodeAnalysis;
 
 internal static class DiagnosticPolicy
 {
+    private static readonly CompilationOptions DefaultSettings = new();
+
+    // Workspace syntax queries have no compilation cache. Only directives depend solely on the tree.
+    private static readonly ConditionalWeakTable<SyntaxTree, SourceDiagnosticSuppressionMap> WorkspaceMaps = new();
+
     internal static ImmutableArray<Diagnostic> CollectSyntax(
         SyntaxTree syntaxTree,
         CompilationOptions? settings,
@@ -19,27 +25,33 @@ internal static class DiagnosticPolicy
     {
         cancellationToken.ThrowIfCancellationRequested();
 
+        settings ??= DefaultSettings;
+        Diagnostic? first = null;
         List<Diagnostic>? diagnostics = null;
         var reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false;
         foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            settings ??= new CompilationOptions();
-            maps ??= new();
-            if (Apply(diagnostic, settings, reportSuppressed, maps) is { } mapped)
-                (diagnostics ??= []).Add(mapped);
+            if (Apply(diagnostic, settings, reportSuppressed, maps) is not { } mapped)
+                continue;
+
+            if (first is null)
+                first = mapped;
+            else
+                (diagnostics ??= [first]).Add(mapped);
         }
 
-        return diagnostics is null
-            ? []
-            : diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+        if (diagnostics is not null)
+            return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+
+        return first is null ? [] : [first];
     }
 
     internal static Diagnostic? Apply(
         Diagnostic diagnostic,
         CompilationOptions settings,
         bool reportSuppressedDiagnostics,
-        ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> maps)
+        ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>? maps)
     {
         if (!settings.EnableSuggestions &&
             diagnostic.Properties.ContainsKey(Diagnostics.SuggestionsDiagnosticProperties.OriginalCodeKey) &&
@@ -69,7 +81,9 @@ internal static class DiagnosticPolicy
         // Source pragmas cannot suppress errors. Avoid scanning trivia for them.
         if (severity != DiagnosticSeverity.Error && mapped.Location.SourceTree is { } sourceTree)
         {
-            var map = maps.GetOrAdd(sourceTree, static tree => SourceDiagnosticSuppressionMap.Create(tree));
+            var map = maps is null
+                ? WorkspaceMaps.GetValue(sourceTree, static tree => SourceDiagnosticSuppressionMap.Create(tree))
+                : maps.GetOrAdd(sourceTree, static tree => SourceDiagnosticSuppressionMap.Create(tree));
             if (map.IsSuppressed(mapped))
                 return reportSuppressedDiagnostics ? mapped.WithSuppression(true) : null;
         }

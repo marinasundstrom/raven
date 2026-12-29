@@ -5,41 +5,55 @@ import System.Collections.Concurrent.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
+import System.Runtime.CompilerServices.*
 import System.Threading.*
 import Raven.CodeAnalysis.Diagnostics.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal static class DiagnosticPolicy {
+    private static readonly field DefaultSettings: CompilationOptions = CompilationOptions()
+
+    // Workspace syntax queries have no compilation cache. Only directives depend solely on the tree.
+    private static readonly field WorkspaceMaps: ConditionalWeakTable<SyntaxTree, SourceDiagnosticSuppressionMap> =
+        ConditionalWeakTable<SyntaxTree, SourceDiagnosticSuppressionMap>()
+
     internal static func CollectSyntax(syntaxTree: SyntaxTree, settings: CompilationOptions?,
         analyzerOptions: CompilationWithAnalyzersOptions?, cancellationToken: CancellationToken,
         maps: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>? = null) -> ImmutableArray<Diagnostic> {
         cancellationToken.ThrowIfCancellationRequested()
 
-        var currentSettings = settings
-        var currentMaps = maps
+        let options = settings ?? DefaultSettings
+        var first: Diagnostic? = null
         var diagnostics: List<Diagnostic>? = null
         let reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false
         for diagnostic in syntaxTree.GetDiagnostics(cancellationToken) {
             cancellationToken.ThrowIfCancellationRequested()
-            let options = currentSettings ?? CompilationOptions()
-            let cache = currentMaps ?? ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>()
-            currentSettings = options
-            currentMaps = cache
-            if let mapped: Diagnostic = Apply(diagnostic, options, reportSuppressed, cache) {
+            let mapped: Diagnostic = Apply(diagnostic, options, reportSuppressed, maps) else {
+                continue
+            }
+            if let initial: Diagnostic = first {
                 let items = diagnostics ?? List<Diagnostic>()
+                if diagnostics is null {
+                    items.Add(initial)
+                }
                 items.Add(mapped)
                 diagnostics = items
+            } else {
+                first = mapped
             }
         }
 
-        let items: List<Diagnostic> = diagnostics else {
-            return ImmutableArray<Diagnostic>.Empty
+        if let items: List<Diagnostic> = diagnostics {
+            return items.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
         }
-        return items.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
+        if let only: Diagnostic = first {
+            return [only]
+        }
+        return ImmutableArray<Diagnostic>.Empty
     }
 
     internal static func Apply(diagnostic: Diagnostic, settings: CompilationOptions,
-        reportSuppressedDiagnostics: bool, maps: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>) -> Diagnostic? {
+        reportSuppressedDiagnostics: bool, maps: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>?) -> Diagnostic? {
         if !settings.EnableSuggestions &&
             diagnostic.Properties.ContainsKey(SuggestionsDiagnosticProperties.OriginalCodeKey) &&
             diagnostic.Properties.ContainsKey(SuggestionsDiagnosticProperties.RewrittenCodeKey) {
@@ -67,7 +81,11 @@ internal static class DiagnosticPolicy {
 
         // Source pragmas cannot suppress errors. Avoid scanning trivia for them.
         if severity != DiagnosticSeverity.Error && mapped.Location.SourceTree is { } sourceTree {
-            let map = maps.GetOrAdd(sourceTree, static func(tree) => SourceDiagnosticSuppressionMap.Create(tree))
+            let map = if let cache: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> = maps {
+                cache.GetOrAdd(sourceTree, static func(tree) => SourceDiagnosticSuppressionMap.Create(tree))
+            } else {
+                WorkspaceMaps.GetValue(sourceTree, static func(tree) => SourceDiagnosticSuppressionMap.Create(tree))
+            }
             if map.IsSuppressed(mapped) {
                 return if reportSuppressedDiagnostics { mapped.WithSuppression(true) } else { null }
             }

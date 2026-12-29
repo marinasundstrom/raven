@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reduce allocation in repeated workspace syntax queries (2026-12-29)
+
+Both implementations reuse default settings and keep source directives in a
+weak table keyed by syntax tree for standalone workspace queries. Compilation
+queries retain their own cache. Severity and suppression policy are evaluated
+on each request. A single diagnostic can skip list construction and sorting.
+
+The shared .NET 11 tests cover changing severity on the same tree and ordering
+multiple diagnostics. All 8,337 shared tests passed on C# and the Raven workspace
+component, with 64 additional Raven checks and 47 adjacent C# checks passing.
+See the [workspace benchmark](../api/performance.md#workspace-syntax-diagnostics)
+for the regression that prompted this change and its measured impact.
+
 ## Port combined document analyzer queries (2026-12-29)
 
 The document query now dispatches through the existing driver. The original

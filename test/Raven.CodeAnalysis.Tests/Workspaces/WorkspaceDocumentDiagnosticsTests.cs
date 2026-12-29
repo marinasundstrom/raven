@@ -82,4 +82,40 @@ public sealed class WorkspaceDocumentDiagnosticsTests
         if (syntaxOnly)
             Assert.Empty(workspace.GetDocumentSyntaxDiagnostics(doc.Project.Id, doc.Id));
     }
+
+    [Fact, Trait("Target", "Shared")]
+    public void RepeatedQueriesReuseDirectivesButReapplySeverity()
+    {
+        const string broken = "class Example { public func M() -> {} }";
+        var id = SyntaxTree.ParseText(broken).GetDiagnostics().First().Id;
+        var options = new CompilationOptions().WithSpecificDiagnosticOption(id, ReportDiagnostic.Warn);
+        var workspace = new AdhocWorkspace();
+        var doc = workspace.CurrentSolution.AddProject("App", compilationOptions: options).Projects.Single()
+            .AddDocument("a.rvn", SourceText.From($"#pragma warning disable {id}\n{broken}"));
+        workspace.OpenSolution(doc.Solution);
+        var include = new CompilationWithAnalyzersOptions(reportSuppressedDiagnostics: true);
+        for (var i = 0; i < 2; i++)
+        {
+            var results = workspace.GetDocumentSyntaxDiagnostics(doc.Project.Id, doc.Id, include);
+            Assert.Contains(results, d => d.Id == id && d.Severity == DiagnosticSeverity.Warning && d.IsSuppressed);
+        }
+
+        var updated = doc.Project.WithCompilationOptions(options.WithSpecificDiagnosticOption(id, ReportDiagnostic.Error));
+        workspace.OpenSolution(updated.Solution);
+        Assert.Same(doc.SyntaxTree, workspace.CurrentSolution.GetDocument(doc.Id)!.SyntaxTree);
+        var errors = workspace.GetDocumentSyntaxDiagnostics(doc.Project.Id, doc.Id);
+        Assert.Contains(errors, d => d.Id == id && d.Severity == DiagnosticSeverity.Error && !d.IsSuppressed);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void MultipleParseErrorsRemainOrderedWithoutDuplicatesOrLoss()
+    {
+        var workspace = new AdhocWorkspace();
+        var doc = workspace.CurrentSolution.AddProject("App").Projects.Single()
+            .AddDocument("a.rvn", SourceText.From("class A { func A() -> {} }\nclass B { func B() -> {} }"));
+        workspace.OpenSolution(doc.Solution);
+        var expected = doc.SyntaxTree!.GetDiagnostics().OrderBy(d => d, DiagnosticComparer.Instance).ToArray();
+        Assert.True(expected.Length > 1);
+        Assert.Equal(expected, workspace.GetDocumentSyntaxDiagnostics(doc.Project.Id, doc.Id).ToArray());
+    }
 }
