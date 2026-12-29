@@ -6,11 +6,8 @@ namespace Raven.CodeAnalysis.Diagnostics;
 
 public sealed class PragmaWarningSuppressionCodeFixProvider : CodeFixProvider
 {
-    private static readonly ImmutableHashSet<string> NonSuppressibleIds =
-    [
-        CompilerDiagnostics.UnreachableCodeDetected.Id
-    ];
-
+    private const string Directive = "pragma warning disable-next-line";
+    private static readonly char[] Separators = [',', ' ', '\t'];
     private static readonly ImmutableArray<string> FixableIds = ["*"];
 
     public override IEnumerable<string> FixableDiagnosticIds => FixableIds;
@@ -20,127 +17,89 @@ public sealed class PragmaWarningSuppressionCodeFixProvider : CodeFixProvider
     public override void RegisterCodeFixes(CodeFixContext context)
     {
         var diagnostic = context.Diagnostic;
-        if (!diagnostic.Location.IsInSource)
-            return;
-        if (diagnostic.Severity == DiagnosticSeverity.Error)
-            return;
-        if (NonSuppressibleIds.Contains(diagnostic.Id))
+        if (!diagnostic.Location.IsInSource || diagnostic.Severity == DiagnosticSeverity.Error ||
+            diagnostic.Id == CompilerDiagnostics.UnreachableCodeDetected.Id || string.IsNullOrWhiteSpace(diagnostic.Id))
             return;
 
-        var text = context.Document.Text.ToString();
-        if (!TryCreateInsertionPlan(text, diagnostic.Location.SourceSpan.Start, diagnostic.Id, out var plan))
+        if (CreateChange(context.Document.Text, diagnostic.Location.SourceSpan.Start, diagnostic.Id) is not { } change)
             return;
 
-        context.RegisterCodeFix(
-            CodeAction.Create(
-                $"Suppress {diagnostic.Id} with pragma",
-                (solution, _) =>
-                {
-                    var document = solution.GetDocument(context.Document.Id);
-                    if (document is null)
-                        return solution;
-
-                    var updatedText = document.Text.WithChange(new TextChange(new TextSpan(plan.InsertPosition, 0), plan.InsertText));
-                    return solution.WithDocumentText(context.Document.Id, updatedText);
-                },
-                $"{nameof(PragmaWarningSuppressionCodeFixProvider)}:{diagnostic.Id}"));
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            $"Suppress {diagnostic.Id} with pragma", context.Document.Id, change,
+            $"{nameof(PragmaWarningSuppressionCodeFixProvider)}:{diagnostic.Id}"));
     }
 
-    private static bool TryCreateInsertionPlan(string text, int position, string diagnosticId, out InsertionPlan plan)
+    private static TextChange? CreateChange(SourceText text, int position, string id)
     {
-        plan = default;
-
-        if (string.IsNullOrWhiteSpace(diagnosticId))
-            return false;
-
         if (position < 0 || position > text.Length)
-            return false;
+            return null;
 
-        var lineStart = FindLineStart(text, position);
-        var lineEnd = FindLineEnd(text, position);
-        if (HasMatchingDisableNextLinePragma(text, lineStart, diagnosticId))
-            return false;
-
-        var newline = DetectPreferredNewline(text);
-        var indent = GetLeadingIndent(text, lineStart, lineEnd);
-        var insertText = $"{indent}#pragma warning disable-next-line {diagnosticId}{newline}";
-
-        plan = new InsertionPlan(lineStart, insertText);
-
-        return true;
-    }
-
-    private static int FindLineStart(string text, int position)
-    {
-        var index = Math.Min(position, text.Length);
-        while (index > 0)
+        var start = position - text.GetLineAndColumn(position).column + 1;
+        var newline = "\n";
+        if (start > 0)
         {
-            var previous = text[index - 1];
-            if (previous is '\n' or '\r')
-                break;
+            var end = start - 1;
+            if (text[end] == '\n' && end > 0 && text[end - 1] == '\r')
+                end--;
 
-            index--;
+            var previousStart = end - text.GetLineAndColumn(end).column + 1;
+            var cursor = previousStart;
+            while (cursor < end && text[cursor] is ' ' or '\t')
+                cursor++;
+
+            if (cursor < end && text[cursor] is '#' or '/')
+            {
+                var line = text.ToString(TextSpan.FromBounds(cursor, end));
+                var offset = GetIdsOffset(line);
+                if (offset >= 0)
+                {
+                    // Stacking directives would retarget the original one.
+                    var ids = line[offset..].Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var hasId = false;
+                    foreach (var item in ids)
+                    {
+                        var token = item.TrimEnd(';');
+                        if (token == "*" || string.Equals(token, id, StringComparison.OrdinalIgnoreCase))
+                            return null;
+                        if (token.Length > 0)
+                            hasId = true;
+                    }
+
+                    if (!hasId)
+                        return null;
+                    return new TextChange(new TextSpan(cursor + offset, 0), " " + id);
+                }
+            }
+
+            newline = text.ToString(TextSpan.FromBounds(end, start));
+        }
+        else
+        {
+            var end = position;
+            while (end < text.Length && text[end] is not ('\r' or '\n'))
+                end++;
+            if (end < text.Length && text[end] == '\r')
+                newline = end + 1 < text.Length && text[end + 1] == '\n' ? "\r\n" : "\r";
         }
 
-        return index;
+        var indentEnd = start;
+        while (indentEnd < text.Length && text[indentEnd] is ' ' or '\t')
+            indentEnd++;
+        var indent = text.ToString(TextSpan.FromBounds(start, indentEnd));
+        return new TextChange(new TextSpan(start, 0), $"{indent}#{Directive} {id}{newline}");
     }
 
-    private static bool HasMatchingDisableNextLinePragma(string text, int lineStart, string diagnosticId)
+    private static int GetIdsOffset(string line)
     {
-        if (lineStart <= 0)
-            return false;
+        if (!line.StartsWith('#') && !line.StartsWith("//", StringComparison.Ordinal))
+            return -1;
 
-        var previousLineEnd = lineStart;
-        if (previousLineEnd > 0 && text[previousLineEnd - 1] == '\n')
-            previousLineEnd--;
+        var body = line[(line[0] == '#' ? 1 : 2)..].TrimStart();
+        if (body.StartsWith("raven ", StringComparison.OrdinalIgnoreCase))
+            body = body["raven ".Length..].TrimStart();
 
-        if (previousLineEnd > 0 && text[previousLineEnd - 1] == '\r')
-            previousLineEnd--;
-
-        var previousLineStart = FindLineStart(text, previousLineEnd);
-        var previousLine = text[previousLineStart..previousLineEnd].Trim();
-        if (!previousLine.StartsWith("#pragma warning disable-next-line", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        var idsText = previousLine["#pragma warning disable-next-line".Length..];
-        var ids = idsText.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return ids.Any(id => string.Equals(id, diagnosticId, StringComparison.OrdinalIgnoreCase));
+        return body.StartsWith(Directive, StringComparison.OrdinalIgnoreCase)
+            ? line.Length - body.Length + Directive.Length
+            : -1;
     }
-
-    private static int FindLineEnd(string text, int position)
-    {
-        var index = Math.Min(position, text.Length);
-        while (index < text.Length)
-        {
-            var current = text[index];
-            if (current is '\n' or '\r')
-                break;
-
-            index++;
-        }
-
-        return index;
-    }
-
-    private static string DetectPreferredNewline(string text)
-    {
-        if (text.Contains("\r\n", StringComparison.Ordinal))
-            return "\r\n";
-
-        if (text.Contains('\r'))
-            return "\r";
-
-        return "\n";
-    }
-
-    private static string GetLeadingIndent(string text, int lineStart, int lineEnd)
-    {
-        var index = lineStart;
-        while (index < lineEnd && (text[index] == ' ' || text[index] == '\t'))
-            index++;
-
-        return text[lineStart..index];
-    }
-
-    private readonly record struct InsertionPlan(int InsertPosition, string InsertText);
 }

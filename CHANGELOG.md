@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Suppressing a warning now adds its ID to an existing preceding
+  `#pragma warning disable-next-line` or equivalent line comment.
+  Earlier warning IDs continue to apply to the same code.
+
 - Removing imports preserves trailing comments, other imports on the
   same line, and enclosing namespace braces. Bulk removal now includes
   imports in nested namespaces.

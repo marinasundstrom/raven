@@ -11,6 +11,14 @@ valid meaning or cannot be emitted. An analyzer warning means Raven understands
 the program but has identified a convention, likely mistake, or maintainability
 concern.
 
+The **Suppress with pragma** action inserts a directive above the
+reported line, preserving indentation and the local line ending. If the
+preceding line already contains a standalone `#pragma warning disable-next-line`
+or its `// raven pragma warning disable-next-line` equivalent, the action
+adds the ID there so earlier IDs still apply. An empty ID list or `*`
+already covers every suppressible warning. Errors and unreachable code
+(`RAV0162`) are excluded.
+
 The unsafe extraction rule (`RAV9037`) recognizes the top-level types
 `System.Optional<T>` and `System.Result<T, E>`. It checks partial extraction
 methods and postfix `!` when it unwraps a carrier. Nullable suppression,

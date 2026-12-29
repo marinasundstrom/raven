@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port warning suppression actions (2026-12-29)
+
+Six shared cases failed against the original provider. Stacking a new
+directive moved the previous suppression off its target. Both versions
+now extend an immediately preceding standalone hash or line-comment
+directive, recognize existing IDs and wildcards, and use the indexed
+source position and local line ending. The tests read the edited tree
+back through the suppression map and check that all three requested IDs
+are suppressed while a fourth stays visible.
+
+On .NET 11, 28 shared cases matched and all 42 adjacent C# cases passed.
+The Raven compiler built the 21-input component using the same updated
+workspace snapshot as import removal. The component passed IL verification.
+No native execution or performance measurement was part of this slice.
+
 ## Remove imports across nested scopes (2026-12-29)
 
 Both providers use the same line removal rules as unused properties.
