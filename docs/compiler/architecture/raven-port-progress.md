@@ -20,6 +20,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port implementation of missing interface members (2026-12-29)
+
+Both providers group reported signatures by contract and walk each
+matching interface once. They preserve static properties, suppress
+identical generated stubs and use the local line ending. Seven shared
+tests apply the action and recompile the edited tree. They include
+metadata, generic constraints, indexers, duplicate contracts and CR-only
+source. The latter exposed the separate parser issue below. The Raven
+provider uses a typed binding for the optional display name, consistent
+with the documented limits of short-circuit narrowing.
+
+On .NET 11 the 22-input Raven component passed IL verification. With
+the corrected Raven trivia reader, 115 focused cases matched including
+all seven actions. All 231 adjacent C# cases passed. The wider Raven
+component run passed 8,690 cases. C# passed 8,625 of 8,626. During
+FailedCompilationIncludesErrorDescriptions a discovered AnswerMacros.dll
+vanished between enumeration and loading. Track runtime reference
+lifetime separately. Native execution was outside this validation.
+
 ## Preserve declaration boundaries and newline text (2026-12-29)
 
 Recompiling generated interface stubs exposed RAV1023 on CR-only input

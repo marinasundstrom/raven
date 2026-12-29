@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Implementing missing interface members now preserves static properties
+  and local line endings, emits identical stubs only once and avoids a
+  spare blank line before an inline closing brace.
+
 - Fixed false RAV1023 diagnostics between declarations separated by
   carriage returns. Parsing adjacent line separators now preserves the
   original text even when the lexer gives them the same token kind.

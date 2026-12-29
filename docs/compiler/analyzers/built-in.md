@@ -11,6 +11,13 @@ valid meaning or cannot be emitted. An analyzer warning means Raven understands
 the program but has identified a convention, likely mistake, or maintainability
 concern.
 
+The **Implement missing interface members** action groups the compiler
+diagnostics on one type declaration. It generates method, property and
+indexer stubs in source order, preserving static modifiers and generic
+constraints. If two contracts produce identical stub text, the action
+inserts it once. The generated bodies throw `System.NotImplementedException`
+until replaced with the implementation.
+
 The **Suppress with pragma** action inserts a directive above the
 reported line, preserving indentation and the local line ending. If the
 preceding line already contains a standalone `#pragma warning disable-next-line`
