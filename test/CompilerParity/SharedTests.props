@@ -381,6 +381,11 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/TextSpanTests.cs" Link="TextSpanTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LinePositionTests.cs" Link="LinePositionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/TextCoordinateContractTests.cs" Link="TextCoordinateContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TextBootstrapTests.cs" Link="TextBootstrapTests.cs" />
+    <!-- SourceTextWriter alone requires the syntax tree. -->
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Raven/Text/*.rvn"
+                      Exclude="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Raven/Text/SourceTextWriter.rvn"
+                      LogicalName="Bootstrap.Text.%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)ImplementationIdentityTests.cs" Link="ImplementationIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/TextUtilsTests.cs" Link="TextUtilsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/TextValueRecordTests.cs" Link="TextValueRecordTests.cs" />

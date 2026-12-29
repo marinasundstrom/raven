@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compile the text layer in shared parity (2026-12-29)
+
+Both parity hosts now compile the 13 independent Raven text files against the
+.NET 11 reference pack alone. The shared test loads the emitted assembly in a
+collectible context, checks for compiler dependencies, and counts lines across
+mixed CRLF and LF input. SourceTextWriter depends on syntax and stays in the
+whole-library check. This passed with C# and the diagnostic Raven image. A
+separate run against the latter's emitted text assembly passed the same 72
+text cases as C# and verified cleanly. This checks a subset of the next
+generation, not a full compiler rebuild.
+
 ## Run reference pack discovery against the selected compiler (2026-12-29)
 
 Removed the obsolete Raven parity alias for `TargetFrameworkResolver`. The
