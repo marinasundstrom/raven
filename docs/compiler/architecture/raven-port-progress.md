@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port project source conventions and parsing (2026-12-29)
+
+SyntaxTreeProvider uses the existing Raven file extension helper and
+preserves virtual overrides and per-request parse options. Both project
+conventions check directory segments using spans and avoid filtering
+configuration characters when already valid. Implicit discovery skips
+hidden directories and legacy extensions, matching the SDK distinction
+between implicit sources and explicitly supplied legacy documents.
+Configuration segments resolving to the current or parent directory
+fall back to the default.
+
+All 29 shared cases and 31 adjacent C# tests passed on .NET 11. The
+component built by `6bfaa20f4` passed ILVerify and all 8,201 shared
+cases matched, plus 64 Raven-specific tests.
+
 ## Port project and solution snapshots (2026-12-29)
 
 Ported ProjectInfo, SolutionInfo, ProjectDocumentationOptions and

@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+import System.Linq.*
+
+public open class RavenProjectConventions {
+    private static readonly field s_invalidFileNameChars: char[] = Path.GetInvalidFileNameChars()
+
+    static val Default: RavenProjectConventions { get; } = RavenProjectConventions()
+
+    virtual val DefaultConfiguration: string => "Debug"
+
+    virtual func NormalizeConfiguration(configuration: string?) -> string {
+        var candidate = configuration?.Trim() ?? ""
+        if candidate.IndexOfAny(s_invalidFileNameChars) >= 0 {
+            candidate = string(candidate.Where(func(c) => Array.IndexOf(s_invalidFileNameChars, c) < 0).ToArray())
+        }
+
+        return if candidate is "" or "." or ".." {
+            DefaultConfiguration
+        } else {
+            candidate
+        }
+    }
+
+    virtual func IsImplicitSourceFile(projectDirectory: string, filePath: string) -> bool {
+        if !Path.GetExtension(filePath.AsSpan()).Equals(RavenFileExtensions.Raven.AsSpan(), StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+
+        let relative = Path.GetRelativePath(projectDirectory, filePath)
+        if Path.IsPathRooted(relative) {
+            return false
+        }
+
+        var remaining = relative.AsSpan()
+        loop {
+            let separator = remaining.IndexOfAny(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+            if separator < 0 {
+                return true
+            }
+
+            let segment = remaining.Slice(0, separator)
+            if segment.StartsWith(".".AsSpan(), StringComparison.Ordinal) ||
+                segment.Equals("obj".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                segment.Equals("bin".AsSpan(), StringComparison.OrdinalIgnoreCase) {
+                return false
+            }
+
+            remaining = remaining.Slice(separator + 1)
+        }
+    }
+
+    virtual func GetGeneratedSourceDirectory(projectDirectory: string, configuration: string?) -> string {
+        let normalizedConfiguration = NormalizeConfiguration(configuration)
+        return Path.Combine(projectDirectory, "obj", normalizedConfiguration, "raven", "generated")
+    }
+
+    virtual func GetTargetFrameworkAttributeFileName(projectName: string) -> string =>
+        "${projectName}.TargetFrameworkAttribute.g${RavenFileExtensions.Raven}"
+
+    virtual func GetPreludeFileName(projectName: string) -> string =>
+        "${projectName}.Prelude.g${RavenFileExtensions.Raven}"
+}

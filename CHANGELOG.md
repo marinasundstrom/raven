@@ -8,6 +8,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   unchanged parse options. `ProjectReference` now uses value equality by
   project ID, including in sets and dictionary keys.
 
+- Aligned workspace implicit source checks with the SDK rules for legacy
+  extensions and hidden directories. Configuration names that normalize
+  to `.` or `..` now fall back to the default configuration.
+
 - Fixed generator discovery when an assembly can load only some types.
   Analyzer and generator references skip open generic types during discovery
   and reject null inputs and unusable explicit types at construction.
