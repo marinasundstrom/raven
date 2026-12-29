@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Macro completion preserves the colon when editing a named argument and
+  excludes names used by other arguments. Freestanding macro names are now
+  offered in type-member and namespace declaration syntax.
+
 - Qualified import completion now filters on the prefix before the caret
   and replaces the whole identifier. The fast path accepts tabs after
   `import`, and the wildcard no longer hides a type named `__import_wildcard`.

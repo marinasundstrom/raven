@@ -33,6 +33,19 @@ names, including a declaration literally named `__import_wildcard`.
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 
+## Macro names and arguments
+
+Completing a freestanding macro name replaces the name and keeps the existing
+`!`, arguments and body. In type-member and namespace declaration syntax,
+the suggested macro must support the corresponding invocation target.
+After a bare `#`, completion supplies the brackets and places the caret
+inside the parentheses when the attached macro accepts arguments.
+
+Parameter names supplement ordinary suggestions. Selecting `Dialect` at
+`query!(Di|alect: "sql")` leaves the colon, spacing and value intact.
+Selecting it at `query!(Di|)` inserts `Dialect: `. A name used by another
+argument stays unavailable, even when editing a duplicate.
+
 ## Macro fragment completion
 
 Completion uses the smallest reported region containing the caret, including

@@ -10,13 +10,6 @@ namespace Raven.CodeAnalysis;
 
 public static class CompletionProvider
 {
-    private readonly record struct MacroCompletionContext(
-        MacroKind Kind,
-        string Prefix,
-        TextSpan ReplacementSpan,
-        bool WrapAttachedAttribute = false,
-        bool PreserveInvocationSuffix = false);
-
     public static IEnumerable<CompletionItem> GetCompletions(
         SyntaxToken token,
         SemanticModel model,
@@ -46,21 +39,10 @@ public static class CompletionProvider
 
         var sourceText = model.SyntaxTree.GetText();
 
-        if (TryGetMacroCompletionContext(token, sourceText, position, out var macroContext))
-        {
-            var macroCompletions = GetMacroCompletions(
-                model.Compilation,
-                token.Parent ?? model.SyntaxTree.GetRoot(),
-                macroContext).ToArray();
-            if (macroCompletions.Length > 0)
-                return macroCompletions;
-        }
+        var completions = new List<CompletionItem>();
+        if (MacroInvocationCompletion.AddCompletions(model.Compilation, model.SyntaxTree, token, position, completions))
+            return completions;
 
-        var macroParameterCompletions = GetMacroParameterCompletions(
-            model.Compilation,
-            token,
-            sourceText,
-            position).ToArray();
         var semanticContextNode = semanticContext ?? token.Parent;
         var binder = model.GetBinder(semanticContextNode);
         model.EnsurePrecedingGlobalStatementsBoundForSemanticQuery(semanticContextNode);
@@ -85,10 +67,9 @@ public static class CompletionProvider
                     locations: [],
                     declaringSyntaxReferences: [])).ToImmutableArray();
 
-        var completions = new List<CompletionItem>(macroParameterCompletions);
-        var seen = new HashSet<string>(
-            macroParameterCompletions.Select(static completion => completion.DisplayText),
-            StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var completion in completions)
+            seen.Add(completion.DisplayText);
 
         bool IsAccessible(Symbol symbol)
         {
@@ -3020,277 +3001,5 @@ public static class CompletionProvider
         }
 
         return false;
-    }
-
-    private static bool TryGetMacroCompletionContext(
-        SyntaxToken token,
-        SourceText sourceText,
-        int position,
-        out MacroCompletionContext context)
-    {
-        context = default;
-
-        var attribute = token.Parent?.AncestorsAndSelf()
-            .OfType<AttributeListSyntax>()
-            .SelectMany(static list => list.Attributes)
-            .FirstOrDefault(static candidate => candidate.IsMacroAttribute());
-        if (attribute is not null &&
-            position >= ((AttributeListSyntax)attribute.Parent!).HashToken.Span.End &&
-            (attribute.ArgumentList is null || position <= attribute.ArgumentList.Span.Start))
-        {
-            CreateMacroCompletionContext(attribute.Name, MacroKind.AttachedDeclaration, sourceText, position, out context);
-            return true;
-        }
-
-        var freestandingMacro = token.Parent?.AncestorsAndSelf().OfType<FreestandingMacroExpressionSyntax>().FirstOrDefault();
-        var freestandingNameStart = freestandingMacro?.Name.Span.Start ?? int.MaxValue;
-        var freestandingNameEnd = freestandingMacro?.ExclamationToken.SpanStart ?? int.MinValue;
-        if (freestandingMacro is not null &&
-            position >= freestandingNameStart &&
-            position <= freestandingNameEnd)
-        {
-            CreateMacroCompletionContext(
-                freestandingMacro.Name,
-                MacroKind.Freestanding,
-                sourceText,
-                position,
-                out context,
-                preserveInvocationSuffix: true);
-            return true;
-        }
-
-        if (token.Parent is IncompleteMemberDeclarationSyntax incompleteMember &&
-            incompleteMember.SkippedTokens.LeadingTrivia
-                .Where(static trivia => trivia.Kind == SyntaxKind.SkippedTokensTrivia)
-                .Select(static trivia => trivia.GetStructure())
-                .OfType<SkippedTokensTrivia>()
-                .SelectMany(static trivia => trivia.Tokens)
-                .Any(static skipped => skipped.IsKind(SyntaxKind.HashToken)))
-        {
-            context = new MacroCompletionContext(
-                MacroKind.AttachedDeclaration,
-                Prefix: string.Empty,
-                ReplacementSpan: new TextSpan(position, 0),
-                WrapAttachedAttribute: true);
-            return true;
-        }
-
-        return false;
-    }
-
-    private static IEnumerable<CompletionItem> GetMacroParameterCompletions(
-        Compilation compilation,
-        SyntaxToken token,
-        SourceText sourceText,
-        int position)
-    {
-        var argumentList = token.Parent?.AncestorsAndSelf()
-            .OfType<ArgumentListSyntax>()
-            .FirstOrDefault();
-        if (argumentList is null ||
-            position < argumentList.OpenParenToken.Span.End ||
-            position > argumentList.CloseParenToken.SpanStart)
-        {
-            yield break;
-        }
-
-        MacroDefinitionDescriptor? descriptor = argumentList.Parent switch
-        {
-            AttributeSyntax attribute when
-                attribute.TryGetMacroName(out var name) &&
-                compilation.GetMacroRegistry().TryResolveAttachedMacro(
-                    compilation,
-                    attribute,
-                    name,
-                    out var loaded,
-                    out _) =>
-                loaded.Descriptor,
-            ParenthesizedMacroCarrierSyntax { Parent: FreestandingMacroExpressionSyntax expression } when
-                expression.TryGetMacroName(out var name) &&
-                compilation.GetMacroRegistry().TryResolveFreestandingMacro(
-                    compilation,
-                    expression,
-                    name,
-                    out var loaded,
-                    out _) =>
-                loaded.Descriptor,
-            _ => null
-        };
-        if (descriptor is null)
-            yield break;
-
-        var replacementSpan = new TextSpan(position, 0);
-        var prefix = string.Empty;
-        string? currentNamedArgument = null;
-        var isParameterNamePosition =
-            token.IsKind(SyntaxKind.OpenParenToken) ||
-            token.IsKind(SyntaxKind.CommaToken);
-        if (token.Parent?.GetAncestor<ArgumentSyntax>() is { } currentArgument &&
-            currentArgument.Parent == argumentList)
-        {
-            currentNamedArgument = currentArgument.NameColon?.Name.Identifier.ValueText;
-            var candidateToken = currentArgument.NameColon?.Name.Identifier ?? token;
-            if (candidateToken.IsKind(SyntaxKind.IdentifierToken) &&
-                position >= candidateToken.Span.Start &&
-                position <= candidateToken.Span.End)
-            {
-                replacementSpan = candidateToken.Span;
-                var prefixLength = Math.Clamp(position - candidateToken.Span.Start, 0, candidateToken.Span.Length);
-                prefix = sourceText.ToString(new TextSpan(candidateToken.Span.Start, prefixLength));
-                isParameterNamePosition =
-                    currentArgument.NameColon is not null ||
-                    currentArgument.Expression is IdentifierNameSyntax;
-            }
-        }
-
-        if (!isParameterNamePosition)
-            yield break;
-
-        var usedNames = argumentList.Arguments
-            .Select(static argument => argument.NameColon?.Name.Identifier.ValueText)
-            .Where(static name => !string.IsNullOrEmpty(name))
-            .ToHashSet(StringComparer.Ordinal);
-        if (currentNamedArgument is not null)
-            usedNames.Remove(currentNamedArgument);
-
-        foreach (var parameter in descriptor.Parameters)
-        {
-            if (usedNames.Contains(parameter.Name) ||
-                !parameter.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            yield return new CompletionItem(
-                DisplayText: parameter.Name,
-                InsertionText: parameter.Name + ": ",
-                ReplacementSpan: replacementSpan,
-                Description: $"macro argument: {parameter.TypeDisplayName}");
-        }
-    }
-
-    private static void CreateMacroCompletionContext(
-        SyntaxNode nameNode,
-        MacroKind kind,
-        SourceText sourceText,
-        int position,
-        out MacroCompletionContext context,
-        bool preserveInvocationSuffix = false)
-    {
-        var replacementSpan = nameNode.Span.Length > 0
-            ? nameNode.Span
-            : new TextSpan(position, 0);
-        var prefixLength = Math.Clamp(position - replacementSpan.Start, 0, replacementSpan.Length);
-        var prefix = prefixLength > 0
-            ? sourceText.ToString(new TextSpan(replacementSpan.Start, prefixLength))
-            : string.Empty;
-
-        context = new MacroCompletionContext(
-            kind,
-            prefix,
-            replacementSpan,
-            PreserveInvocationSuffix: preserveInvocationSuffix);
-    }
-
-    private static IEnumerable<CompletionItem> GetMacroCompletions(
-        Compilation compilation,
-        SyntaxNode contextNode,
-        MacroCompletionContext context)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var (name, descriptor) in EnumerateMacros(compilation, contextNode, context.Kind))
-        {
-            if (!seen.Add(name) || !MacroNameMatchesPrefix(name, context.Prefix))
-                continue;
-
-            if (!compilation.GetMacroRegistry().TryResolveMacroSymbol(
-                    compilation,
-                    contextNode,
-                    name,
-                    out var macroSymbol,
-                    out _))
-            {
-                continue;
-            }
-
-            var insertionText = context.PreserveInvocationSuffix
-                ? name
-                : descriptor switch
-                {
-                    { HasTokenBody: true, AcceptsArguments: true } => name + "() { }",
-                    { HasTokenBody: true } => name + " { }",
-                    { AcceptsArguments: true } when context.WrapAttachedAttribute => $"[{name}()]",
-                    _ when context.WrapAttachedAttribute => $"[{name}]",
-                    _ when context.Kind == MacroKind.Freestanding => name + "()",
-                    _ => name
-                };
-            var cursorOffset = context.PreserveInvocationSuffix
-                ? null
-                : descriptor switch
-                {
-                    { HasTokenBody: true, AcceptsArguments: true } => name.Length + 1,
-                    { HasTokenBody: true } => insertionText.Length - 1,
-                    { AcceptsArguments: true } when context.WrapAttachedAttribute => name.Length + 2,
-                    { AcceptsArguments: true } when context.Kind == MacroKind.Freestanding => insertionText.Length - 1,
-                    _ => (int?)null
-                };
-
-            yield return new CompletionItem(
-                DisplayText: name,
-                InsertionText: insertionText,
-                ReplacementSpan: context.ReplacementSpan,
-                CursorOffset: cursorOffset,
-                Description: CreateMacroDescription(descriptor),
-                Symbol: macroSymbol);
-        }
-    }
-
-    private static IEnumerable<(string Name, MacroDefinitionDescriptor Descriptor)> EnumerateMacros(
-        Compilation compilation,
-        SyntaxNode context,
-        MacroKind kind)
-        => compilation.GetMacroRegistry().GetVisibleMacros(compilation, context, kind);
-
-    private static string CreateMacroDescription(MacroDefinitionDescriptor descriptor)
-    {
-        var kindDisplay = descriptor.ApplicationKind switch
-        {
-            MacroApplicationKind.Attached => "attached declaration macro",
-            MacroApplicationKind.Freestanding => "freestanding procedural macro",
-            _ => "macro"
-        };
-        var targets = descriptor.AttachmentTargets;
-        var targetsDisplay = targets == MacroTarget.None
-            ? null
-            : $"targets: {FormatMacroTargets(targets)}";
-        var argumentsDisplay = descriptor switch
-        {
-            { HasTokenBody: true, AcceptsArguments: true } => "accepts arguments and a token-tree body",
-            { HasTokenBody: true } => "accepts a token-tree body",
-            { AcceptsArguments: true } => "accepts arguments",
-            _ => "no arguments"
-        };
-
-        return string.Join(
-            " • ",
-            new[] { kindDisplay, targetsDisplay, argumentsDisplay }.Where(static part => !string.IsNullOrWhiteSpace(part)));
-    }
-
-    private static string FormatMacroTargets(MacroTarget targets)
-    {
-        return string.Join(
-            ", ",
-            Enum.GetValues<MacroTarget>()
-                .Where(target => target != MacroTarget.None && targets.HasFlag(target))
-                .Select(static target => target.ToString()));
-    }
-
-    private static bool MacroNameMatchesPrefix(string candidate, string prefix)
-    {
-        if (string.IsNullOrEmpty(prefix))
-            return true;
-
-        return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 }

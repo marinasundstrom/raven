@@ -20,6 +20,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro name and parameter completion (2026-12-29)
+
+The ordinary provider now lets MacroInvocationCompletion populate its working
+list directly. Names take priority and preserve an existing invocation suffix.
+Parameter suggestions join the ordinary results. Only allocate a used-name set
+when another named argument exists. Exclude the current argument by span,
+so another occurrence of the same name still excludes that parameter.
+
+The original C# provider reproduced four editing failures, including a
+second colon when completing a name. A separate incorrect test assumption
+about attachment targets was corrected. New coverage includes a bare hash,
+type-member and namespace declaration names filtered by invocation target,
+and member macro arguments. The Raven implementation binds a non-null
+local before adding to the optional set, consistent with Raven's explicit
+nullability rules.
+
+The 19 new shared cases and 28 adjacent macro cases matched by name on
+.NET 11. The original C# completion suite passed 301 before and 322 after,
+including two public service regressions. The Raven host compiled the
+30-input component against the hybrid snapshot and IL verification passed.
+Full parity passed 8,726 C# and 8,790 Raven cases. All 8,726 shared cases
+matched by name and multiplicity, including 60 new cases since the editor
+slice. Both suites retained every prior case and the same 64 Raven-only
+cases remained. This did not rebuild the whole library or exercise native
+neoCLR.
+
 ## Port macro fragment completion (2026-12-29)
 
 Both implementations locate the originating invocation by walking parents
