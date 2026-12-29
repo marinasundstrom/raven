@@ -10,6 +10,23 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class OverloadResolutionContractTests
 {
     [Fact]
+    public void CompilationExposesTheLoggerUsedByTheResolver()
+    {
+        var logger = new Logger();
+        var options = new CompilationOptions().WithOverloadResolutionLogger(logger);
+        var compilation = Compilation.Create("Logged", options);
+
+        Assert.Same(logger, compilation.OverloadResolutionLogger);
+        OverloadResolver.ResolveOverload([], [], compilation);
+        Assert.Empty(Assert.Single(logger.Entries).Candidates);
+
+        var silent = Compilation.Create("Silent", options.WithOverloadResolutionLogger(null));
+        Assert.Null(silent.OverloadResolutionLogger);
+        OverloadResolver.ResolveOverload([], [], silent);
+        Assert.Single(logger.Entries);
+    }
+
+    [Fact]
     public void EmptyInputReturnsFailureAndCanLogEmptyResolution()
     {
         var services = new Services { Log = new Logger() };

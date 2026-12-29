@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Expose the configured overload resolution logger (2026-12-29)
+
+The Raven resolver already used the logger in CompilationOptions but
+Compilation lacked the public forwarding property exposed by C#. The
+shared contract now checks instance identity, an actual resolution entry
+and clearing the option on a separate compilation.
+
+All 77 selected cases matched by name and passed in C# and Raven on .NET
+11. ILVerify passed on the isolated getter compiled with its Options
+declaration. The temporary host linked the getter and its property
+metadata into the constrained-construction hybrid. The ongoing full
+completion build predates this API correction.
+
 ## Register built-in analyzers (2026-12-29)
 
 Both registries now enumerate existing references at most once per call.

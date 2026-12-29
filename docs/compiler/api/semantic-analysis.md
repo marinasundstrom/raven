@@ -7,6 +7,11 @@ Semantic analysis is orchestrated by the `Compilation` and its per-tree
 `SemanticModel`. Together they resolve symbols, infer types, track diagnostics,
 and expose higher-level views such as operations.
 
+`Compilation.OverloadResolutionLogger` exposes the optional logger selected
+by `CompilationOptions.WithOverloadResolutionLogger`. Overload resolution
+reports to that same instance. Passing `null` in a new options snapshot
+disables logging for compilations created with that snapshot.
+
 Namespace lookup uses the logical name of each identifier. For example,
 `module @match` contributes the name `match`. In neoCLR source-core builds,
 the compiler declares namespace values after it selects the source Object
