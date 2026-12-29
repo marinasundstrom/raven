@@ -278,14 +278,15 @@ public partial class SemanticModel
         if (TryGetMacroSymbol(declaration, out _))
             return;
 
-        ReportUnsupportedMacroAsyncSyntax(declaration);
+        MacroDeclarationValidation.ReportUnsupportedAsyncSyntax(declaration, _declarationDiagnostics);
 
         var sourceNamespace = parentNamespace.AsSourceNamespace()
             ?? throw new InvalidOperationException("Macro declarations require a source namespace.");
+        var identifier = declaration.Identifier;
         TypeSymbol returnType = Compilation.GetSpecialType(SpecialType.System_Unit);
         var symbol = new SourceMacroSymbol(
             Compilation,
-            declaration.Identifier.ValueText,
+            identifier.ValueText,
             returnType,
             sourceNamespace,
             sourceNamespace,
@@ -301,7 +302,8 @@ public partial class SemanticModel
             _declarationDiagnostics);
         ResolveMacroConstraintTypes(symbol);
 
-        if (declaration.ReturnType is { } returnTypeSyntax)
+        var annotation = declaration.ReturnType;
+        if (annotation is { } returnTypeSyntax)
         {
             returnType = MemberSignatureDeclarationPass.ResolveSkeletonType(
                 this,
@@ -312,8 +314,10 @@ public partial class SemanticModel
             symbol.SetReturnType(returnType);
         }
 
-        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>();
-        foreach (var parameter in declaration.ParameterList.Parameters)
+        var syntaxParameters = declaration.ParameterList.Parameters;
+        var parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntaxParameters.Count);
+        var targetIndex = -1;
+        foreach (var parameter in syntaxParameters)
         {
             var parameterType = ResolveMacroParameterType(
                 parameter,
@@ -321,6 +325,8 @@ public partial class SemanticModel
             var macroRole = parameter.OnKeyword.Kind == SyntaxKind.None
                 ? MacroParameterRoleFacts.GetRole(parameterType)
                 : MacroParameterRole.AttachedTarget;
+            if (macroRole == MacroParameterRole.AttachedTarget && targetIndex < 0)
+                targetIndex = parameters.Count;
             parameters.Add(MemberSignatureDeclarationPass.CreateSkeletonParameterSymbol(
                 this,
                 parameter,
@@ -331,7 +337,7 @@ public partial class SemanticModel
                 macroRole));
         }
 
-        var declaredParameters = parameters.ToImmutable();
+        var declaredParameters = parameters.DrainToImmutable();
         symbol.SetParameters(declaredParameters);
 
         TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(
@@ -349,11 +355,11 @@ public partial class SemanticModel
             symbol.Name,
             "return",
             _declarationDiagnostics,
-            declaration.ReturnType?.Type.GetLocation() ?? declaration.Identifier.GetLocation());
+            annotation?.Type.GetLocation() ?? identifier.GetLocation());
         for (var i = 0; i < declaredParameters.Length; i++)
         {
             var parameter = declaredParameters[i];
-            var parameterSyntax = declaration.ParameterList.Parameters[i];
+            var parameterSyntax = syntaxParameters[i];
             TypeMemberBinder.ValidateTypeAccessibility(
                 parameter.Type,
                 symbol.DeclaredAccessibility,
@@ -365,63 +371,49 @@ public partial class SemanticModel
                 parameterSyntax.TypeAnnotation?.Type.GetLocation() ?? parameterSyntax.GetLocation());
         }
 
-        var targetParameters = declaration.ParameterList.Parameters
-            .Select((syntax, index) => (Syntax: syntax, Symbol: declaredParameters[index]))
-            .Where(static parameter => parameter.Syntax.OnKeyword.Kind != SyntaxKind.None)
-            .ToArray();
-        if (targetParameters.FirstOrDefault().Syntax is { } targetSyntax)
+        if (targetIndex >= 0)
         {
-            var targetParameter = targetParameters[0].Symbol;
+            var targetParameter = declaredParameters[targetIndex];
             var target = MacroDeclarationTargets.GetAttachedTarget(Compilation, targetParameter.Type);
             symbol.SetTarget(target, targetParameter);
             if (target == MacroTarget.None)
             {
+                var targetSyntax = syntaxParameters[targetIndex];
                 _declarationDiagnostics.ReportUnknownMacroTarget(
                     targetParameter.Type.ToDisplayString(),
                     targetSyntax.TypeAnnotation?.Type.GetLocation() ?? targetSyntax.GetLocation());
             }
         }
 
-
-        if (declaration.ReturnType is null)
+        if (annotation is not null)
         {
-            symbol.SetInvocationTargets(MacroInvocationTargets.Expression);
+            var targets = MacroDeclarationTargets.GetInvocationTargets(Compilation, symbol.ReturnType, annotation.Type);
+            symbol.SetInvocationTargets(targets);
+            if (targetIndex >= 0)
+            {
+                _declarationDiagnostics.ReportAttachedMacroCannotDeclareInvocationTarget(
+                    identifier.ValueText, symbol.ReturnType.ToDisplayString(), annotation.Type.GetLocation());
+            }
+            else if (targets == MacroInvocationTargets.None && symbol.ReturnType.TypeKind != TypeKind.Error)
+            {
+                _declarationDiagnostics.ReportUnsupportedMacroReturnType(
+                    symbol.ReturnType.ToDisplayString(), annotation.Type.GetLocation());
+            }
         }
         else
         {
-            var invocationTargets = MacroDeclarationTargets.GetInvocationTargets(
-                Compilation,
-                symbol.ReturnType,
-                declaration.ReturnType.Type);
-            symbol.SetInvocationTargets(invocationTargets);
-            if (targetParameters.Length > 0)
-            {
-                _declarationDiagnostics.ReportAttachedMacroCannotDeclareInvocationTarget(
-                    declaration.Identifier.ValueText,
-                    symbol.ReturnType.ToDisplayString(),
-                    declaration.ReturnType.Type.GetLocation());
-            }
-            else if (invocationTargets == MacroInvocationTargets.None &&
-                     symbol.ReturnType.TypeKind != TypeKind.Error)
-            {
-                _declarationDiagnostics.ReportUnsupportedMacroReturnType(
-                    symbol.ReturnType.ToDisplayString(),
-                    declaration.ReturnType.Type.GetLocation());
-            }
+            symbol.SetInvocationTargets(MacroInvocationTargets.Expression);
         }
 
-        ValidateMacroParameters(declaration, symbol);
-        ValidateMacroContributionStatements(declaration, symbol);
-        ValidateMacroCapabilityClauses(declaration, symbol);
+        MacroDeclarationValidation.Validate(declaration, symbol, _declarationDiagnostics);
         RegisterMacroDeclarationSymbol(declaration, symbol);
-
-        if (sourceNamespace.GetMembers(symbol.Name)
-            .OfType<MacroDeclarationSymbol>()
-            .Any(existing => HaveSameMacroSignature(existing, symbol)))
+        foreach (var member in sourceNamespace.GetMembers(symbol.Name))
         {
-            _declarationDiagnostics.ReportMacroAlreadyDefined(
-                symbol.Name,
-                declaration.Identifier.GetLocation());
+            if (member is MacroDeclarationSymbol existing && HaveSameMacroSignature(existing, symbol))
+            {
+                _declarationDiagnostics.ReportMacroAlreadyDefined(symbol.Name, identifier.GetLocation());
+                break;
+            }
         }
 
         sourceNamespace.AddMember(symbol);
@@ -443,203 +435,19 @@ public partial class SemanticModel
         if (parameterType.TypeKind != TypeKind.Error)
             return parameterType;
 
-        return MacroParameterRoleFacts.TryResolveKnownType(
-            Compilation,
-            typeAnnotation.Type,
-            out var knownType)
-                ? knownType
-                : parameterType;
-    }
-
-    private void ValidateMacroParameters(
-        MacroDeclarationSyntax declaration,
-        SourceMacroSymbol symbol)
-    {
-        var parameters = declaration.ParameterList.Parameters
-            .Select((syntax, index) => (Syntax: syntax, Symbol: symbol.Parameters[index]))
-            .ToArray();
-        var tokenStreamParameters = parameters
-            .Where(static parameter =>
-                parameter.Symbol.MacroRole == MacroParameterRole.TokenBody)
-            .ToArray();
-
-        foreach (var defaultedParameter in tokenStreamParameters
-            .Where(static parameter => parameter.Syntax.DefaultValue is not null))
-        {
-            _declarationDiagnostics.ReportMacroTokenStreamParameterCannotHaveDefault(
-                defaultedParameter.Symbol.Name,
-                defaultedParameter.Syntax.DefaultValue!.GetLocation());
-        }
-
-        var targetParameters = parameters
-            .Where(static parameter => parameter.Symbol.MacroRole == MacroParameterRole.AttachedTarget)
-            .ToArray();
-
-        foreach (var defaultedParameter in targetParameters
-            .Where(static parameter => parameter.Syntax.DefaultValue is not null))
-        {
-            _declarationDiagnostics.ReportMacroTargetParameterCannotHaveDefault(
-                defaultedParameter.Symbol.Name,
-                defaultedParameter.Syntax.DefaultValue!.GetLocation());
-        }
-
-        if (targetParameters.Length > 1)
-        {
-            _declarationDiagnostics.ReportMultipleMacroTargetParameters(
-                declaration.Identifier.ValueText,
-                targetParameters[1].Syntax.OnKeyword.GetLocation());
-        }
-
-        if (targetParameters.Length > 0 &&
-            tokenStreamParameters.FirstOrDefault().Syntax is { } tokenStreamParameter)
-        {
-            _declarationDiagnostics.ReportMacroTokenStreamCannotBeAttached(
-                declaration.Identifier.ValueText,
-                tokenStreamParameter.TypeAnnotation!.Type.GetLocation());
-        }
-
-        if (tokenStreamParameters.Length > 1)
-        {
-            _declarationDiagnostics.ReportMultipleMacroTokenStreamParameters(
-                declaration.Identifier.ValueText,
-                tokenStreamParameters[1].Syntax.TypeAnnotation!.Type.GetLocation());
-        }
-
-        foreach (var expressionParameter in parameters
-            .Where(static parameter =>
-                parameter.Symbol.MacroRole == MacroParameterRole.SyntaxInput &&
-                parameter.Syntax.DefaultValue is not null))
-        {
-            _declarationDiagnostics.ReportExpressionSyntaxMacroParameterCannotHaveDefault(
-                expressionParameter.Symbol.Name,
-                expressionParameter.Syntax.DefaultValue!.GetLocation());
-        }
-
-        foreach (var contextParameter in parameters.Where(static parameter =>
-            parameter.Symbol.MacroRole == MacroParameterRole.Context))
-        {
-            var contextKind = MacroParameterRoleFacts.GetContextKind(contextParameter.Symbol.Type);
-            var requiredMacroKind = contextKind switch
-            {
-                MacroContextKind.Attached => "attached",
-                MacroContextKind.TokenTree => "token-tree macro",
-                _ => "argument-style macro"
-            };
-            var isValid = contextKind switch
-            {
-                MacroContextKind.Attached => targetParameters.Length > 0,
-                MacroContextKind.TokenTree => targetParameters.Length == 0,
-                MacroContextKind.Freestanding => targetParameters.Length == 0 &&
-                    tokenStreamParameters.Length == 0 &&
-                    parameters.All(static parameter =>
-                        MacroParameterRoleFacts.GetContextKind(parameter.Symbol.Type) != MacroContextKind.TokenTree),
-                _ => true
-            };
-
-            if (!isValid)
-            {
-                _declarationDiagnostics.ReportMacroContextParameterKindMismatch(
-                    contextParameter.Symbol.Name,
-                    contextParameter.Symbol.Type.Name,
-                    requiredMacroKind,
-                    contextParameter.Syntax.TypeAnnotation!.Type.GetLocation());
-            }
-        }
-    }
-
-    private void ValidateMacroContributionStatements(
-        MacroDeclarationSyntax declaration,
-        SourceMacroSymbol symbol)
-    {
-        foreach (var contribution in declaration.DescendantNodes()
-            .Select(static node => node switch
-            {
-                MacroExpansionStatementSyntax statement =>
-                    (Node: (SyntaxNode)statement, statement.Keyword),
-                MacroExpansionExpressionSyntax expression =>
-                    (Node: (SyntaxNode)expression, expression.Keyword),
-                _ => (Node: (SyntaxNode?)null, Keyword: default)
-            })
-            .Where(static contribution => contribution.Node is not null))
-        {
-            var instruction = contribution.Keyword.ValueText;
-            var valid = symbol.MacroKind switch
-            {
-                MacroKind.Freestanding => instruction == "expand" ||
-                    (instruction is "fragment" or "token") && symbol.Parameters.Any(static parameter =>
-                        parameter.MacroRole is MacroParameterRole.TokenBody or MacroParameterRole.Context),
-                MacroKind.AttachedDeclaration => instruction is "expand" or "replace" or "introduce",
-                _ => false
-            };
-
-            if (!valid)
-            {
-                _declarationDiagnostics.ReportInvalidMacroContribution(
-                    instruction,
-                    symbol.MacroKind == MacroKind.Freestanding
-                        ? "freestanding"
-                        : "attached",
-                    contribution.Keyword.GetLocation());
-            }
-        }
-    }
-
-    private void ValidateMacroCapabilityClauses(
-        MacroDeclarationSyntax declaration,
-        SourceMacroSymbol symbol)
-    {
-        var hasTokenTreeInput = symbol.Parameters.Any(static parameter =>
-            parameter.MacroRole == MacroParameterRole.TokenBody ||
-            parameter.MacroRole == MacroParameterRole.Context &&
-                MacroParameterRoleFacts.GetContextKind(parameter.Type) == MacroContextKind.TokenTree);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var clause in declaration.CapabilityClauses)
-        {
-            var capability = clause.CapabilityKeyword.ValueText;
-            if (!seen.Add(capability))
-            {
-                _declarationDiagnostics.ReportDuplicateMacroCapability(
-                    capability,
-                    clause.CapabilityKeyword.GetLocation());
-            }
-
-            if (!hasTokenTreeInput)
-            {
-                _declarationDiagnostics.ReportMacroCapabilityRequiresTokenTree(
-                    capability,
-                    clause.CapabilityKeyword.GetLocation());
-            }
-        }
-    }
-
-    private void ReportUnsupportedMacroAsyncSyntax(MacroDeclarationSyntax declaration)
-    {
-        foreach (var modifier in declaration.Modifiers)
-        {
-            if (modifier.Kind == SyntaxKind.AsyncKeyword)
-            {
-                _declarationDiagnostics.ReportMacroCannotBeAsync(
-                    declaration.Identifier.ValueText,
-                    modifier.GetLocation());
-            }
-        }
-
-        foreach (var awaitExpression in declaration.DescendantNodes()
-            .OfType<PrefixOperatorExpressionSyntax>()
-            .Where(static expression => expression.Kind == SyntaxKind.AwaitExpression))
-        {
-            _declarationDiagnostics.ReportAwaitNotSupportedInMacro(
-                awaitExpression.OperatorToken.GetLocation());
-        }
+        return MacroParameterRoleFacts.ResolveKnownType(Compilation, typeAnnotation.Type) ?? parameterType;
     }
 
     private void ResolveMacroConstraintTypes(SourceMacroSymbol symbol)
     {
-        foreach (var typeParameter in symbol.TypeParameters.OfType<SourceTypeParameterSymbol>())
+        foreach (var parameter in symbol.TypeParameters)
         {
-            var constraints = ImmutableArray.CreateBuilder<TypeSymbol>();
-            foreach (var reference in typeParameter.ConstraintTypeReferences)
+            if (parameter is not SourceTypeParameterSymbol typeParameter)
+                continue;
+
+            var references = typeParameter.ConstraintTypeReferences;
+            var constraints = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length);
+            foreach (var reference in references)
             {
                 if (reference.GetSyntax() is not TypeSyntax constraintType)
                     continue;
@@ -652,7 +460,7 @@ public partial class SemanticModel
                     symbol.TypeParameters));
             }
 
-            typeParameter.SetConstraintTypes(constraints.ToImmutable());
+            typeParameter.SetConstraintTypes(constraints.DrainToImmutable());
         }
     }
 
@@ -660,15 +468,17 @@ public partial class SemanticModel
         MacroDeclarationSymbol first,
         MacroDeclarationSymbol second)
     {
-        if (first.Parameters.Length != second.Parameters.Length ||
+        var left = first.Parameters;
+        var right = second.Parameters;
+        if (left.Length != right.Length ||
             first.TypeParameters.Length != second.TypeParameters.Length)
         {
             return false;
         }
 
-        for (var i = 0; i < first.Parameters.Length; i++)
+        for (var i = 0; i < left.Length; i++)
         {
-            if (!SymbolEqualityComparer.Default.Equals(first.Parameters[i].Type, second.Parameters[i].Type))
+            if (!SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type))
                 return false;
         }
 

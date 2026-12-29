@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func DeclareMacroSymbol(declaration: MacroDeclarationSyntax, parentNamespace: NamespaceSymbol) {
+        if TryGetMacroSymbol(declaration, out _) {
+            return
+        }
+
+        MacroDeclarationValidation.ReportUnsupportedAsyncSyntax(declaration, _declarationDiagnostics)
+        let sourceNamespace = NamespaceSymbolExtensions.AsSourceNamespace(parentNamespace) ??
+            throw InvalidOperationException("Macro declarations require a source namespace.")
+        let identifier = declaration.Identifier
+        let returnType = Compilation.GetSpecialType(SpecialType.System_Unit)
+        let symbol = SourceMacroSymbol(Compilation, identifier.ValueText, returnType, sourceNamespace, sourceNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()],
+            AccessibilityUtilities.DetermineAccessibility(declaration.Modifiers, Accessibility.Internal))
+
+        TypeParameterInitializer.InitializeMacroTypeParameters(symbol, declaration.TypeParameterList,
+            declaration.ConstraintClauses, declaration.SyntaxTree, _declarationDiagnostics)
+        ResolveMacroConstraintTypes(symbol)
+
+        let annotation = declaration.ReturnType
+        if let returnSyntax: ArrowTypeClauseSyntax = annotation {
+            symbol.SetReturnType(MemberSignatureDeclarationPass.ResolveSkeletonType(self, returnSyntax.Type,
+                returnType, symbol.DefinitionType, symbol.TypeParameters))
+        }
+
+        let syntaxParameters = declaration.ParameterList.Parameters
+        let parameters = ImmutableArray.CreateBuilder<SourceParameterSymbol>(syntaxParameters.Count)
+        var targetIndex = -1
+        for parameter in syntaxParameters {
+            let parameterType = ResolveMacroParameterType(parameter, symbol.TypeParameters)
+            let role = if parameter.OnKeyword.Kind == SyntaxKind.None {
+                MacroParameterRoleFacts.GetRole(parameterType)
+            } else {
+                if targetIndex < 0 {
+                    targetIndex = parameters.Count
+                }
+                MacroParameterRole.AttachedTarget
+            }
+            parameters.Add(MemberSignatureDeclarationPass.CreateSkeletonParameterSymbol(self, parameter,
+                symbol.SourceExpandMethod, symbol.DefinitionType, symbol.TypeParameters, parameterType, role))
+        }
+
+        let declared = parameters.DrainToImmutable()
+        symbol.SetParameters(declared)
+        TypeMemberBinder.ValidateTypeParameterConstraintAccessibility(symbol.TypeParameters, symbol.DeclaredAccessibility,
+            null, "macro", symbol.Name, _declarationDiagnostics)
+        TypeMemberBinder.ValidateTypeAccessibility(symbol.ReturnType, symbol.DeclaredAccessibility, null, "macro",
+            symbol.Name, "return", _declarationDiagnostics, annotation?.Type.GetLocation() ?? identifier.GetLocation())
+        for i in 0..declared.Length {
+            let parameter = declared[i]
+            let syntax = syntaxParameters[i]
+            TypeMemberBinder.ValidateTypeAccessibility(parameter.Type, symbol.DeclaredAccessibility, null, "macro",
+                symbol.Name, "parameter '${parameter.Name}'", _declarationDiagnostics,
+                syntax.TypeAnnotation?.Type.GetLocation() ?? syntax.GetLocation())
+        }
+
+        if targetIndex >= 0 {
+            let targetParameter = declared[targetIndex]
+            let target = MacroDeclarationTargets.GetAttachedTarget(Compilation, targetParameter.Type)
+            symbol.SetTarget(target, targetParameter)
+            if target == MacroTarget.None {
+                let syntax = syntaxParameters[targetIndex]
+                DiagnosticBagExtensions.ReportUnknownMacroTarget(_declarationDiagnostics, targetParameter.Type.ToDisplayString(),
+                    syntax.TypeAnnotation?.Type.GetLocation() ?? syntax.GetLocation())
+            }
+        }
+
+        if let returnSyntax: ArrowTypeClauseSyntax = annotation {
+            let targets = MacroDeclarationTargets.GetInvocationTargets(Compilation, symbol.ReturnType, returnSyntax.Type)
+            symbol.SetInvocationTargets(targets)
+            if targetIndex >= 0 {
+                DiagnosticBagExtensions.ReportAttachedMacroCannotDeclareInvocationTarget(_declarationDiagnostics,
+                    identifier.ValueText, symbol.ReturnType.ToDisplayString(), returnSyntax.Type.GetLocation())
+            } else if targets == MacroInvocationTargets.None && symbol.ReturnType.TypeKind != TypeKind.Error {
+                DiagnosticBagExtensions.ReportUnsupportedMacroReturnType(_declarationDiagnostics,
+                    symbol.ReturnType.ToDisplayString(), returnSyntax.Type.GetLocation())
+            }
+        } else {
+            symbol.SetInvocationTargets(MacroInvocationTargets.Expression)
+        }
+
+        MacroDeclarationValidation.Validate(declaration, symbol, _declarationDiagnostics)
+        RegisterMacroDeclarationSymbol(declaration, symbol)
+        for member in sourceNamespace.GetMembers(symbol.Name) {
+            let existing: MacroDeclarationSymbol = member else {
+                continue
+            }
+            if HaveSameMacroSignature(existing, symbol) {
+                DiagnosticBagExtensions.ReportMacroAlreadyDefined(_declarationDiagnostics, symbol.Name, identifier.GetLocation())
+                break
+            }
+        }
+        sourceNamespace.AddMember(symbol)
+    }
+
+    private func ResolveMacroParameterType(parameter: ParameterSyntax, typeParameters: ImmutableArray<TypeParameterSymbol>) -> TypeSymbol {
+        let annotation: TypeAnnotationClauseSyntax = parameter.TypeAnnotation else {
+            return Compilation.ErrorTypeSymbol
+        }
+        let parameterType = MemberSignatureDeclarationPass.ResolveSkeletonType(self, annotation.Type,
+            Compilation.ErrorTypeSymbol, null, typeParameters)
+        if parameterType.TypeKind != TypeKind.Error {
+            return parameterType
+        }
+        return MacroParameterRoleFacts.ResolveKnownType(Compilation, annotation.Type) ?? parameterType
+    }
+
+    private func ResolveMacroConstraintTypes(symbol: SourceMacroSymbol) {
+        for parameter in symbol.TypeParameters {
+            let source: SourceTypeParameterSymbol = parameter else {
+                continue
+            }
+            let references = source.ConstraintTypeReferences
+            let constraints = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length)
+            for reference in references {
+                if let constraint: TypeSyntax = reference.GetSyntax() {
+                    constraints.Add(MemberSignatureDeclarationPass.ResolveSkeletonType(self, constraint,
+                        Compilation.ErrorTypeSymbol, symbol.DefinitionType, symbol.TypeParameters))
+                }
+            }
+            source.SetConstraintTypes(constraints.DrainToImmutable())
+        }
+    }
+
+    private static func HaveSameMacroSignature(first: MacroDeclarationSymbol, second: MacroDeclarationSymbol) -> bool {
+        let left = first.Parameters
+        let right = second.Parameters
+        if left.Length != right.Length || first.TypeParameters.Length != second.TypeParameters.Length {
+            return false
+        }
+        for i in 0..left.Length {
+            if !SymbolEqualityComparer.Default.Equals(left[i].Type, right[i].Type) {
+                return false
+            }
+        }
+        return true
+    }
+}

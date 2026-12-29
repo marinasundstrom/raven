@@ -1,15 +1,10 @@
-using System.Diagnostics.CodeAnalysis;
-
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
 internal static partial class MacroParameterRoleFacts
 {
-    public static bool TryResolveKnownType(
-        Compilation compilation,
-        TypeSyntax typeSyntax,
-        [NotNullWhen(true)] out TypeSymbol? type)
+    public static TypeSymbol? ResolveKnownType(Compilation compilation, TypeSyntax typeSyntax)
     {
         var sourceName = typeSyntax.ToString();
         var metadataName = sourceName switch
@@ -30,14 +25,6 @@ internal static partial class MacroParameterRoleFacts
             _ => null
         };
 
-        if (metadataName is not null &&
-            compilation.GetTypeByMetadataName(metadataName) is { } resolved)
-        {
-            type = resolved;
-            return true;
-        }
-
-        type = null;
-        return false;
+        return metadataName is null ? null : compilation.GetTypeByMetadataName(metadataName);
     }
 }

@@ -49,7 +49,7 @@ internal static class TypeParameterInitializer {
     }
 
     static func InitializeMacroTypeParameters(macroSymbol: SourceMacroSymbol, typeParameterList: TypeParameterListSyntax?,
-        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree, diagnostics: DiagnosticBag? = null) -> () {
+        constraintClauses: SyntaxList<TypeParameterConstraintClauseSyntax>, syntaxTree: SyntaxTree?, diagnostics: DiagnosticBag? = null) -> () {
         ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics)
         if typeParameterList is { Parameters: { Count: > 0 } } {
             macroSymbol.SetTypeParameters(Create(macroSymbol.DefinitionType, macroSymbol.DefinitionType, typeParameterList, constraintClauses, syntaxTree))

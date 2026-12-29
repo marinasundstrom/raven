@@ -46,7 +46,7 @@ internal static class TypeParameterInitializer
     }
 
     public static void InitializeMacroTypeParameters(SourceMacroSymbol macroSymbol, TypeParameterListSyntax? typeParameterList,
-        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, SyntaxTree syntaxTree, DiagnosticBag? diagnostics = null)
+        SyntaxList<TypeParameterConstraintClauseSyntax> constraintClauses, SyntaxTree? syntaxTree, DiagnosticBag? diagnostics = null)
     {
         ReportUnknownConstraintClauseTypeParameters(typeParameterList, constraintClauses, diagnostics);
         if (typeParameterList is { Parameters.Count: > 0 })

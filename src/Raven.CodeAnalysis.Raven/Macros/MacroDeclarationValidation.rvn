@@ -1,0 +1,156 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MacroDeclarationValidation {
+    static func ReportUnsupportedAsyncSyntax(declaration: MacroDeclarationSyntax, diagnostics: DiagnosticBag) {
+        for modifier in declaration.Modifiers {
+            if modifier.Kind == SyntaxKind.AsyncKeyword {
+                DiagnosticBagExtensions.ReportMacroCannotBeAsync(diagnostics, declaration.Identifier.ValueText, modifier.GetLocation())
+            }
+        }
+        for node in declaration.DescendantNodes() {
+            if node is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.AwaitExpression } expression {
+                DiagnosticBagExtensions.ReportAwaitNotSupportedInMacro(diagnostics, expression.OperatorToken.GetLocation())
+            }
+        }
+    }
+
+    static func Validate(declaration: MacroDeclarationSyntax, symbol: SourceMacroSymbol, diagnostics: DiagnosticBag) {
+        let parameters = symbol.Parameters
+        let syntax = declaration.ParameterList.Parameters
+        var firstStream = -1
+        var secondStream = -1
+        var targetCount = 0
+        var secondTarget = -1
+        var hasContext = false
+        var hasTreeContext = false
+
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            match parameter.MacroRole {
+                MacroParameterRole.TokenBody => {
+                    if firstStream < 0 {
+                        firstStream = i
+                    } else if secondStream < 0 {
+                        secondStream = i
+                    }
+                    if let value: EqualsValueClauseSyntax = syntax[i].DefaultValue {
+                        DiagnosticBagExtensions.ReportMacroTokenStreamParameterCannotHaveDefault(diagnostics, parameter.Name, value.GetLocation())
+                    }
+                }
+                MacroParameterRole.AttachedTarget => {
+                    targetCount++
+                    if targetCount == 2 {
+                        secondTarget = i
+                    }
+                }
+                MacroParameterRole.Context => {
+                    hasContext = true
+                    if MacroParameterRoleFacts.GetContextKind(parameter.Type) == MacroContextKind.TokenTree {
+                        hasTreeContext = true
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Preserve diagnostic order without materializing filtered parameter lists.
+        let attached = targetCount > 0
+        if attached {
+            for i in 0..parameters.Length {
+                if parameters[i].MacroRole == MacroParameterRole.AttachedTarget {
+                    if let value: EqualsValueClauseSyntax = syntax[i].DefaultValue {
+                        DiagnosticBagExtensions.ReportMacroTargetParameterCannotHaveDefault(diagnostics, parameters[i].Name, value.GetLocation())
+                    }
+                }
+            }
+        }
+        let name = declaration.Identifier.ValueText
+        if secondTarget >= 0 {
+            DiagnosticBagExtensions.ReportMultipleMacroTargetParameters(diagnostics, name, syntax[secondTarget].OnKeyword.GetLocation())
+        }
+        if attached && firstStream >= 0 {
+            DiagnosticBagExtensions.ReportMacroTokenStreamCannotBeAttached(diagnostics, name, ParameterLocation(syntax[firstStream]))
+        }
+        if secondStream >= 0 {
+            DiagnosticBagExtensions.ReportMultipleMacroTokenStreamParameters(diagnostics, name, ParameterLocation(syntax[secondStream]))
+        }
+
+        for i in 0..parameters.Length {
+            if parameters[i].MacroRole == MacroParameterRole.SyntaxInput {
+                if let value: EqualsValueClauseSyntax = syntax[i].DefaultValue {
+                    DiagnosticBagExtensions.ReportExpressionSyntaxMacroParameterCannotHaveDefault(diagnostics, parameters[i].Name, value.GetLocation())
+                }
+            }
+        }
+
+        let hasTreeInput = firstStream >= 0 || hasTreeContext
+        if hasContext {
+            for i in 0..parameters.Length {
+                let parameter = parameters[i]
+                if parameter.MacroRole != MacroParameterRole.Context {
+                    continue
+                }
+                let mismatch: string? = MacroParameterRoleFacts.GetContextKind(parameter.Type) match {
+                    MacroContextKind.Attached when !attached => "attached"
+                    MacroContextKind.TokenTree when attached => "token-tree macro"
+                    MacroContextKind.Freestanding when attached || hasTreeInput => "argument-style macro"
+                    _ => null
+                }
+                if let requiredKind: string = mismatch {
+                    DiagnosticBagExtensions.ReportMacroContextParameterKindMismatch(diagnostics, parameter.Name,
+                        parameter.Type.Name, requiredKind, ParameterLocation(syntax[i]))
+                }
+            }
+        }
+
+        ValidateContributions(declaration, symbol.MacroKind, firstStream >= 0 || hasContext, diagnostics)
+        ValidateCapabilities(declaration, hasTreeInput, diagnostics)
+    }
+
+    private static func ParameterLocation(syntax: ParameterSyntax) -> Location =>
+        syntax.TypeAnnotation?.Type.GetLocation() ?? syntax.GetLocation()
+
+    private static func ValidateContributions(declaration: MacroDeclarationSyntax, kind: MacroKind,
+        allowsFragments: bool, diagnostics: DiagnosticBag) {
+        for node in declaration.DescendantNodes() {
+            let keyword = node match {
+                MacroExpansionStatementSyntax statement => statement.Keyword
+                MacroExpansionExpressionSyntax expression => expression.Keyword
+                _ => continue
+            }
+            let instruction = keyword.ValueText
+            let valid = kind match {
+                MacroKind.Freestanding => instruction == "expand" || (instruction is "fragment" or "token") && allowsFragments
+                MacroKind.AttachedDeclaration => instruction is "expand" or "replace" or "introduce"
+                _ => false
+            }
+            if !valid {
+                DiagnosticBagExtensions.ReportInvalidMacroContribution(diagnostics, instruction,
+                    if kind == MacroKind.Freestanding then "freestanding" else "attached", keyword.GetLocation())
+            }
+        }
+    }
+
+    private static func ValidateCapabilities(declaration: MacroDeclarationSyntax, hasTreeInput: bool, diagnostics: DiagnosticBag) {
+        let clauses = declaration.CapabilityClauses
+        if clauses.Count == 0 {
+            return
+        }
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for clause in clauses {
+            let keyword = clause.CapabilityKeyword
+            let capability = keyword.ValueText
+            if !seen.Add(capability) {
+                DiagnosticBagExtensions.ReportDuplicateMacroCapability(diagnostics, capability, keyword.GetLocation())
+            }
+            if !hasTreeInput {
+                DiagnosticBagExtensions.ReportMacroCapabilityRequiresTokenTree(diagnostics, capability, keyword.GetLocation())
+            }
+        }
+    }
+}

@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Register and validate macro declarations (2026-12-29)
+
+The Raven semantic model now registers source macros, resolves constraints
+and parameter types, selects targets and checks accessibility and duplicate
+signatures. Both implementations validate the same parameter roles, async
+syntax, contributions and capability clauses. They track the first attached
+target while building parameters and preserve diagnostic order without
+creating filtered arrays. Known parameter type lookup returns a nullable
+symbol. Macro type parameter initialization accepts a missing syntax tree
+and uses the existing parameter location fallback.
+
+On .NET 11 the C# build and a hybrid running the Raven registration entry
+point, validation and known-type lookup matched all 478 existing focused
+tests and 7,709 parity tests. Two new context-order cases also passed on
+the previous C# build and both revised builds, including the diagnostic
+span. The Raven assembly passed IL verification. All 2,848 inputs parsed.
+Direct checks passed for all nine selected files, including the declaration
+dispatcher that previously lacked both function and macro registration.
+This does not establish standalone compiler emission.
+
 ## Classify macro declaration targets (2026-12-29)
 
 Both implementations use `MacroDeclarationTargets` to determine attached
