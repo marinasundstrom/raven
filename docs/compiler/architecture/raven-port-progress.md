@@ -20,6 +20,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exercise the public completion APIs on the whole Raven library (2026-12-29)
+
+Ported the synchronous and asynchronous entry points on Compilation and
+SemanticModel. The shared C# suite covers edits inside identifiers, invalid
+positions, null or detached trees, cancellation and reuse of the same model.
+The wider C# run kept all 640 existing cases and passed 645.
+
+The C# bootstrap compiler emitted the complete .NET 11 Raven library from
+3,028 source inputs and 194 references in Debug with runtime async disabled.
+The test output contained the same assembly byte for byte. All 690 completion
+and adjacent semantic cases passed by name in both implementations. The
+Raven run used the whole assembly without component replacements.
+
+This snapshot started at b7c934bc1 with the completion changes. All source
+hashes were accounted for, including saved copies of 12 inputs edited during
+the build. The shared project retained the corresponding earlier test sources.
+The snapshot predates the registry, constrained construction, overload logger,
+factory and extension changes. Those have separate component results
+below. A fresh build including them and a Raven-compiled second generation
+are still needed. This run establishes neither native neoCLR execution nor
+whole-compiler performance.
+
 ## Bind implicit extension property receivers (2026-12-29)
 
 Both binders now supply the same receiver as explicit `self` when an

@@ -565,6 +565,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/DirectiveCompletionTests.cs" Link="Completion/DirectiveCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/TargetCompletionTests.cs" Link="Completion/TargetCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataReferences.Default.cs" Link="TestMetadataReferences.Default.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionApiTests.cs" Link="Completion/CompletionApiTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionAcceptanceTests.cs" Link="Completion/CompletionAcceptanceTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionMemberAccessTests.cs" Link="Completion/CompletionMemberAccessTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/IndexerMemberAccessTests.cs" Link="Completion/IndexerMemberAccessTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionContextTests.cs" Link="Completion/CompletionContextTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionFallbackTests.cs" Link="Completion/CompletionFallbackTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionNamespaceMemberTests.cs" Link="Completion/CompletionNamespaceMemberTests.cs" />
