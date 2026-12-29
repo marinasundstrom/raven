@@ -28,10 +28,12 @@ internal static class RavenSyntaxTreeGenerator
         foreach (var hierarchy in hierarchies)
         {
             var types = nodes.Where(n => n.Inherits == hierarchy.ModelBase).Select(n => n.Name + "Syntax")
-                .Concat(hierarchy.AdditionalPermittedTypes).Select(t => "typeof(" + t + ")");
+                .Concat(hierarchy.AdditionalPermittedTypes).ToArray();
+            var header = types.Length == 0
+                ? $"public abstract partial class {hierarchy.Name}"
+                : $"public sealed partial class {hierarchy.Name} permits {string.Join(", ", types)}";
             files.Add("generated/" + hierarchy.Name + ".ClosedHierarchy.g.rvn",
-                "namespace Raven.CodeAnalysis.Syntax\n[System.Runtime.CompilerServices.ClosedHierarchy(" +
-                string.Join(", ", types) + ")]\npublic abstract partial class " + hierarchy.Name + " { }\n");
+                $"namespace Raven.CodeAnalysis.Syntax\n{header} {{ }}\n");
         }
         files.Add("generated/SyntaxKind.g.rvn", SyntaxKindGenerator.Generate(nodes, kinds, tokens, true));
         files.Add("generated/SyntaxFacts.Nodes.g.rvn", NodeFactsGenerator.GenerateSyntaxFacts(nodes, kinds, true));

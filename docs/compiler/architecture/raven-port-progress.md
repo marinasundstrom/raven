@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generate closed syntax hierarchies in Raven source (2026-12-29)
+
+Both node generators now write `sealed partial class` and explicit `permits`
+lists for closed Raven syntax families, including partial roots declared
+outside the generated files. The imported metadata attribute alone did not
+establish source exhaustiveness. Abstract classes without listed children
+stay abstract. C# output and the language rules are unchanged.
+
+The new cross-file match reproduced RAV2100 in all four fixture configurations
+before the fix. On .NET 11, 79 C# generator tests and 78 Raven generator tests
+passed, including matching repository outputs, checking a partial root's
+permitted children and executing the exhaustive match. The bootstrap build
+passed with documentation generation disabled. All 2,839 source inputs
+parsed. Rechecking the eight affected compiler documents and four generated
+declarations cleared all eleven RAV2100 errors and the associated missing
+return diagnostic. This does not establish full compiler emission.
+
 ## Supply compilation services from the root binder (2026-12-29)
 
 Both hosts require a compilation when a binder requests it. Children use

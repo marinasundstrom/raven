@@ -45,10 +45,12 @@ Model validation and command-line orchestration remain in C# for now.
 
 Raven red-node output is also compared and parsed for every repository model.
 The focused red runtime fixture executes constructors, lazy child/list caching,
-positions, updates and red visitor dispatch. Both implementations run the same
-C# tests; the fixture is not the production syntax runtime. Closed-hierarchy
-attributes and optional token/separated-list output are currently source-level
-coverage only. Automatic and XML-defined Raven factories are parsed and compared
+positions, updates, red visitor dispatch and an exhaustive match across
+generated files. Both generator implementations emit Raven `sealed` classes
+with explicit `permits` lists for closed hierarchies. The shared C# tests
+also check the permitted children of a handwritten partial root. C# output
+continues to use `ClosedHierarchyAttribute`. Optional token and separated-list
+output still have source-level coverage only. Automatic and XML-defined Raven factories are parsed and compared
 for every model. Runtime checks execute full/convenience overloads, aliases,
 default tokens, nullable children and explicit kinds in both query orders.
 Complete source-set tests check every generated path, parse the repository output,

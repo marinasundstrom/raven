@@ -13,14 +13,11 @@ public static partial class RavenRedNodeGenerator
         Line(builder, "namespace Raven.CodeAnalysis.Syntax");
         Line(builder, "import System.*");
         var name = node.Name + "Syntax";
-        if (node.IsAbstract && directSubtypes.Count > 0)
-        {
-            var types = string.Join(", ", directSubtypes.Select(t => "typeof(" + t + ")"));
-            Line(builder, "[System.Runtime.CompilerServices.ClosedHierarchy(" + types + ")]");
-        }
-        var modifier = node.IsAbstract ? "abstract " : "";
+        var closed = node.IsAbstract && directSubtypes.Count > 0;
+        var modifier = closed ? "sealed " : node.IsAbstract ? "abstract " : "";
+        var permits = closed ? " permits " + string.Join(", ", directSubtypes) : "";
         var baseName = MapType(node.Inherits, false);
-        Line(builder, $"public {modifier}partial class {name} : {baseName} {{");
+        Line(builder, $"public {modifier}partial class {name} : {baseName}{permits} {{");
         Line(builder, $"    internal init(green: InternalSyntax.{name}, parent: SyntaxNode?, position: int) : base(green, parent, position) {{ }}");
         var slots = node.Slots.Where(s => !node.IsAbstract || s.IsInherited).ToList();
         if (!node.IsAbstract)

@@ -6,22 +6,17 @@ import System.Linq.*
 import System.Text.*
 import NodesShared.*
 
-public static partial class RavenRedNodeGenerator
-{
-    static func GenerateNode(node: SyntaxNodeModel, directSubtypes: IReadOnlyList<string>) -> string
-    {
+public static partial class RavenRedNodeGenerator {
+    static func GenerateNode(node: SyntaxNodeModel, directSubtypes: IReadOnlyList<string>) -> string {
         let builder = StringBuilder()
         Line(builder, "namespace Raven.CodeAnalysis.Syntax")
         Line(builder, "import System.*")
         let name = node.Name + "Syntax"
-        if node.IsAbstract && directSubtypes.Count > 0
-        {
-            let types = string.Join(", ", directSubtypes.Select(t => "typeof(" + t + ")"))
-            Line(builder, "[System.Runtime.CompilerServices.ClosedHierarchy(" + types + ")]")
-        }
-        let modifier = if node.IsAbstract { "abstract " } else { "" }
+        let closed = node.IsAbstract && directSubtypes.Count > 0
+        let modifier = if closed then "sealed " else if node.IsAbstract then "abstract " else ""
+        let permitsClause = if closed then " permits " + string.Join(", ", directSubtypes) else ""
         let baseName = MapType(node.Inherits, false)
-        Line(builder, "public ${modifier}partial class ${name} : ${baseName} {")
+        Line(builder, "public ${modifier}partial class ${name} : ${baseName}${permitsClause} {")
         Line(builder, "    internal init(green: InternalSyntax.${name}, parent: SyntaxNode?, position: int) : base(green, parent, position) { }")
         let slots = node.Slots.Where(s => !node.IsAbstract || s.IsInherited).ToList()
         if !node.IsAbstract

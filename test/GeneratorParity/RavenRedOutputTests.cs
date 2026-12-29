@@ -80,7 +80,10 @@ public class RavenRedOutputTests
         var sources = new List<string> { greenFixture, File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RedOutputRuntime.rvn")) };
         sources.AddRange(nodes.Select(RavenGreenNodeGenerator.GenerateNode));
         sources.Add(RavenGreenNodeGenerator.GenerateFactory(sample)!);
-        sources.AddRange(nodes.Select(n => RavenRedNodeGenerator.GenerateNode(n, [])));
+        var generated = RavenSyntaxTreeGenerator.Generate(nodes,
+            [new SyntaxHierarchyModel { Name = "SyntaxNode", ModelBase = "Node" }], [], [], []);
+        sources.Add(generated["generated/SyntaxNode.ClosedHierarchy.g.rvn"]);
+        sources.AddRange(nodes.Select(node => generated[$"generated/{node.Name}Syntax.g.rvn"]));
         var factoryDefinition = new FactoryDefinitionModel
         {
             Node = "Sample",
@@ -118,6 +121,9 @@ public class RavenRedOutputTests
         var diagnostics = compilation.GetDiagnostics();
         Assert.True(!diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error), string.Join(Environment.NewLine,
             diagnostics.Select(d => $"{d.Location.SourceTree?.FilePath}:{d.Location.SourceSpan.Start}: {d}")));
+        var root = compilation.GetTypeByMetadataName("Raven.CodeAnalysis.Syntax.SyntaxNode")!;
+        Assert.True(root.IsSealedHierarchy);
+        Assert.Equal("ExpressionSyntax", Assert.Single(root.PermittedDirectSubtypes).Name);
         using var image = new MemoryStream();
         var emitted = compilation.Emit(image);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
