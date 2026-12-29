@@ -1,0 +1,271 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Text.*
+
+/// <summary>
+/// Immutable representation of a set of projects and documents. Acts as a facade
+/// over <see cref="SolutionInfo"/> data and lazily creates <see cref="Project"/>
+/// instances on demand.
+/// </summary>
+public class Solution {
+    private readonly field _info: SolutionInfo
+
+    private readonly field _projectInfos: ImmutableDictionary<ProjectId, ProjectInfo>
+
+    private field _projectCache: ImmutableDictionary<ProjectId, Project> = ImmutableDictionary<ProjectId, Project>.Empty
+
+    init(services: HostServices, workspace: Workspace? = null)
+        : self(SolutionInfo(SolutionInfo.SolutionAttributes(SolutionId.CreateNew(), string.Empty, VersionStamp.Create()), ImmutableArray<ProjectInfo>.Empty), services, workspace, ImmutableDictionary<ProjectId, ProjectInfo>.Empty) {
+    }
+
+    private init(info: SolutionInfo, services: HostServices, workspace: Workspace?, projectInfos: ImmutableDictionary<ProjectId, ProjectInfo>) {
+        _info = info
+        Services = services
+        Workspace = workspace
+        _projectInfos = projectInfos
+    }
+
+    val Id: SolutionId => _info.Id
+
+    val Version: VersionStamp => _info.Version
+
+    val Services: HostServices { get; }
+
+    val Workspace: Workspace? { get; }
+
+    val Projects: IEnumerable<Project> => _projectInfos.Values.Select(info => GetProject(info.Id)!)
+
+    func GetProject(id: ProjectId) -> Project? {
+        if _projectCache.TryGetValue(id, out var project) {
+            return project
+        }
+        if !_projectInfos.TryGetValue(id, out var info) {
+            return null
+        }
+
+        return ImmutableInterlocked.GetOrAdd(ref _projectCache, id, Project(info, self))
+    }
+
+    func GetDocument(id: DocumentId) -> Document? => GetProject(id.ProjectId)?.GetDocument(id)
+
+    /// <summary>Adds a new project with the specified name.</summary>
+    func AddProject(name: string, filePath: string? = null, assemblyName: string? = null,
+        compilationOptions: CompilationOptions? = null, documentationOptions: ProjectDocumentationOptions? = null,
+        parseOptions: ParseOptions? = null) -> Solution {
+        let projectId = ProjectId.CreateNew(Id)
+        return AddProject(projectId, name, filePath, assemblyName, compilationOptions, documentationOptions, parseOptions)
+    }
+
+    /// <summary>Adds a new project with the specified id and name.</summary>
+    func AddProject(id: ProjectId, name: string, filePath: string? = null, assemblyName: string? = null,
+        compilationOptions: CompilationOptions? = null, documentationOptions: ProjectDocumentationOptions? = null,
+        parseOptions: ParseOptions? = null) -> Solution {
+        if _projectInfos.ContainsKey(id) {
+            return self
+        }
+        let projAttr = ProjectInfo.ProjectAttributes(id, name, VersionStamp.Create())
+        let projInfo = ProjectInfo(projAttr, Array.Empty<DocumentInfo>(), filePath: filePath,
+            compilationOptions: compilationOptions, assemblyName: assemblyName, documentationOptions: documentationOptions, parseOptions: parseOptions)
+        let newInfos = _projectInfos.Add(id, projInfo)
+        return WithProjects(newInfos)
+    }
+
+    /// <summary>Removes the project with the specified identifier.</summary>
+    func RemoveProject(id: ProjectId) -> Solution {
+        if !_projectInfos.ContainsKey(id) {
+            return self
+        }
+        let newInfos = _projectInfos.Remove(id)
+        return WithProjects(newInfos)
+    }
+
+    /// <summary>Adds a new document to the specified project.</summary>
+    func AddDocument(id: DocumentId, name: string, text: SourceText, filePath: string? = null) -> Solution {
+        if !_projectInfos.TryGetValue(id.ProjectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+        let docInfo = DocumentInfo.Create(id, name, text, filePath)
+        return WithProject(projInfo.WithDocuments(projInfo.Documents.Add(docInfo)))
+    }
+
+    /// <summary>Creates a new solution with updated text for the specified document.</summary>
+    func WithDocumentText(id: DocumentId, newText: SourceText) -> Solution {
+        if !_projectInfos.TryGetValue(id.ProjectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+        let docInfo: DocumentInfo = projInfo.Documents.FirstOrDefault(d => d.Id == id) else {
+            throw InvalidOperationException("Document not found")
+        }
+        let updatedDoc = docInfo.WithText(newText)
+        let updatedDocs = projInfo.Documents.Replace(docInfo, updatedDoc)
+        return WithProject(projInfo.WithDocuments(updatedDocs))
+    }
+
+    /// <summary>Removes a document from the specified project.</summary>
+    func RemoveDocument(id: DocumentId) -> Solution {
+        if !_projectInfos.TryGetValue(id.ProjectId, out var projInfo) {
+            return self
+        }
+        let docInfo: DocumentInfo = projInfo.Documents.FirstOrDefault(d => d.Id == id) else {
+            return self
+        }
+        let updatedDocs = projInfo.Documents.Remove(docInfo)
+        return WithProject(projInfo.WithDocuments(updatedDocs))
+    }
+
+    /// <summary>Replaces an existing document with the given instance.</summary>
+    func WithDocument(document: Document) -> Solution {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        let id = document.Id
+        if !_projectInfos.TryGetValue(id.ProjectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+        let previous: DocumentInfo = projInfo.Documents.FirstOrDefault(d => d.Id == id) else {
+            throw InvalidOperationException("Document not found")
+        }
+        let info = document.Info
+        let updatedDocs = projInfo.Documents.Replace(previous, info)
+        return WithProject(projInfo.WithDocuments(updatedDocs))
+    }
+
+    /// <summary>Adds a metadata reference to the specified project.</summary>
+    func AddMetadataReference(projectId: ProjectId, reference: MetadataReference) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        let updatedRefs = projInfo.MetadataReferences.Add(reference)
+        return WithProject(projInfo.WithMetadataReferences(updatedRefs))
+    }
+
+    /// <summary>Replaces the metadata references for the specified project.</summary>
+    func WithMetadataReferences(projectId: ProjectId, references: IEnumerable<MetadataReference>) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithMetadataReferences(references))
+    }
+
+    /// <summary>Adds a project reference to the specified project.</summary>
+    func AddProjectReference(projectId: ProjectId, reference: ProjectReference) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+        if !_projectInfos.ContainsKey(reference.ProjectId) {
+            throw InvalidOperationException("Referenced project not found")
+        }
+
+        let updatedRefs = projInfo.ProjectReferences.Add(reference)
+        return WithProject(projInfo.WithProjectReferences(updatedRefs))
+    }
+
+    func WithCompilationOptions(projectId: ProjectId, compilationOptions: CompilationOptions?) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithCompilationOptions(compilationOptions))
+    }
+
+    func WithDocumentationOptions(projectId: ProjectId, documentationOptions: ProjectDocumentationOptions?) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithDocumentationOptions(documentationOptions))
+    }
+
+    func WithCompilerGeneratedFilesOutputPath(projectId: ProjectId, path: string?) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithCompilerGeneratedFilesOutputPath(path))
+    }
+
+    func WithEmbeddedResources(projectId: ProjectId, resources: IEnumerable<ProjectResourceInfo>) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithEmbeddedResources(resources))
+    }
+
+    func WithParseOptions(projectId: ProjectId, parseOptions: ParseOptions?) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithParseOptions(parseOptions))
+    }
+
+    func WithTargetFramework(projectId: ProjectId, targetFramework: string?) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithTargetFramework(targetFramework))
+    }
+
+    /// <summary>Adds an analyzer reference to the specified project.</summary>
+    func AddAnalyzerReference(projectId: ProjectId, reference: AnalyzerReference) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        let updated = projInfo.AnalyzerReferences.Add(reference)
+        return WithProject(projInfo.WithAnalyzerReferences(updated))
+    }
+
+    /// <summary>Adds a source generator reference to the specified project.</summary>
+    func AddGeneratorReference(projectId: ProjectId, reference: GeneratorReference) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        let updated = projInfo.GeneratorReferences.Add(reference)
+        return WithProject(projInfo.WithGeneratorReferences(updated))
+    }
+
+    func WithGeneratorReferences(projectId: ProjectId, references: IEnumerable<GeneratorReference>) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithGeneratorReferences(references))
+    }
+
+    func AddMacroReference(projectId: ProjectId, reference: MacroReference) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        let updated = projInfo.MacroReferences.Add(reference)
+        return WithProject(projInfo.WithMacroReferences(updated))
+    }
+
+    func WithMacroReferences(projectId: ProjectId, references: IEnumerable<MacroReference>) -> Solution {
+        if !_projectInfos.TryGetValue(projectId, out var projInfo) {
+            throw InvalidOperationException("Project not found")
+        }
+
+        return WithProject(projInfo.WithMacroReferences(references))
+    }
+
+    private func WithProject(project: ProjectInfo) -> Solution {
+        let updated = project.WithVersion(project.Version.GetNewerVersion())
+        return WithProjects(_projectInfos.SetItem(updated.Id, updated))
+    }
+
+    private func WithProjects(projects: ImmutableDictionary<ProjectId, ProjectInfo>) -> Solution {
+        let info = _info.WithProjects(projects.Values).WithVersion(_info.Version.GetNewerVersion())
+        return Solution(info, Services, Workspace, projects)
+    }
+}

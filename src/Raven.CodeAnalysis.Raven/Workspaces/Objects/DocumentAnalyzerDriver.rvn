@@ -76,6 +76,19 @@ internal class DocumentAnalyzerDriver {
         _cancellationToken = cancellationToken
     }
 
+    static func Run(
+        project: Project,
+        syntaxTree: SyntaxTree,
+        compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?,
+        eventSink: IWorkspaceEventSink?,
+        cancellationToken: CancellationToken,
+        allowBusySkip: bool = false,
+        semanticAccessAlreadyHeld: bool = false,
+        includeCompilationActions: bool = false) -> ImmutableArray<Diagnostic> =>
+        RunWithResult(project.Info, syntaxTree, compilation, analyzerOptions, eventSink, cancellationToken,
+            allowBusySkip, semanticAccessAlreadyHeld, includeCompilationActions).Diagnostics
+
     static func RunWithResult(
         project: ProjectInfo,
         syntaxTree: SyntaxTree,

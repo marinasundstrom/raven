@@ -1,0 +1,186 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Text.*
+
+/// <summary>
+/// Represents a project within a <see cref="Solution"/>. Acts as a facade over
+/// immutable <see cref="ProjectInfo"/> data and owns a set of <see cref="Document"/>s.
+/// </summary>
+public class Project {
+    private readonly field _info: ProjectInfo
+
+    private readonly field _solution: Solution
+
+    private field _documentCache: ImmutableDictionary<DocumentId, Document> = ImmutableDictionary<DocumentId, Document>.Empty
+
+    private readonly field _documentInfos: ImmutableDictionary<DocumentId, DocumentInfo>
+
+    internal init(info: ProjectInfo, solution: Solution) {
+        ArgumentNullException.ThrowIfNull(info, nameof(info))
+        _info = info
+        ArgumentNullException.ThrowIfNull(solution, nameof(solution))
+        _solution = solution
+        _documentInfos = info.Documents.ToImmutableDictionary(d => d.Id)
+    }
+
+    internal val Info: ProjectInfo => _info
+
+    /// <summary>The solution that contains this project.</summary>
+    val Solution: Solution => _solution
+
+    /// <summary>The identifier for this project.</summary>
+    val Id: ProjectId => _info.Id
+
+    /// <summary>The name of the project.</summary>
+    val Name: string => _info.Name
+
+    /// <summary>The current version of the project.</summary>
+    val Version: VersionStamp => _info.Version
+
+    /// <summary>The path to the project file on disk.</summary>
+    val FilePath: string? => _info.FilePath
+
+    /// <summary>The target framework for this project, if any.</summary>
+    val TargetFramework: string? => _info.TargetFramework
+
+    /// <summary>The compilation options for this project.</summary>
+    val CompilationOptions: CompilationOptions? => _info.CompilationOptions
+
+    /// <summary>The parse options applied to source documents in this project.</summary>
+    val ParseOptions: ParseOptions? => _info.ParseOptions
+
+    /// <summary>The explicit assembly name for this project, if any.</summary>
+    val AssemblyName: string? => _info.AssemblyName
+
+    /// <summary>Documentation emission settings for this project, if any.</summary>
+    val DocumentationOptions: ProjectDocumentationOptions? => _info.DocumentationOptions
+
+    /// <summary>The optional directory for emitted source-generator files.</summary>
+    val CompilerGeneratedFilesOutputPath: string? => _info.CompilerGeneratedFilesOutputPath
+
+    func WithCompilerGeneratedFilesOutputPath(path: string?) -> Project =>
+        Solution.WithCompilerGeneratedFilesOutputPath(Id, path).GetProject(Id)!
+
+    /// <summary>Evaluated raw embedded resources owned by this project.</summary>
+    val EmbeddedResources: IReadOnlyList<ProjectResourceInfo> => _info.EmbeddedResources
+
+    func WithEmbeddedResources(resources: IEnumerable<ProjectResourceInfo>) -> Project =>
+        Solution.WithEmbeddedResources(Id, resources).GetProject(Id)!
+
+    /// <summary>All documents in the project.</summary>
+    val Documents: IEnumerable<Document> => _documentInfos.Values.Select(info => GetDocument(info.Id)!)
+
+    /// <summary>Project-to-project references.</summary>
+    val ProjectReferences: IReadOnlyList<ProjectReference> => _info.ProjectReferences
+
+    /// <summary>Metadata references for this project.</summary>
+    val MetadataReferences: IReadOnlyList<MetadataReference> => _info.MetadataReferences
+
+    /// <summary>An analyzer references for this project.</summary>
+    val AnalyzerReferences: IReadOnlyList<AnalyzerReference> => _info.AnalyzerReferences
+
+    /// <summary>Source generator references for this project.</summary>
+    val GeneratorReferences: IReadOnlyList<GeneratorReference> => _info.GeneratorReferences
+
+    /// <summary>Macro references for this project.</summary>
+    val MacroReferences: IReadOnlyList<MacroReference> => _info.MacroReferences
+
+    /// <summary>Gets a document by its identifier.</summary>
+    func GetDocument(id: DocumentId) -> Document? {
+        if _documentCache.TryGetValue(id, out var doc) {
+            return doc
+        }
+        if !_documentInfos.TryGetValue(id, out var info) {
+            return null
+        }
+
+        return ImmutableInterlocked.GetOrAdd(ref _documentCache, id, Document(info, self))
+    }
+
+    /// <summary>
+    /// Adds a new document to this project and returns the resulting <see cref="Document"/>.
+    /// </summary>
+    /// <remarks>
+    /// The returned document belongs to a new <see cref="Solution"/> that contains the
+    /// added document. To update a <see cref="Workspace"/>, apply the returned document's
+    /// solution via <c>workspace.TryApplyChanges(document.Project.Solution)</c>.
+    /// </remarks>
+    func AddDocument(id: DocumentId, name: string, text: SourceText, filePath: string? = null) -> Document {
+        if id.ProjectId != Id {
+            throw ArgumentException("DocumentId must belong to this project", nameof(id))
+        }
+
+        let newSolution = _solution.AddDocument(id, name, text, filePath)
+        return newSolution.GetDocument(id)!
+    }
+
+    /// <summary>
+    /// Adds a new document with an automatically generated identifier.
+    /// </summary>
+    func AddDocument(name: string, text: SourceText, filePath: string? = null) -> Document {
+        let id = DocumentId.CreateNew(Id)
+        return AddDocument(id, name, text, filePath)
+    }
+
+    /// <summary>
+    /// Adds a metadata reference to this project and returns the resulting <see cref="Project"/>.
+    /// </summary>
+    func AddMetadataReference(metadataReference: MetadataReference) -> Project {
+        return Solution.AddMetadataReference(Id, metadataReference).GetProject(Id)!
+    }
+
+    /// <summary>Replaces this project's metadata references.</summary>
+    func WithMetadataReferences(metadataReferences: IEnumerable<MetadataReference>) -> Project {
+        return Solution.WithMetadataReferences(Id, metadataReferences).GetProject(Id)!
+    }
+
+    /// <summary>Adds an analyzer reference to this project.</summary>
+    func AddAnalyzerReference(analyzerReference: AnalyzerReference) -> Project {
+        return Solution.AddAnalyzerReference(Id, analyzerReference).GetProject(Id)!
+    }
+
+    /// <summary>Adds a source generator reference to this project.</summary>
+    func AddGeneratorReference(generatorReference: GeneratorReference) -> Project {
+        return Solution.AddGeneratorReference(Id, generatorReference).GetProject(Id)!
+    }
+
+    func AddMacroReference(macroReference: MacroReference) -> Project {
+        return Solution.AddMacroReference(Id, macroReference).GetProject(Id)!
+    }
+
+    /// <summary>
+    /// Creates a new project with the specified <see cref="CompilationOptions"/>.
+    /// </summary>
+    func WithCompilationOptions(options: CompilationOptions?) -> Project {
+        let newSolution = Solution.WithCompilationOptions(Id, options)
+        return newSolution.GetProject(Id)!
+    }
+
+    func WithDocumentationOptions(options: ProjectDocumentationOptions?) -> Project {
+        let newSolution = Solution.WithDocumentationOptions(Id, options)
+        return newSolution.GetProject(Id)!
+    }
+
+    func WithParseOptions(options: ParseOptions?) -> Project {
+        let newSolution = Solution.WithParseOptions(Id, options)
+        return newSolution.GetProject(Id)!
+    }
+
+    internal func AddDocument(info: DocumentInfo) -> Project {
+        let newInfos = _documentInfos.Add(info.Id, info)
+        let newInfo = _info.WithDocuments(newInfos.Values).WithVersion(_info.Version.GetNewerVersion())
+        return Project(newInfo, _solution)
+    }
+
+    internal func WithDocument(info: DocumentInfo) -> Project {
+        let newInfos = _documentInfos.SetItem(info.Id, info)
+        let newInfo = _info.WithDocuments(newInfos.Values).WithVersion(_info.Version.GetNewerVersion())
+        return Project(newInfo, _solution)
+    }
+}

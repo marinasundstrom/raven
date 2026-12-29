@@ -1,0 +1,24 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+public class WorkspaceChangeEventArgs : EventArgs {
+    init(kind: WorkspaceChangeKind, oldSolution: Solution, newSolution: Solution,
+        projectId: ProjectId? = null, documentId: DocumentId? = null) {
+        Kind = kind
+        OldSolution = oldSolution
+        NewSolution = newSolution
+        ProjectId = projectId
+        DocumentId = documentId
+    }
+
+    val Kind: WorkspaceChangeKind { get; }
+
+    val OldSolution: Solution { get; }
+
+    val NewSolution: Solution { get; }
+
+    val ProjectId: ProjectId? { get; }
+
+    val DocumentId: DocumentId? { get; }
+}

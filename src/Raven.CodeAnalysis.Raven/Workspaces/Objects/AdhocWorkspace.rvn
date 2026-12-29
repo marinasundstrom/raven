@@ -1,0 +1,75 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+import System.Linq.*
+
+import Raven.CodeAnalysis.Text.*
+
+/// <summary>
+/// A simple in-memory workspace used for tests and prototyping.
+/// </summary>
+public class AdhocWorkspace : Workspace {
+    init() : base("Adhoc") {}
+
+    init(services: HostServices) : base("Adhoc", services) {}
+
+    /// <summary>
+    /// Opens a single document from <paramref name="filePath"/> into the workspace.
+    /// If a single project already exists, the document is added to it; otherwise a new
+    /// project is created.
+    /// </summary>
+    func OpenDocument(filePath: string, projectName: string? = null) -> DocumentId {
+        ArgumentNullException.ThrowIfNull(filePath, nameof(filePath))
+
+        let text = SourceText.From(File.ReadAllText(filePath))
+        let name = Path.GetFileName(filePath)!
+
+        var solution = CurrentSolution
+        let existing = if let requested: string = projectName {
+            solution.Projects.FirstOrDefault(p => p.Name == requested)
+        } else {
+            if solution.Projects.Count() == 1 {
+                solution.Projects.First()
+            } else {
+                null
+            }
+        }
+        let projectId = existing?.Id ?? ProjectId.CreateNew(solution.Id)
+        if existing is null {
+            solution = solution.AddProject(projectId, projectName ?? "Adhoc")
+        }
+
+        let docId = DocumentId.CreateNew(projectId)
+        solution = solution.AddDocument(docId, name, text, filePath)
+        TryApplyChanges(solution)
+        return docId
+    }
+
+    /// <summary>
+    /// Opens all <c>.rav</c> and <c>.rvn</c> files from <paramref name="folderPath"/>
+    /// into a new project.
+    /// </summary>
+    func OpenFolder(folderPath: string, projectName: string? = null) -> ProjectId {
+        ArgumentNullException.ThrowIfNull(folderPath, nameof(folderPath))
+        if !Directory.Exists(folderPath) {
+            throw DirectoryNotFoundException(folderPath)
+        }
+
+        let files = RavenFileExtensions.All.SelectMany(ext => Directory.EnumerateFiles(folderPath, "*${ext}"))
+
+        let name = projectName ?? Path.GetFileName(folderPath)!
+        var solution = CurrentSolution
+        let projectId = ProjectId.CreateNew(solution.Id)
+        solution = solution.AddProject(projectId, name)
+
+        for file in files {
+            let text = SourceText.From(File.ReadAllText(file))
+            let docId = DocumentId.CreateNew(projectId)
+            solution = solution.AddDocument(docId, Path.GetFileName(file)!, text, file)
+        }
+
+        TryApplyChanges(solution)
+        return projectId
+    }
+}

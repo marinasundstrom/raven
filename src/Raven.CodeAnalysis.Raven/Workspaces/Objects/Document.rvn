@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+/// <summary>
+/// Represents a source document within a project. Acts as a facade over immutable
+/// <see cref="DocumentInfo"/> data and is owned by a <see cref="Project"/>.
+/// </summary>
+public partial class Document {
+    private readonly field _info: DocumentInfo
+
+    private readonly field _project: Project
+
+    private field _syntaxTree: SyntaxTree?
+
+    internal init(info: DocumentInfo, project: Project) {
+        ArgumentNullException.ThrowIfNull(info, nameof(info))
+        _info = info
+        ArgumentNullException.ThrowIfNull(project, nameof(project))
+        _project = project
+    }
+
+    /// <summary>The project that contains this document.</summary>
+    val Project: Project => _project
+
+    /// <summary>The solution that owns this document.</summary>
+    val Solution: Solution => _project.Solution
+
+    /// <summary>The identifier for this document.</summary>
+    val Id: DocumentId => _info.Id
+
+    /// <summary>The name of the document.</summary>
+    val Name: string => _info.Name
+
+    /// <summary>The path to the document on disk if any.</summary>
+    val FilePath: string? => _info.FilePath
+
+    /// <summary>The current version of the text.</summary>
+    val Version: VersionStamp => _info.Version
+
+    internal val Text: SourceText => _info.Text
+
+    internal val Info: DocumentInfo => _info
+
+    /// <summary>Indicates whether this document can produce a syntax tree.</summary>
+    val SupportsSyntaxTree: bool =>
+        Solution.Services.SyntaxTreeProvider.SupportsSyntaxTree(Name, FilePath)
+
+    /// <summary>Indicates whether this document can produce a semantic model.</summary>
+    val SupportsSemanticModel: bool =>
+        Solution.Services.SyntaxTreeProvider.SupportsSemanticModel(Name, FilePath)
+
+    internal val SyntaxTree: SyntaxTree? {
+        get {
+            if let cached: SyntaxTree = _syntaxTree {
+                return cached
+            }
+            let tree = _info.GetOrCreateSyntaxTree(func() =>
+                Solution.Services.SyntaxTreeProvider.TryParse(Name, Text, FilePath, Project.ParseOptions))
+            _syntaxTree = tree
+            return tree
+        }
+    }
+
+    /// <summary>Asynchronously gets the text of the document.</summary>
+    func GetTextAsync(cancellationToken: CancellationToken = default) -> Task<SourceText>
+        => Task.FromResult(Text)
+
+    /// <summary>Asynchronously gets the version of the document's text.</summary>
+    func GetTextVersionAsync(cancellationToken: CancellationToken = default) -> Task<VersionStamp>
+        => Task.FromResult(Version)
+
+    /// <summary>Asynchronously gets the syntax tree of the document, if any.</summary>
+    func GetSyntaxTreeAsync(cancellationToken: CancellationToken = default) -> Task<SyntaxTree?>
+        => Task.FromResult<SyntaxTree?>(SyntaxTree)
+
+    /// <summary>Creates a new document with updated text using the owning solution.</summary>
+    func WithText(newText: SourceText) -> Document {
+        ArgumentNullException.ThrowIfNull(newText, nameof(newText))
+        let newSolution = Solution.WithDocumentText(Id, newText)
+        return newSolution.GetDocument(Id)!
+    }
+
+    /// <summary>Creates a new document with the specified syntax root.</summary>
+    func WithSyntaxRoot(root: SyntaxNode) -> Document {
+        ArgumentNullException.ThrowIfNull(root, nameof(root))
+
+        if !SupportsSyntaxTree {
+            throw NotSupportedException("This document does not support syntax trees.")
+        }
+
+        let tree = root.SyntaxTree ?? Raven.CodeAnalysis.Syntax.SyntaxTree.Create((CompilationUnitSyntax)root, encoding: Text.Encoding, filePath: FilePath)
+        let text = tree.GetText() ?? SourceText.From(root.ToFullString())
+        let newSolution = Solution.WithDocumentText(Id, text)
+        let newDoc = newSolution.GetDocument(Id)!
+        newDoc._syntaxTree = tree
+        return newDoc
+    }
+
+    /// <summary>Gets the text changes between this document and the specified old document.</summary>
+    func GetTextChangesAsync(oldDocument: Document, cancellationToken: CancellationToken = default) -> Task<IReadOnlyList<TextChange>> {
+        ArgumentNullException.ThrowIfNull(oldDocument, nameof(oldDocument))
+        let changes = Text.GetTextChanges(oldDocument.Text)
+        return Task.FromResult<IReadOnlyList<TextChange>>(changes)
+    }
+}

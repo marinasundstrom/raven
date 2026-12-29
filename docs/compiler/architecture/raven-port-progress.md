@@ -17,6 +17,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port immutable workspace snapshots and change events (2026-12-29)
+
+The in-memory workspace now supports opening files and folders, project and
+document edits, syntax snapshots, version comparisons, host services and
+change events. Both implementations publish a single facade per ID using
+ImmutableInterlocked and retain the immutable project index across edits.
+See [workspace snapshots](../workspace-snapshots.md). The analyzer driver's
+Project overload now delegates to the shared ProjectInfo path.
+
+The .NET 11 compiler built at `9f1d3bf45` compiled the component, which
+passed ILVerify. Sixteen existing C# cases and four new ones passed on both
+implementations. All 42 adjacent reference cases passed before and after.
+All 8,266 shared cases matched and 64 additional Raven cases passed.
+
+Compilation caching, document semantic queries, diagnostics and code actions
+belong in subsequent partial declarations. File watching still depends on
+RavenWorkspace. Persistence currently delegates project open and save through
+IProjectSystemService. These tests did not load MSBuild or run native neoCLR.
+
 ## Qualify the integrated project metadata self-build (2026-12-29)
 
 On .NET SDK 11.0.100 the Raven-built library from `6bfaa20f4` compiled the

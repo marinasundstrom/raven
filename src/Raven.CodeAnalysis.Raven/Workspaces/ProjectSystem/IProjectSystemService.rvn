@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+public interface IProjectSystemService {
+    func CanOpenProject(projectFilePath: string) -> bool
+
+    func GetProjectReferencePaths(projectFilePath: string) -> IReadOnlyList<string>
+
+    func OpenProject(workspace: Workspace, projectFilePath: string) -> ProjectId
+
+    /// Explicit artifact or configuration files whose replacement requires project reload.
+    func GetMetadataInputPaths(projectFilePath: string) -> IReadOnlyList<string> => []
+
+    func SaveProject(project: Project, filePath: string)
+}

@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+public open partial class PersistenceService {
+    virtual func OpenProject(workspace: Workspace, projectFilePath: string) -> ProjectId {
+        let service: IProjectSystemService = workspace.Services.ProjectSystemService else {
+            throw NotSupportedException("Project persistence requires a project-system service.")
+        }
+        return service.OpenProject(workspace, projectFilePath)
+    }
+
+    virtual func SaveProject(project: Project, filePath: string) {
+        let service: IProjectSystemService = project.Solution.Services.ProjectSystemService else {
+            throw NotSupportedException("Project persistence requires a project-system service.")
+        }
+        service.SaveProject(project, filePath)
+    }
+}

@@ -91,14 +91,12 @@ public sealed class Project
     /// <summary>Gets a document by its identifier.</summary>
     public Document? GetDocument(DocumentId id)
     {
+        if (_documentCache.TryGetValue(id, out var doc))
+            return doc;
         if (!_documentInfos.TryGetValue(id, out var info))
             return null;
-        if (!_documentCache.TryGetValue(id, out var doc))
-        {
-            doc = new Document(info, this);
-            _documentCache = _documentCache.Add(id, doc);
-        }
-        return doc;
+
+        return ImmutableInterlocked.GetOrAdd(ref _documentCache, id, new Document(info, this));
     }
 
     /// <summary>

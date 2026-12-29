@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Concurrent workspace readers now share one project or document object per
+  ID within a solution snapshot. Edits reuse the immutable project index.
+
 - Bootstrap ownership manifests with missing or null disposal interface names
   now report invalid manifest data instead of a dictionary argument error.
 
