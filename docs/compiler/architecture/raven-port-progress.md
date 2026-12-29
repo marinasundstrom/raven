@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port analyzer operation traversal and align registrations (2026-12-29)
+
+Expression-statement callbacks used different criteria when another
+operation kind was requested. In a two-call fixture the previous mixed
+traversal also returned four function declarations. Both implementations
+now traverse declaration wrappers for nested calls while reporting only
+expression-statement syntax for that action. The general traversal reuses
+one stack across roots and deduplicates by syntax, kind and implicitness.
+Both paths check cancellation during syntax traversal. A failed operation
+query or child lookup skips that branch without swallowing cancellation.
+
+On .NET 11 the C# build and hybrid using the Raven iterator passed four
+shared cases covering registration consistency, preorder across roots
+and cancellation on both paths. They matched the previous build on 123
+analyzer tests and each passed the same 7,724 parity cases. The emitted
+Raven iterator and visit key passed IL verification.
+Direct binding against Raven sources passed without a compiler seed reference.
+
 ## Reduce allocations for source namespace member queries (2026-12-29)
 
 A whole-library binding sample reached the captured LINQ predicate in

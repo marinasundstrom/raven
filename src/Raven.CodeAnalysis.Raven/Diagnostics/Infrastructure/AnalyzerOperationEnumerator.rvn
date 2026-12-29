@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class AnalyzerOperationEnumerator {
+    static func EnumerateOperations(
+        syntaxTree: SyntaxTree,
+        semanticModel: SemanticModel,
+        operationKinds: IImmutableSet<OperationKind>,
+        cancellationToken: CancellationToken
+    ) -> IEnumerable<Operation> {
+        if operationKinds.Count == 0 {
+            return
+        }
+
+        let root = syntaxTree.GetRoot(cancellationToken)
+        if operationKinds.Count == 1 && operationKinds.Contains(OperationKind.ExpressionStatement) {
+            for node in root.DescendantNodesAndSelf() {
+                cancellationToken.ThrowIfCancellationRequested()
+                if node is not ExpressionStatementSyntax {
+                    continue
+                }
+
+                if let statement: Operation = TryGetOperation(semanticModel, node, cancellationToken) {
+                    if statement.Kind == OperationKind.ExpressionStatement {
+                        yield statement
+                    }
+                }
+            }
+
+            return
+        }
+
+        let visited = HashSet<OperationVisitKey>()
+        let stack = Stack<Operation>()
+        for node in root.DescendantNodesAndSelf() {
+            cancellationToken.ThrowIfCancellationRequested()
+            if node is not (StatementSyntax or ExpressionSyntax) || node.Parent is StatementSyntax or ExpressionSyntax {
+                continue
+            }
+
+            let operation: Operation = TryGetOperation(semanticModel, node, cancellationToken) else {
+                continue
+            }
+
+            stack.Push(operation)
+            while stack.Count > 0 {
+                cancellationToken.ThrowIfCancellationRequested()
+                let current = stack.Pop()
+                if !visited.Add(OperationVisitKey(current.Syntax, current.Kind, current.IsImplicit)) {
+                    continue
+                }
+
+                // Traverse declaration wrappers without reporting them as expression statements.
+                if operationKinds.Contains(current.Kind) &&
+                    (current.Kind != OperationKind.ExpressionStatement || current.Syntax is ExpressionStatementSyntax) {
+                    yield current
+                }
+
+                let children = GetChildren(current)
+                var i = children.Length - 1
+                while i >= 0 {
+                    stack.Push(children[i])
+                    i -= 1
+                }
+            }
+        }
+    }
+
+    private static func TryGetOperation(model: SemanticModel, node: SyntaxNode, cancellationToken: CancellationToken) -> Operation? {
+        try {
+            return model.GetOperation(node, cancellationToken)
+        } catch (OperationCanceledException) {
+            throw
+        } catch {
+            // Skip nodes the semantic model cannot answer yet.
+            return null
+        }
+    }
+
+    private static func GetChildren(operation: Operation) -> ImmutableArray<Operation> {
+        try {
+            return operation.ChildOperations
+        } catch (OperationCanceledException) {
+            throw
+        } catch {
+            return ImmutableArray<Operation>.Empty
+        }
+    }
+
+    private readonly record struct OperationVisitKey(Syntax: SyntaxNode, Kind: OperationKind, IsImplicit: bool)
+}

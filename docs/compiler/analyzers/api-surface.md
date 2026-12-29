@@ -72,6 +72,10 @@ its stable semantic context.
   references, assignments, awaits, conditional accesses, and conversions. Operation actions
   let the workspace build and traverse operation trees once for a document and dispatch all
   matching analyzer callbacks from that shared pass.
+  `OperationKind.ExpressionStatement` callbacks correspond to
+  `ExpressionStatementSyntax` even when other operation kinds are registered.
+  Traversal still visits calls inside function declarations. The declarations
+  themselves do not receive expression-statement callbacks.
 
 Analyzer runners call registered actions for each compilation or document scope requested by
 the workspace. Analyzer implementations should assume callbacks may run often during typing.

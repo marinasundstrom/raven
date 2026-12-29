@@ -793,110 +793,78 @@ internal static class AnalyzerOperationEnumerator
         var root = syntaxTree.GetRoot(cancellationToken);
         if (operationKinds.Count == 1 && operationKinds.Contains(OperationKind.ExpressionStatement))
         {
-            foreach (var expressionStatement in root.DescendantNodesAndSelf().OfType<ExpressionStatementSyntax>())
+            foreach (var node in root.DescendantNodesAndSelf())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-
-                Operation? operation;
-                try
-                {
-                    operation = semanticModel.GetOperation(expressionStatement, cancellationToken);
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    continue;
-                }
-
-                if (operation?.Kind == OperationKind.ExpressionStatement)
-                    yield return operation;
+                if (node is ExpressionStatementSyntax &&
+                    TryGetOperation(semanticModel, node, cancellationToken) is { Kind: OperationKind.ExpressionStatement } statement)
+                    yield return statement;
             }
 
             yield break;
         }
 
         var visited = new HashSet<OperationVisitKey>();
-
-        foreach (var rootSyntax in EnumerateOperationRootSyntaxNodes(root))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            Operation? operation;
-            try
-            {
-                operation = semanticModel.GetOperation(rootSyntax, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                // Analyzer operation enumeration should skip nodes the semantic model cannot answer yet.
-                continue;
-            }
-
-            if (operation is null)
-                continue;
-
-            foreach (var descendant in EnumerateOperationDescendants(operation, operationKinds, visited, cancellationToken))
-                yield return descendant;
-        }
-    }
-
-    private static IEnumerable<SyntaxNode> EnumerateOperationRootSyntaxNodes(SyntaxNode root)
-    {
+        var stack = new Stack<Operation>();
         foreach (var node in root.DescendantNodesAndSelf())
         {
-            if (node is not StatementSyntax and not ExpressionSyntax)
+            cancellationToken.ThrowIfCancellationRequested();
+            if (node is not (StatementSyntax or ExpressionSyntax) || node.Parent is StatementSyntax or ExpressionSyntax)
                 continue;
 
-            if (node.Parent is StatementSyntax or ExpressionSyntax)
+            if (TryGetOperation(semanticModel, node, cancellationToken) is not { } operation)
                 continue;
 
-            yield return node;
+            stack.Push(operation);
+            while (stack.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var current = stack.Pop();
+                if (!visited.Add(new OperationVisitKey(current.Syntax, current.Kind, current.IsImplicit)))
+                    continue;
+
+                // Traverse declaration wrappers without reporting them as expression statements.
+                if (operationKinds.Contains(current.Kind) &&
+                    (current.Kind != OperationKind.ExpressionStatement || current.Syntax is ExpressionStatementSyntax))
+                    yield return current;
+
+                var children = GetChildren(current);
+                for (var i = children.Length - 1; i >= 0; i--)
+                    stack.Push(children[i]);
+            }
         }
     }
 
-    private static IEnumerable<Operation> EnumerateOperationDescendants(
-        Operation operation,
-        IImmutableSet<OperationKind> operationKinds,
-        HashSet<OperationVisitKey> visited,
-        CancellationToken cancellationToken)
+    private static Operation? TryGetOperation(SemanticModel model, SyntaxNode node, CancellationToken cancellationToken)
     {
-        var stack = new Stack<Operation>();
-        stack.Push(operation);
-
-        while (stack.Count > 0)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            return model.GetOperation(node, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            // Skip nodes the semantic model cannot answer yet.
+            return null;
+        }
+    }
 
-            var current = stack.Pop();
-            if (!visited.Add(new OperationVisitKey(current.Syntax, current.Kind, current.IsImplicit)))
-                continue;
-
-            if (operationKinds.Contains(current.Kind))
-                yield return current;
-
-            ImmutableArray<Operation> children;
-            try
-            {
-                children = current.ChildOperations;
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                continue;
-            }
-
-            for (var i = children.Length - 1; i >= 0; i--)
-                stack.Push(children[i]);
+    private static ImmutableArray<Operation> GetChildren(Operation operation)
+    {
+        try
+        {
+            return operation.ChildOperations;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return [];
         }
     }
 

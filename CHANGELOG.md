@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Registering additional analyzer operation kinds no longer makes function
+  declarations appear as expression statements.
+
 - Reduced allocations when looking up source namespace members by name.
 
 - Analyzer symbol actions registered for `SymbolKind.Field` now receive enum members.
