@@ -353,3 +353,32 @@ Each workload warms up for 100 operations, then measures thread-local
 allocation over three batches of 500, with forced collections outside
 the batches. The 17 shared analyzer and action tests passed in both
 implementations on .NET 11.
+
+## Built-in analyzer registration
+
+On .NET 11, registering the 11 default analyzers on a project with one
+existing type-based analyzer reference constructed that existing analyzer
+**11 times** in the C# implementation at `b828777fd`. Both updated
+implementations construct it **once**. The registration pass collects
+the concrete types from the existing references on the first eligible
+addition and adds each new type to the same set. All built-ins are
+sealed. The set belongs to that call and holds no analyzer instances
+across project snapshots.
+
+This is a deterministic constructor count, with one registration per
+test and no timing or memory measurement. The test resets its counter
+after project setup. The original C# run failed with 11 actual calls
+against one expected. Both updated implementations passed the same
+assertion and the tests for registration order, categories, exclusions
+and repeated registration. See the [port validation](../architecture/raven-port-progress.md#register-built-in-analyzers-2026-12-29).
+
+Run the shared test in each .NET 11 Debug parity project with the
+following filter. To reproduce the earlier count, use the same test
+with the C# registry from `b828777fd`.
+
+```sh
+dotnet test test/CompilerParity/CSharp/Raven.CompilerParity.CSharp.Tests.csproj -p:WarningLevel=0 \
+  --filter FullyQualifiedName~AddBuiltInAnalyzers_EnumeratesEachExistingReferenceOnce
+dotnet test test/CompilerParity/Raven/Raven.CompilerParity.Raven.Tests.csproj -p:WarningLevel=0 \
+  --filter FullyQualifiedName~AddBuiltInAnalyzers_EnumeratesEachExistingReferenceOnce
+```

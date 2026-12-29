@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.*
+
+public static class BuiltInAnalyzers {
+    // Keep enableSuggestions for callers. Optional analyzers use the project configuration.
+    [Extension]
+    static func AddBuiltInAnalyzers(project: Project, enableSuggestions: bool = false) -> Project {
+        let registration = Registration(project)
+        registration.Add<MissingReturnTypeAnnotationAnalyzer>("typing")
+        registration.Add<EventDelegateMustBeNullableAnalyzer>()
+        registration.Add<VarCanBeLetAnalyzer>("typing")
+        registration.Add<NonNullDeclarationsAnalyzer>("typing")
+        registration.Add<PreferIsNullOverEqualityAnalyzer>()
+
+        registration.Add<UninitializedPropertyAnalyzer>()
+        registration.Add<UninitializedFieldAnalyzer>()
+
+        registration.Add<ImmutableCollectionOperationResultAnalyzer>()
+
+        registration.Add<UnusedPropertyAnalyzer>("usage")
+        registration.Add<UnusedMethodAnalyzer>("usage")
+        registration.Add<UnusedLocalAnalyzer>()
+        registration.Add<UnusedParameterAnalyzer>("usage")
+        registration.Add<UnusedImportDirectiveAnalyzer>()
+        registration.Add<DisposableObjectAnalyzer>()
+        registration.Add<UnusedExpressionResultAnalyzer>()
+        registration.Add<UnawaitedTaskAnalyzer>()
+
+        registration.Add<UnsafeUnwrapAnalyzer>()
+        registration.Add<ThrowStatementUseResultAnalyzer>("errorhandling")
+        registration.Add<PreferDuLinqExtensionsAnalyzer>("errorhandling")
+
+        registration.Add<MemberCanBePrivateAnalyzer>("design")
+        registration.Add<MemberCanBeStaticAnalyzer>("design")
+
+        return registration.Current
+    }
+
+    private class Registration(project: Project) {
+        private field _registered: HashSet<Type>?
+
+        val Current: Project { get; private set; } = project
+
+        func Add<TAnalyzer>(category: string? = null) where TAnalyzer: DiagnosticAnalyzer, new() {
+            let options = Current.CompilationOptions
+            let type = typeof(TAnalyzer)
+            if let group: string = category {
+                let configured: CompilationOptions = options else {
+                    return
+                }
+                if !AnalyzerOptionUtilities.IsAnalyzerEnabled(type, configured.EnabledAnalyzers, group) {
+                    return
+                }
+            }
+
+            if let configured: CompilationOptions = options {
+                if AnalyzerOptionUtilities.IsAnalyzerDisabled(type, configured.DisabledAnalyzers) {
+                    return
+                }
+            }
+
+            // Built-in analyzers are sealed. Resolve existing factories only once per registration pass.
+            let registered = if let existing: HashSet<Type> = _registered {
+                existing
+            } else {
+                let found = HashSet<Type>()
+                for reference in Current.AnalyzerReferences {
+                    for analyzer in reference.GetAnalyzers() {
+                        found.Add(analyzer.GetType())
+                    }
+                }
+                _registered = found
+                found
+            }
+
+            if registered.Add(type) {
+                Current = Current.AddAnalyzerReference(AnalyzerReference(TAnalyzer()))
+            }
+        }
+    }
+}

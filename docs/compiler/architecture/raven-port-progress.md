@@ -20,6 +20,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Register built-in analyzers (2026-12-29)
+
+Both registries now enumerate existing references at most once per call.
+The shared regression measured [11 constructor calls reduced to one](../api/performance.md#built-in-analyzer-registration).
+The enabled and disabled sets still govern optional policies. The legacy
+`enableSuggestions` argument retains its existing behavior. Registration
+uses the newly fixed generic constructor call under both a base-class
+constraint and `new()`.
+
+Seven existing tests moved to a shared part of AnalyzerInfrastructureTests.
+The all-enabled case asserts the exact sequence of 21 analyzers, including
+the absence of external style policies. The separate test naming the
+external analyzer remains in the original suite. The 58 shared cases
+matched and passed on both implementations, including the constructor
+count. The wider C# suite retained all 58 baseline cases and passed 59.
+
+ILVerify passed on the 78-input Raven component compiled by the temporary
+.NET 11 hybrid with the constrained construction fix. This check is
+separate from the ongoing whole-library completion build and native
+neoCLR qualification.
+
 ## Construct a constrained type parameter (2026-12-29)
 
 The analyzer registry needs to construct a generic analyzer constrained

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Built-in analyzer registration now enumerates existing analyzer references
+  at most once per call, preserving the configured order and exclusions.
+
 - Fixed `T()` on .NET when `T` has a `new()` or `struct` constraint.
   The call invokes the actual parameterless constructor. The neoCLR
   bridge reports RAVT009 until it supports generic construction.
