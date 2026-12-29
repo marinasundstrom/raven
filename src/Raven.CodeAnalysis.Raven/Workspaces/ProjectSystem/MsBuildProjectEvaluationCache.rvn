@@ -1,0 +1,124 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.*
+import System.IO.*
+import System.Linq.*
+import System.Security.Cryptography.*
+
+internal class MsBuildProjectEvaluationCache(
+    conventions: RavenProjectConventions,
+    instrumentation: ProjectSystemPerformanceInstrumentation) {
+    private readonly field _entries: Dictionary<Key, Entry> = Dictionary<Key, Entry>()
+
+    private readonly field _gate: object = object()
+
+    internal func Clear() {
+        lock _gate {
+            _entries.Clear()
+        }
+    }
+
+    internal func Evaluate(
+        projectFilePath: string,
+        requestedTargetFramework: string?,
+        requestedConfiguration: string?) -> MsBuildProjectEvaluationResult {
+        let key = Key.Create(projectFilePath, requestedTargetFramework, requestedConfiguration)
+        instrumentation.RecordEvaluationRequest()
+
+        lock _gate {
+            if _entries.TryGetValue(key, out var cached) {
+                if cached.IsCurrent() {
+                    instrumentation.RecordEvaluationCacheHit()
+                    return cached.Evaluation
+                }
+
+                _entries.Remove(key)
+                instrumentation.RecordEvaluationCacheInvalidation()
+            }
+
+            let started = Stopwatch.GetTimestamp()
+            try {
+                let evaluation = MsBuildProjectEvaluator.Evaluate(
+                    key.ProjectFilePath,
+                    conventions,
+                    requestedTargetFramework,
+                    requestedConfiguration)
+                CacheEvaluation(key, evaluation)
+                return evaluation
+            } catch {
+                instrumentation.RecordEvaluationFailure()
+                throw
+            } finally {
+                instrumentation.RecordEvaluation(Stopwatch.GetTimestamp() - started)
+            }
+        }
+    }
+
+    internal func Seed(
+        projectFilePath: string,
+        requestedTargetFramework: string?,
+        requestedConfiguration: string?,
+        evaluation: MsBuildProjectEvaluationResult) {
+        let key = Key.Create(projectFilePath, requestedTargetFramework, requestedConfiguration)
+        lock _gate {
+            CacheEvaluation(key, evaluation)
+        }
+    }
+
+    private func CacheEvaluation(key: Key, evaluation: MsBuildProjectEvaluationResult) {
+        _entries[key] = Entry(evaluation)
+    }
+
+    private readonly record struct Key(
+        ProjectFilePath: string,
+        TargetFramework: string?,
+        Configuration: string?) {
+        static func Create(projectFilePath: string, targetFramework: string?, configuration: string?) -> Key =>
+            Key(Path.GetFullPath(projectFilePath), Normalize(targetFramework), Normalize(configuration))
+
+        private static func Normalize(value: string?) -> string? =>
+            if string.IsNullOrWhiteSpace(value) { null } else { value?.Trim()?.ToUpperInvariant() }
+    }
+
+    private class Entry(val Evaluation: MsBuildProjectEvaluationResult) {
+        private readonly field _inputs: FileStamp[] = Evaluation.EvaluationInputPaths.Select(FileStamp.Create).ToArray()
+
+        func IsCurrent() -> bool {
+            for input in _inputs {
+                if !input.IsCurrent() {
+                    return false
+                }
+            }
+
+            return true
+        }
+    }
+
+    private readonly struct FileStamp(path: string, contentHash: byte[]?) {
+        static func Create(path: string) -> FileStamp => FileStamp(path, ComputeContentHash(path))
+
+        func IsCurrent() -> bool {
+            let current = ComputeContentHash(path)
+            let previous: byte[] = contentHash else {
+                return current is null
+            }
+
+            let next: byte[] = current else {
+                return false
+            }
+
+            return previous.AsSpan().SequenceEqual(next)
+        }
+
+        private static func ComputeContentHash(path: string) -> byte[]? {
+            if !File.Exists(path) {
+                return null
+            }
+
+            use stream = File.OpenRead(path)
+            return SHA256.HashData(stream)
+        }
+    }
+}

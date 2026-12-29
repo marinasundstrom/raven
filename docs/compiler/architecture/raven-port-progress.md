@@ -20,6 +20,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the MSBuild evaluation cache (2026-12-29)
+
+Extracted the per-service evaluation cache from the C# project service and
+ported it to Raven. Both hosts compare file hashes as bytes, eliminating the
+hexadecimal string conversion per file. No timing or allocation benchmark
+was run for this change. See [evaluation cache lifetime](../workspace-snapshots.md#evaluation-cache-lifetime)
+for the remaining file reads and limits of the recorded input set.
+
+Four shared C# tests cover concurrent reuse across equivalent keys,
+configuration and framework separation, seeding and clearing, retry after
+failure and same-size edits with preserved timestamps. On .NET 11, all 18
+focused cases passed on the Raven component. The 15 C# service integration
+cases passed before and after extraction. The full parity run matched 8,403
+C# cases by name and passed 64 additional Raven cases. IL verification passed
+for the 55-source component against the previous self-built library. The
+Raven project service still needs NuGet resolution and graph loading. This
+was neither a whole-library rebuild nor native neoCLR execution.
+
 ## Port MSBuild evaluation and output resolution (2026-12-29)
 
 Ported SDK registration, project evaluation and output resolution to Raven.

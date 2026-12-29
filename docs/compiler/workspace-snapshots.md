@@ -143,3 +143,19 @@ directory even when the host runs from a different directory.
 MSBuild registration selects the installed SDK. On a .NET host, the project
 system uses Roslyn syntax to recognize C# compiler-plugin attributes. A comment
 that mentions the attribute does not mark the project as a plugin.
+
+### Evaluation cache lifetime
+
+Each MSBuild project service owns a cache keyed by absolute project path,
+requested target framework and configuration. Framework and configuration
+keys ignore case and surrounding whitespace. Concurrent readers share a
+successful evaluation. A failed evaluation leaves no entry, so the next
+request can retry after a repair. Opening a project clears the service's
+cache when the graph load finishes, including on failure. A compiler plugin's
+project service can start with an evaluation from its caller.
+
+On a hit, the cache checks the contents of the previously recorded files,
+including imports, project files, sources and embedded resources. Comparing
+SHA-256 bytes directly preserves detection of same-length edits with unchanged
+timestamps and avoids allocating hexadecimal strings. This check still reads
+the files. It cannot discover new files matched by a glob until reevaluation.

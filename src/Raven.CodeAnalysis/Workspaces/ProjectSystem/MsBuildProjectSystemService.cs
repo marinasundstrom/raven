@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Xml.Linq;
 
 using Raven.CodeAnalysis.Macros;
@@ -28,8 +27,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     private readonly ProjectReferenceLoadMode _projectReferenceLoadMode;
     private readonly string[] _compilerSupportReferencePaths;
     private readonly ProjectSystemPerformanceInstrumentation _performanceInstrumentation;
-    private readonly Dictionary<ProjectEvaluationCacheKey, ProjectEvaluationCacheEntry> _evaluationCache = [];
-    private readonly object _evaluationCacheGate = new();
+    private readonly MsBuildProjectEvaluationCache _evaluationCache;
 
     public MsBuildProjectSystemService()
         : this(RavenProjectConventions.Default, resolvePackageReferences: true)
@@ -114,6 +112,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         _useHostFrameworkReferences = useHostFrameworkReferences;
         _projectReferenceLoadMode = projectReferenceLoadMode;
         _performanceInstrumentation = performanceInstrumentation;
+        _evaluationCache = new(_conventions, performanceInstrumentation);
         _compilerSupportReferencePaths = compilerSupportReferencePaths?
             .Where(static path => !string.IsNullOrWhiteSpace(path))
             .Select(Path.GetFullPath)
@@ -148,14 +147,14 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!File.Exists(projectFilePath)) throw new FileNotFoundException("Project file not found.", projectFilePath);
-        var root = EvaluateProject(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
+        var root = _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
         void Visit(string path)
         {
             path = Path.GetFullPath(path);
             if (visited.Contains(path)) return;
             if (!active.Add(path)) throw new InvalidOperationException("Cyclic project reference: " + path);
             if (!File.Exists(path)) throw new FileNotFoundException("Referenced project file not found.", path);
-            var evaluation = EvaluateProject(path, _requestedTargetFramework, _requestedConfiguration);
+            var evaluation = _evaluationCache.Evaluate(path, _requestedTargetFramework, _requestedConfiguration);
             if (_metadataProvider is null ||
                 !string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"), _metadataProvider.MetadataFormat, StringComparison.OrdinalIgnoreCase) ||
                 evaluation.CompilationOptions.TargetPlatform != root.CompilationOptions.TargetPlatform)
@@ -166,7 +165,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
                 evaluation.CompilationOptions.OutputKind != OutputKind.DynamicallyLinkedLibrary)
                 throw new NotSupportedException("Project reference must produce a library: " + path);
             foreach (var dependency in evaluation.ProjectReferencePaths)
-                if (!EvaluateProject(dependency, evaluation.TargetFramework, evaluation.Configuration).IsCompilerPlugin)
+                if (!_evaluationCache.Evaluate(dependency, evaluation.TargetFramework, evaluation.Configuration).IsCompilerPlugin)
                     Visit(dependency);
             active.Remove(path);
             visited.Add(path);
@@ -182,7 +181,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         var paths = new List<string>();
         foreach (var path in GetMetadataProjectBuildOrder(root))
         {
-            var evaluation = EvaluateProject(path, _requestedTargetFramework, _requestedConfiguration);
+            var evaluation = _evaluationCache.Evaluate(path, _requestedTargetFramework, _requestedConfiguration);
             if (evaluation.MetadataReferencePaths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != evaluation.MetadataReferencePaths.Length)
                 throw new InvalidDataException("Duplicate explicit metadata reference in project: " + path);
             paths.AddRange(evaluation.MetadataReferencePaths);
@@ -196,15 +195,15 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
 
     public IReadOnlyList<string> GetMetadataInputPaths(string projectFilePath)
     {
-        var evaluation = EvaluateProject(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
+        var evaluation = _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
         var explicitTarget = _metadataProvider is not null && string.Equals(
             evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"), _metadataProvider.MetadataFormat, StringComparison.OrdinalIgnoreCase);
         var references = explicitTarget ? GetExplicitMetadataReferences(projectFilePath, false) : evaluation.MetadataReferencePaths.ToArray();
         var graphInputs = explicitTarget ? GetMetadataProjectBuildOrder(projectFilePath).SelectMany(path =>
         {
-            var inputEvaluation = EvaluateProject(path, _requestedTargetFramework, _requestedConfiguration);
+            var inputEvaluation = _evaluationCache.Evaluate(path, _requestedTargetFramework, _requestedConfiguration);
             var hostInputs = inputEvaluation.ProjectReferencePaths
-                .Select(dependency => EvaluateProject(dependency, inputEvaluation.TargetFramework, inputEvaluation.Configuration))
+                .Select(dependency => _evaluationCache.Evaluate(dependency, inputEvaluation.TargetFramework, inputEvaluation.Configuration))
                 .Where(plugin => plugin.IsCompilerPlugin)
                 .SelectMany(plugin => plugin.EvaluationInputPaths.Concat(GetCompilerPluginRebuildInputs(plugin)));
             return _metadataProvider!.GetInputPaths(path, inputEvaluation.TargetProperties).Append(path).Concat(hostInputs)
@@ -222,7 +221,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     public IReadOnlyList<string> GetProjectReferencePaths(string projectFilePath)
     {
         MsBuildLocatorRegistration.EnsureRegistered();
-        return EvaluateProject(projectFilePath).ProjectReferencePaths;
+        return _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration).ProjectReferencePaths;
     }
 
     public ProjectId OpenProject(Workspace workspace, string projectFilePath)
@@ -244,8 +243,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         }
         finally
         {
-            lock (_evaluationCacheGate)
-                _evaluationCache.Clear();
+            _evaluationCache.Clear();
         }
     }
 
@@ -270,7 +268,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         }
 
         MsBuildLocatorRegistration.EnsureRegistered();
-        var evaluation = EvaluateProject(projectFilePath, requestedTargetFramework, requestedConfiguration);
+        var evaluation = _evaluationCache.Evaluate(projectFilePath, requestedTargetFramework, requestedConfiguration);
         ProjectMetadataConfiguration? targetMetadata = null;
         if (evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat") is { Length: > 0 } format &&
             !string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase))
@@ -315,7 +313,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         {
             foreach (var path in evaluation.ProjectReferencePaths)
             {
-                var plugin = EvaluateProject(path, evaluation.TargetFramework, evaluation.Configuration);
+                var plugin = _evaluationCache.Evaluate(path, evaluation.TargetFramework, evaluation.Configuration);
                 if (plugin.IsCompilerPlugin)
                     solution = solution.AddMacroReference(projectId, MacroReference.CreateFromFile(BuildPlugin(path, plugin), path));
             }
@@ -398,7 +396,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
 
             foreach (var referencedProjectPath in evaluation.ProjectReferencePaths)
             {
-                var referencedEvaluation = EvaluateProject(
+                var referencedEvaluation = _evaluationCache.Evaluate(
                     referencedProjectPath,
                     evaluation.TargetFramework,
                     evaluation.Configuration);
@@ -608,7 +606,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         MsBuildProjectEvaluationResult requestingProject,
         RavenWorkspace workspace)
     {
-        var macroEvaluation = EvaluateProject(
+        var macroEvaluation = _evaluationCache.Evaluate(
             projectFilePath,
             requestingProject.TargetFramework,
             requestingProject.Configuration);
@@ -630,7 +628,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
                 allowPackageRestore: true,
                 projectReferenceLoadMode: ProjectReferenceLoadMode.Source,
                 performanceInstrumentation: _performanceInstrumentation);
-            macroProjectSystem.CacheEvaluation(
+            macroProjectSystem._evaluationCache.Seed(
                 projectFilePath,
                 macroEvaluation.TargetFramework,
                 macroEvaluation.Configuration,
@@ -797,123 +795,6 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
             configuration);
 
         return resolvedOutputPath;
-    }
-
-    private MsBuildProjectEvaluationResult EvaluateProject(string projectFilePath)
-        => EvaluateProject(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
-
-    private MsBuildProjectEvaluationResult EvaluateProject(
-        string projectFilePath,
-        string? requestedTargetFramework,
-        string? requestedConfiguration)
-    {
-        var key = ProjectEvaluationCacheKey.Create(
-            projectFilePath,
-            requestedTargetFramework,
-            requestedConfiguration);
-        _performanceInstrumentation.RecordEvaluationRequest();
-
-        lock (_evaluationCacheGate)
-        {
-            if (_evaluationCache.TryGetValue(key, out var cached))
-            {
-                if (cached.IsCurrent())
-                {
-                    _performanceInstrumentation.RecordEvaluationCacheHit();
-                    return cached.Evaluation;
-                }
-
-                _evaluationCache.Remove(key);
-                _performanceInstrumentation.RecordEvaluationCacheInvalidation();
-            }
-
-            var started = Stopwatch.GetTimestamp();
-            try
-            {
-                var evaluation = MsBuildProjectEvaluator.Evaluate(
-                    key.ProjectFilePath,
-                    _conventions,
-                    requestedTargetFramework,
-                    requestedConfiguration);
-                CacheEvaluation(key, evaluation);
-                return evaluation;
-            }
-            catch
-            {
-                _performanceInstrumentation.RecordEvaluationFailure();
-                throw;
-            }
-            finally
-            {
-                _performanceInstrumentation.RecordEvaluation(Stopwatch.GetTimestamp() - started);
-            }
-        }
-    }
-
-    private void CacheEvaluation(
-        string projectFilePath,
-        string? requestedTargetFramework,
-        string? requestedConfiguration,
-        MsBuildProjectEvaluationResult evaluation)
-    {
-        var key = ProjectEvaluationCacheKey.Create(
-            projectFilePath,
-            requestedTargetFramework,
-            requestedConfiguration);
-        lock (_evaluationCacheGate)
-            CacheEvaluation(key, evaluation);
-    }
-
-    private void CacheEvaluation(ProjectEvaluationCacheKey key, MsBuildProjectEvaluationResult evaluation)
-        => _evaluationCache[key] = ProjectEvaluationCacheEntry.Create(evaluation);
-
-    private readonly record struct ProjectEvaluationCacheKey(
-        string ProjectFilePath,
-        string? TargetFramework,
-        string? Configuration)
-    {
-        public static ProjectEvaluationCacheKey Create(
-            string projectFilePath,
-            string? targetFramework,
-            string? configuration)
-            => new(
-                Path.GetFullPath(projectFilePath),
-                Normalize(targetFramework),
-                Normalize(configuration));
-
-        private static string? Normalize(string? value)
-            => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToUpperInvariant();
-    }
-
-    private sealed record ProjectEvaluationCacheEntry(
-        MsBuildProjectEvaluationResult Evaluation,
-        FileStamp[] InputStamps)
-    {
-        public static ProjectEvaluationCacheEntry Create(MsBuildProjectEvaluationResult evaluation)
-            => new(
-                evaluation,
-                evaluation.EvaluationInputPaths.Select(FileStamp.Create).ToArray());
-
-        public bool IsCurrent()
-            => InputStamps.All(static stamp => stamp.IsCurrent());
-    }
-
-    private readonly record struct FileStamp(string Path, string? ContentHash)
-    {
-        public static FileStamp Create(string path)
-            => new(path, ComputeContentHash(path));
-
-        public bool IsCurrent()
-            => string.Equals(ContentHash, ComputeContentHash(Path), StringComparison.Ordinal);
-
-        private static string? ComputeContentHash(string path)
-        {
-            if (!File.Exists(path))
-                return null;
-
-            using var stream = File.OpenRead(path);
-            return Convert.ToHexString(SHA256.HashData(stream));
-        }
     }
 
     internal static IEnumerable<string> GetCompilerPluginRebuildInputs(MsBuildProjectEvaluationResult evaluation)
