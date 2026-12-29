@@ -2,8 +2,9 @@
 
 The port follows [ADR-0004](decisions/0004-port-first-bootstrap.md) and the
 [bootstrap procedure](bootstrap-procedure.md). C# remains maintained alongside
-Raven. The initial compiler host and output target are .NET; neither self-hosting
-nor neoCLR hosting is claimed by these component tests.
+Raven. The Raven compiler core has rebuilt itself on .NET 11. The ordinary
+component tests and the whole-library self-build are separate checks.
+Native neoCLR hosting remains future work.
 
 The port completion scope is the `Raven.CodeAnalysis` compiler library. Language
 server and surrounding-project translation are deferred; those projects remain
@@ -15,6 +16,40 @@ Work proceeds on `codex/raven-compiler-port` in the separate
 alongside the Raven sources as the maintained reference and future bootstrap seed.
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
+
+## Rebuild the compiler core with the Raven implementation (2026-12-29)
+
+At 8c1f712be the normal .NET 11 project build produced the first-generation
+library using the C# driver and compiler. After the ordinary parity runs,
+`scripts/test-compiler-self-build.sh --no-build` used that Raven library to
+compile the same 2,869 inputs against the project's 181 references, including
+the generated trees and the standard framework projection resource. The
+isolated C# host used only Raven.CodeAnalysis.Raven, Mono.Cecil and
+System.Reflection.MetadataLoadContext alongside the .NET runtime. It emitted
+7,211,520 bytes in 955 seconds with portable async lowering and no PDB.
+
+All 7,744 shared test names passed on C# and both Raven generations. The
+two Raven runs also passed the same 64 extra cases, for 7,808 each. A negative
+manifest check rejected compiler references. ILVerify reported only the
+three stack allocations in attribute formatting and decimal emission for
+the portable rebuild. The 15 runtime-async findings from the .NET 11 project
+build were absent. This does not resolve or suppress those findings.
+
+- First generation SHA-256 `cd72cde8b1c08d4ac7c301a398b2be556adb42bf5c2c9e4db90a49bba43b8a84`
+- Second generation SHA-256 `6ecfb39a03d6f4f6093ba33a07836ecb2e2b20779837198e176448ef1d4676e7`
+
+In a separate same-options experiment at 41103f807, the 7,334,912-byte
+libraries matched byte for byte except for the COFF timestamp and module ID.
+All 7,736 then-current shared tests passed. Both generations also reproduced
+the four later regressions fixed by e0613b7eb and d238178c0.
+
+This qualifies .NET self-compilation of the compiler core. The C# driver,
+generators and tests remain. An inventory of public and nested-public type
+names found 136 names present only in C#, including workspace and project
+services, analyzer infrastructure, built-in diagnostics, code actions,
+completion and generated extension containers. Review those separately
+before treating the two assemblies as drop-in replacements. Native neoCLR
+execution, the compatibility package and freezing C# remain future work.
 
 ## Keep constructed generic imports out of PE declaration lists (2026-12-29)
 

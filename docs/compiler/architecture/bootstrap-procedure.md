@@ -949,6 +949,33 @@ metadata. The shared text bootstrap test compiles the independent text sources
 against framework references alone, loads the resulting assembly and executes
 it. A full rebuild of the compiler library is a separate qualification step.
 
+### Rebuild the compiler library with itself (.NET only)
+
+Run `scripts/test-compiler-self-build.sh` from the repository. This runs the
+two ordinary parity projects first. Use `--no-build` only immediately after
+a successful parity run on unchanged sources and generated files. It reuses
+the first-generation binaries and still compiles the small C# test host.
+
+The host loads the Raven implementation tested by the Raven parity project.
+MSBuild supplies source files, preprocessing symbols, references and resources.
+The host invokes the Raven library's public compilation API with core types
+embedded and framework projections disabled. Use portable async state machines
+for the second generation to test both async paths against the same suite.
+The normal .NET 11 project build uses runtime async by default. This difference
+and the omission of PDBs mean the two builds can differ in binary shape.
+The host rejects compiler references
+in the input and the C# compiler library in its output directory. The C#
+driver, test runner and source generators remain outside the self-build.
+
+The script writes a fresh directory under `artifacts/compiler-parity` for
+each run. It records the revision, SDK, input manifest and both assembly
+hashes. It runs the existing C# suite from a copy of the test output with the
+rebuilt Raven library. Compare test identities and outcomes across generations.
+Different PE timestamps and module IDs can change hashes. Inspect any other
+binary differences before claiming reproducibility.
+
+### Retain and qualify a seed
+
 An immutable build seed and a frozen development line are different things.
 During dual maintenance, retain exact seed compiler/library artifacts while
 continuing to fix C# source. Deliberately select and qualify a new seed revision
