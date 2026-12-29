@@ -1,3 +1,11 @@
+**Type arguments in expressions.** Generic calls and static member
+receivers check accessibility at each qualified type name before
+construction. A missing namespace member reports RAV0234, a missing
+nested type reports RAV0117, and inaccessible types report RAV0500.
+A failed lookup stops resolution of that path. The binder preserves
+the target's pointer, array and void-to-unit mappings. Fully supplied
+constructor arguments reuse the type arguments bound during callee lookup.
+
 **Contextual type lookup.** A nested block inherits the active target
 frame. A frame restricted to one syntax node masks outer frames for other
 nodes. Interpreting a constructor argument uses the ordinary argument

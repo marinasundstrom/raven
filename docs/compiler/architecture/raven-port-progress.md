@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port type expressions and qualified arguments (2026-12-29)
+
+`TypeExpressionBinding` resolves type syntax in expression position.
+The block binder supplies scoped accessibility, canonical namespace
+lookup, generic construction and constraint checks. Patterns share the
+argument binder and open generic arity rules. Constructor calls reuse
+explicit type arguments already bound for method lookup. The argument
+builder transfers its storage directly to the immutable array.
+
+The previous C# compiler failed eight cases involving inaccessible nested
+types or missing names used in generic calls and static member access.
+The regression tests check a single error at the failing name. Five
+positive cases cover accessible nested types, grouped and tuple types,
+qualified framework types and access within the declaring type.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid passed
+the same 1,197 focused tests (1,184 existing and 13 new) and 7,709
+broader parity tests. Test identities matched across all three runs.
+
+The hybrid replaces type expression binding, type name syntax facts,
+invocation callee binding and method candidates. The remaining block
+binder stays in C#. Both Raven assemblies passed IL verification and
+the host call sites were checked. Native interpreter and JIT runs on all
+three builds returned the same values for qualified method arguments
+and nested generic constructors with explicit `init`. See the
+[neoCLR primary constructor limitation](../neoclr-cli-bridge.md).
+
 ## Port contextual type lookup (2026-12-29)
 
 `ContextualTypeBinding` handles callee, constructor argument, return,

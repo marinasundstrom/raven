@@ -33,6 +33,8 @@ internal interface InvocationCalleeServices : InvocationDispatchServices, Invoca
 
     func AmbiguousGenericCase(syntax: InvocationExpressionSyntax, name: string, arity: int) -> bool
 
+    func GenericType(syntax: GenericNameSyntax, arguments: ImmutableArray<TypeSymbol>) -> BoundExpression
+
     func TypeExpression(syntax: TypeSyntax) -> BoundExpression
 
     func Methods(methods: ImmutableArray<MethodSymbol>, syntax: InvocationExpressionSyntax) -> BoundExpression
@@ -201,7 +203,7 @@ internal static class InvocationCalleeBinding {
 
         let methods = host.Scope.LookupSymbols(name).OfType<MethodSymbol>().ToImmutableArray()
         if methods.IsDefaultOrEmpty {
-            if host.TypeExpression(generic) is BoundTypeExpression { Type: NamedTypeSymbol type } {
+            if host.GenericType(generic, types) is BoundTypeExpression { Type: NamedTypeSymbol type } {
                 return host.Construct(type, syntax)
             }
             return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)

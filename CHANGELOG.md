@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed generic calls and static member access silently accepting missing
+  or inaccessible qualified type arguments. Diagnostics now point to the
+  failing part of the name.
+
 - Fixed leading-dot members losing their expected type in variadic
   method and constructor calls, collection literals targeting enumerable
   interfaces, and grouped equality operands.

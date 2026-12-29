@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroExpressionResultTypeMismatch = DiagnosticDescriptor.Create(
         "RAVM023",
@@ -900,350 +900,33 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         BindTypeSyntaxAsExpression(syntax) is BoundTypeExpression type ? type.Type as NamedTypeSymbol : null;
 
     protected BoundExpression BindTypeSyntaxAsExpression(TypeSyntax syntax)
+        => TypeExpressionBinding.Bind(this, syntax);
+
+    Binder TypeExpressionServices.Scope => this;
+
+    bool TypeExpressionServices.UnsafeEnabled => IsUnsafeEnabled;
+
+    TypeSymbol TypeExpressionServices.Accessible(TypeSymbol type, Location location)
+        => EnsureTypeAccessible(type, location);
+
+    NamedTypeSymbol? TypeExpressionServices.Find(string name, int arity)
+        => FindAccessibleNamedType(name, arity);
+
+    NamedTypeSymbol? TypeExpressionServices.Canonical(NamespaceSymbol owner, string name, int arity)
+        => LookupCanonicalNamespaceType(owner, name, arity);
+
+    TypeSymbol? TypeExpressionServices.Construct(NamedTypeSymbol definition, GenericNameSyntax syntax, ImmutableArray<TypeSymbol> arguments)
     {
-        var expression = BindTypeSyntaxAsExpressionCore(syntax);
-        return expression is BoundTypeExpression type &&
-            Compilation.Options.RuntimeUnitContract is { MapClrVoidToUnit: true } &&
-            type.Type.SpecialType == SpecialType.System_Void
-            ? new BoundTypeExpression(Compilation.GetSpecialType(SpecialType.System_Unit))
-            : expression;
-    }
+        if (!ValidateTypeArgumentConstraints(definition, arguments,
+            i => GetTypeArgumentLocation(syntax.TypeArgumentList.Arguments, syntax.GetLocation(), i)))
+            return null;
 
-    private BoundExpression BindTypeSyntaxAsExpressionCore(TypeSyntax syntax)
-    {
-        if (syntax is NullTypeSyntax)
-        {
-            return new BoundTypeExpression(Compilation.NullTypeSymbol);
-        }
-
-        if (syntax is IdentifierNameSyntax id)
-        {
-            var resolution = BindTypeSyntax(id);
-            if (resolution.Success)
-                return new BoundTypeExpression(EnsureTypeAccessible(resolution.ResolvedType!, id.GetLocation()));
-            if (resolution.IsAmbiguous)
-                return new BoundTypeExpression(BindTypeSyntaxAndReport(id));
-
-            return BindTypeName(id.Identifier.ValueText, id.GetLocation(), []);
-        }
-
-        if (syntax is PredefinedTypeSyntax predefinedType)
-        {
-            var type = Compilation.ResolvePredefinedType(predefinedType);
-            return new BoundTypeExpression(type);
-        }
-
-        if (syntax is UnitTypeSyntax)
-        {
-            var type = Compilation.GetSpecialType(SpecialType.System_Unit);
-            return new BoundTypeExpression(type);
-        }
-
-        if (syntax is FunctionTypeSyntax functionTypeSyntax)
-        {
-            return new BoundTypeExpression(BindTypeSyntaxAndReport(functionTypeSyntax));
-        }
-
-        if (syntax is UnionTypeSyntax unionTypeSyntax)
-        {
-            return new BoundTypeExpression(BindTypeSyntaxAndReport(unionTypeSyntax));
-        }
-
-        if (syntax is NullableTypeSyntax nullableTypeSyntax)
-        {
-            return new BoundTypeExpression(BindTypeSyntaxAndReport(nullableTypeSyntax));
-        }
-
-        if (syntax is PointerTypeSyntax pointerTypeSyntax)
-        {
-            if (!IsUnsafeEnabled)
-            {
-                _diagnostics.ReportPointerTypeRequiresUnsafe(pointerTypeSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-            }
-
-            if (BindTypeSyntaxAsExpression(pointerTypeSyntax.ElementType) is not BoundTypeExpression elementTypeExpression)
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            var elementType = elementTypeExpression.Type;
-
-            if (elementType.ContainsErrorType())
-                return new BoundTypeExpression(elementType);
-
-            var pointerType = Compilation.CreatePointerTypeForTarget(elementType);
-            return new BoundTypeExpression(pointerType);
-        }
-
-        if (syntax is ArrayTypeSyntax arrayTypeSyntax)
-        {
-            if (BindTypeSyntaxAsExpression(arrayTypeSyntax.ElementType) is not BoundTypeExpression elementTypeExpression)
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            var elementType = elementTypeExpression.Type;
-
-            if (elementType.ContainsErrorType())
-                return new BoundTypeExpression(elementType);
-
-            return new BoundTypeExpression(ApplyArrayRanks(Compilation, arrayTypeSyntax, elementType));
-        }
-
-        if (syntax is TupleTypeSyntax tupleTypeSyntax)
-        {
-            var elements = tupleTypeSyntax.Elements;
-            var boundElements = new (string? name, TypeSymbol type)[elements.Count];
-            for (var i = 0; i < elements.Count; i++)
-            {
-                var element = elements[i];
-                if (BindTypeSyntaxAsExpression(element.Type) is not BoundTypeExpression bt)
-                    return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-                boundElements[i] = (element.NameColon?.Name.Identifier.ValueText, bt.TypeSymbol);
-            }
-
-            var tupleType = Compilation.CreateTupleTypeSymbol(boundElements);
-            return new BoundTypeExpression(tupleType);
-        }
-
-        if (syntax is GenericNameSyntax generic)
-        {
-            if (!TryBindTypeArguments(generic, out var typeArgs, out var requestedArity))
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            return BindTypeName(
-                generic.Identifier.ValueText,
-                generic.GetLocation(),
-                typeArgs,
-                generic.TypeArgumentList.Arguments,
-                requestedArity);
-        }
-
-        if (syntax is QualifiedNameSyntax qualified)
-        {
-            var left = BindTypeSyntaxAsExpression(qualified.Left);
-
-            if (left is not BoundNamespaceExpression ns && left is not BoundTypeExpression leftType)
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-
-            string name;
-            ImmutableArray<TypeSymbol> typeArgs = [];
-
-            GenericNameSyntax? rightGeneric = null;
-            int requestedArity = 0;
-
-            if (qualified.Right is IdentifierNameSyntax id2)
-            {
-                name = id2.Identifier.ValueText;
-            }
-            else if (qualified.Right is GenericNameSyntax generic2)
-            {
-                name = generic2.Identifier.ValueText;
-                rightGeneric = generic2;
-                if (!TryBindTypeArguments(generic2, out typeArgs, out requestedArity))
-                    return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-            }
-            else
-            {
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            if (rightGeneric is null)
-                requestedArity = typeArgs.Length;
-
-            Symbol? member = left switch
-            {
-                BoundNamespaceExpression nsExpr => nsExpr.Namespace.GetMembers(name)
-                    .FirstOrDefault(s => s is NamespaceSymbol ||
-                        (s is NamedTypeSymbol type && type.Arity == requestedArity)),
-                BoundTypeExpression typeExpr => typeExpr.Type.GetMembers(name)
-                    .OfType<NamedTypeSymbol>()
-                    .FirstOrDefault(m => m.Arity == requestedArity),
-                _ => null
-            };
-
-            if (member is NamespaceSymbol nsResult)
-                return new BoundNamespaceExpression(nsResult);
-
-            if (member is NamedTypeSymbol namedType)
-            {
-                if (namedType.Arity != requestedArity)
-                    return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-                if (!typeArgs.IsEmpty && rightGeneric is not null && !ValidateTypeArgumentConstraints(namedType, typeArgs, i => GetTypeArgumentLocation(rightGeneric.TypeArgumentList.Arguments, rightGeneric.GetLocation(), i)))
-                    return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-                var constructed = typeArgs.IsEmpty
-                    ? namedType
-                    : TryConstructGeneric(namedType, typeArgs, namedType.Arity) ?? namedType;
-
-                if (!typeArgs.IsEmpty &&
-                    constructed is ConstructedNamedTypeSymbol constructedNamed &&
-                    constructedNamed.TypeArguments.Any(static argument => argument is TypeParameterSymbol))
-                {
-                    var fallback = constructedNamed.Construct(typeArgs.ToArray());
-                    if (fallback is NamedTypeSymbol substituted)
-                        constructed = substituted;
-                }
-
-                return new BoundTypeExpression(constructed);
-            }
-
-            if (member is null && left is BoundNamespaceExpression namespaceExpression && typeArgs.IsEmpty)
-            {
-                var metadataType = LookupCanonicalNamespaceType(namespaceExpression.Namespace, name, requestedArity);
-                if (metadataType is not null && metadataType.TypeKind != TypeKind.Error)
-                    return new BoundTypeExpression(metadataType);
-            }
-
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
-
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
+        return TryConstructGeneric(definition, arguments, definition.Arity) ?? definition;
     }
 
     private BoundExpression? TryBindInstanceCompoundAssignment(BoundExpression left, ExpressionSyntax? rightSyntax,
         SyntaxNode leftSyntax, SyntaxKind operatorToken, bool returnInvocation = false) =>
         InstanceOperatorBinding.Bind(this, this, _diagnostics, left, rightSyntax, leftSyntax, operatorToken, returnInvocation);
-
-    private BoundExpression BindTypeName(string name, Location location, ImmutableArray<TypeSymbol> typeArguments, SeparatedSyntaxList<TypeArgumentSyntax> typeArgumentSyntax = default, int? arityOverride = null)
-    {
-        var symbol = LookupType(name);
-
-        var requestedArity = arityOverride ?? typeArguments.Length;
-
-        if (symbol is null && typeArguments.IsEmpty)
-        {
-            var namespaceSymbol = LookupNamespace(name);
-            if (namespaceSymbol is not null)
-                return new BoundNamespaceExpression(namespaceSymbol);
-        }
-
-        if (symbol is TypeSymbol type && type is NamedTypeSymbol named)
-        {
-            // If the resolved symbol is already a constructed generic type (e.g., from an alias
-            // like `alias StringList = System.Collections.Generic.List<string>`), then we don't
-            // expect any additional type arguments when the alias is used. Return the constructed
-            // type directly.
-            if (named.ConstructedFrom is not null && !SymbolEqualityComparer.Default.Equals(named.ConstructedFrom, named))
-            {
-                if (!typeArguments.IsEmpty)
-                {
-                    _diagnostics.ReportTypeRequiresTypeArguments(name, 0, location);
-                    return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-                }
-
-                return new BoundTypeExpression(named);
-            }
-
-            var definition = NormalizeDefinition(named);
-
-            if (definition.Arity != requestedArity)
-            {
-                var match = FindAccessibleNamedType(name, requestedArity);
-                if (match is null)
-                {
-                    _diagnostics.ReportTypeRequiresTypeArguments(name, definition.Arity, location);
-                    return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-                }
-
-                definition = match;
-            }
-
-            if (typeArguments.IsEmpty)
-                return new BoundTypeExpression(definition);
-
-            if (!ValidateTypeArgumentConstraints(definition, typeArguments, i => GetTypeArgumentLocation(typeArgumentSyntax, location, i)))
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            var constructed = TryConstructGeneric(definition, typeArguments, definition.Arity) ?? definition;
-            return new BoundTypeExpression(constructed);
-        }
-
-        if (symbol is TypeSymbol nonNamedType)
-        {
-            return new BoundTypeExpression(EnsureTypeAccessible(nonNamedType, location));
-        }
-
-        var alternate = FindAccessibleNamedType(name, requestedArity);
-        if (alternate is not null)
-        {
-            if (typeArguments.IsEmpty)
-                return new BoundTypeExpression(alternate);
-
-            if (!ValidateTypeArgumentConstraints(alternate, typeArguments, i => GetTypeArgumentLocation(typeArgumentSyntax, location, i)))
-                return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-            var constructed = TryConstructGeneric(alternate, typeArguments, alternate.Arity) ?? alternate;
-            return new BoundTypeExpression(constructed);
-        }
-
-        _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, location);
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
-    }
-
-    private bool TryBindTypeArguments(GenericNameSyntax generic, out ImmutableArray<TypeSymbol> boundArguments, out int requestedArity)
-    {
-        requestedArity = GetTypeArgumentArity(generic.TypeArgumentList);
-
-        var argumentSyntax = generic.TypeArgumentList.Arguments;
-        if (argumentSyntax.Count == 0)
-        {
-            boundArguments = ImmutableArray<TypeSymbol>.Empty;
-            return true;
-        }
-
-        var builder = ImmutableArray.CreateBuilder<TypeSymbol>(argumentSyntax.Count);
-        var hasExplicitArguments = false;
-        var hasOmittedArguments = false;
-
-        foreach (var argument in argumentSyntax)
-        {
-            if (argument.Type.IsMissing)
-            {
-                hasOmittedArguments = true;
-                continue;
-            }
-
-            hasExplicitArguments = true;
-
-            if (BindTypeSyntaxAsExpression(argument.Type) is not BoundTypeExpression bt)
-            {
-                boundArguments = ImmutableArray<TypeSymbol>.Empty;
-                return false;
-            }
-
-            builder.Add(bt.Type);
-        }
-
-        if (hasExplicitArguments && hasOmittedArguments)
-        {
-            boundArguments = ImmutableArray<TypeSymbol>.Empty;
-            return false;
-        }
-
-        boundArguments = builder.ToImmutable();
-        if (hasExplicitArguments && boundArguments.Length != requestedArity)
-            return false;
-
-        return true;
-    }
-
-    private static int GetTypeArgumentArity(TypeArgumentListSyntax typeArgumentList)
-    {
-        var arguments = typeArgumentList.Arguments;
-        var argumentCount = arguments.Count;
-        var separatorCount = arguments.SeparatorCount;
-
-        if (argumentCount == 0)
-        {
-            // `<>` represents an open generic with a single type parameter.
-            return separatorCount == 0 ? 1 : separatorCount + 1;
-        }
-
-        // When omitted type arguments are present (e.g., `<,>`), the separator count
-        // reflects the intended arity even though some argument nodes may be missing.
-        var inferredArity = separatorCount + 1;
-        return Math.Max(argumentCount, inferredArity);
-    }
 
     TypeSymbol? LiteralBindingServices.LiteralTarget(ExpressionSyntax syntax) => GetTargetType(syntax);
 

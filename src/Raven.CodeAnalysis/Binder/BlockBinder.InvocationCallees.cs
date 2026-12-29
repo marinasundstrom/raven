@@ -87,6 +87,11 @@ partial class BlockBinder : InvocationCalleeServices
     bool InvocationCalleeServices.AmbiguousGenericCase(InvocationExpressionSyntax syntax, string name, int arity)
         => ReportAmbiguousUnionCase(syntax, name, arity);
 
+    BoundExpression InvocationCalleeServices.GenericType(GenericNameSyntax syntax, ImmutableArray<TypeSymbol> arguments)
+        => arguments.Length == TypeNameSyntaxFacts.Arity(syntax)
+            ? TypeExpressionBinding.Name(this, syntax, arguments)
+            : BindTypeSyntaxAsExpression(syntax);
+
     BoundExpression InvocationCalleeServices.TypeExpression(TypeSyntax syntax)
         => BindTypeSyntaxAsExpression(syntax);
 

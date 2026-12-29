@@ -22,6 +22,8 @@ internal interface InvocationCalleeServices : InvocationDispatchServices, Invoca
     BoundExpression Dispatch(BoundExpression? receiver, string name, InvocationExpressionSyntax syntax);
     BoundExpression Group(BoundMethodGroupExpression methodGroup, InvocationExpressionSyntax syntax);
     bool AmbiguousGenericCase(InvocationExpressionSyntax syntax, string name, int arity);
+    BoundExpression GenericType(GenericNameSyntax syntax, ImmutableArray<TypeSymbol> arguments);
+
     BoundExpression TypeExpression(TypeSyntax syntax);
     BoundExpression Methods(ImmutableArray<MethodSymbol> methods, InvocationExpressionSyntax syntax);
 }
@@ -175,7 +177,7 @@ internal static class InvocationCalleeBinding
         var methods = host.Scope.LookupSymbols(name).OfType<MethodSymbol>().ToImmutableArray();
         if (methods.IsDefaultOrEmpty)
         {
-            if (host.TypeExpression(generic) is BoundTypeExpression { Type: NamedTypeSymbol type })
+            if (host.GenericType(generic, types) is BoundTypeExpression { Type: NamedTypeSymbol type })
                 return host.Construct(type, syntax);
             return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound);
         }

@@ -442,6 +442,11 @@ A call can provide type arguments explicitly or let Raven infer them from
 arguments and the expected result. If those inputs do not produce one
 consistent choice, the type arguments must be written.
 
+Each part of a qualified type argument must resolve and be accessible at
+the use site. If `Outer.Secret` is private to `Outer`, both
+`Box<Outer.Secret>()` and `Box<Outer.Secret>.Number` report RAV0500
+on `Secret` outside that scope.
+
 ### Generic parameter attributes
 
 Attributes precede a type parameter's variance modifier and name, for example

@@ -17,7 +17,10 @@ partial class BlockBinder : PatternNameServices
         => TryBindTypeSyntaxAsMemberAccessExpression(syntax, out var expression) ? expression : null;
 
     PatternTypeArguments? PatternNameServices.BindArguments(GenericNameSyntax syntax)
-        => TryBindTypeArguments(syntax, out var arguments, out var arity) ? new PatternTypeArguments(arguments, arity) : null;
+    {
+        var arguments = TypeExpressionBinding.Arguments(this, syntax);
+        return arguments.IsDefault ? null : new PatternTypeArguments(arguments, TypeNameSyntaxFacts.Arity(syntax));
+    }
 
     bool PatternNameServices.ValidateArguments(NamedTypeSymbol definition, GenericNameSyntax syntax, ImmutableArray<TypeSymbol> arguments)
         => ValidateTypeArgumentConstraints(definition, arguments,

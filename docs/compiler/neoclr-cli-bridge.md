@@ -1,3 +1,14 @@
+> **Qualified type arguments, 2026-12-29.** The shared binder resolves
+> qualified names and checks accessibility before constructing the generic
+> type. No bridge encoding changes. The C# reference and both Raven hybrids
+> compiled calls to `Identity<int>` and `Identity<System.Int32>`, plus a
+> separate program constructing `Box<int>` and `Box<Box<int>>` with an
+> explicit `init`. Each program printed 8 and 6 on the native interpreter
+> and JIT. The C# reference rejected `class Box<T>(val Value: T)` with
+> NEOMETA001. The native emitter currently rejects class parameter lists.
+> Supporting that form needs native primary constructor and member
+> initialization emission. This is a backend gap, not a generic type rule.
+
 > **Grouped comparisons, 2026-12-29.** Grouping a leading-dot enum
 > member preserves its expected type from the opposite operand of
 > `==` or `!=`. The shared parser and binder resolve the member before
