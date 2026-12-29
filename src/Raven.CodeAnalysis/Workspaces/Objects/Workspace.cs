@@ -1209,7 +1209,7 @@ public class Workspace
         var project = CurrentSolution.GetProject(projectId)
             ?? throw new ArgumentException("Project not found", nameof(projectId));
         var providerList = providers
-            .Concat(project.AnalyzerReferences.SelectMany(static reference => reference.GetCodeFixProviders()))
+            .Concat(project.AnalyzerReferences.SelectMany(static reference => reference.Extensions?.Create<CodeFixProvider>() ?? []))
             .ToImmutableArray();
         var diagnosticList = diagnostics.ToImmutableArray();
         if (providerList.Length == 0)

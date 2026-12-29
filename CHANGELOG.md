@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed generator discovery when an assembly can load only some types.
+  Analyzer and generator references skip open generic types during discovery
+  and reject null inputs and unusable explicit types at construction.
+
 - Fixed concurrent syntax tree creation returning different trees for the
   same document snapshot. Unchanged names and paths now retain the existing
   `DocumentInfo` and its cached tree.

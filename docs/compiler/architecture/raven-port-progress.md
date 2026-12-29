@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port analyzer and generator references (2026-12-29)
+
+Shared assembly discovery between analyzer and generator references. The
+workspace selects the code fix provider contract, removing the dependency
+from AnalyzerReference back to ProjectInfo through documents. Each assembly
+reference shares one lazy type scan and caches sorted matches by contract.
+Instances stay per request unless the caller supplied an instance.
+
+Ten cases initially failed in C#. Both sources now handle partial type
+loads, skip open generics and reject unusable explicit types and null
+inputs early. All 15 shared .NET cases and 62 adjacent C# workspace and
+generator tests passed. The component built by `6bfaa20f4` passed ILVerify.
+All 8,155 C# cases matched the Raven run plus 64 Raven-specific tests.
+The workspace code fix call site remains C# until the workspace port.
+
 ## Port document snapshots and text versions (2026-12-29)
 
 Ported DocumentInfo, its DocumentAttributes record and TextAndVersion.

@@ -5,46 +5,26 @@ namespace Raven.CodeAnalysis;
 /// <summary>Represents a reference to one or more source generators.</summary>
 public sealed class GeneratorReference
 {
-    private readonly Func<IEnumerable<ISourceGenerator>> _generatorFactory;
+    private readonly Func<IEnumerable<ISourceGenerator>> _factory;
 
-    /// <summary>Create a reference from a specific source generator instance.</summary>
+    /// <summary>Reuse the supplied generator instance.</summary>
     public GeneratorReference(ISourceGenerator generator)
-        : this(() => [generator])
     {
+        ArgumentNullException.ThrowIfNull(generator);
+        _factory = () => [generator];
     }
 
-    /// <summary>Create a reference from a source generator type.</summary>
+    /// <summary>Create a new generator from a concrete type on each request.</summary>
     public GeneratorReference(Type generatorType)
-        : this(() => [(ISourceGenerator)Activator.CreateInstance(generatorType)!])
     {
-        if (!typeof(ISourceGenerator).IsAssignableFrom(generatorType))
-            throw new ArgumentException("Type must implement ISourceGenerator.", nameof(generatorType));
+        _factory = ExtensionCatalog.FromType<ISourceGenerator>(generatorType, nameof(generatorType));
     }
 
-    /// <summary>Create a reference from an assembly containing source generators.</summary>
+    /// <summary>Discover generator types lazily from the assembly.</summary>
     public GeneratorReference(Assembly assembly)
-        : this(CreateAssemblyGeneratorFactory(assembly))
     {
+        _factory = new ExtensionCatalog(assembly).Create<ISourceGenerator>;
     }
 
-    private GeneratorReference(Func<IEnumerable<ISourceGenerator>> generatorFactory)
-    {
-        _generatorFactory = generatorFactory ?? throw new ArgumentNullException(nameof(generatorFactory));
-    }
-
-    internal IEnumerable<ISourceGenerator> GetGenerators() => _generatorFactory();
-
-    private static Func<IEnumerable<ISourceGenerator>> CreateAssemblyGeneratorFactory(Assembly assembly)
-    {
-        ArgumentNullException.ThrowIfNull(assembly);
-
-        var generatorTypes = new Lazy<Type[]>(
-            () => assembly.GetTypes()
-                .Where(t => typeof(ISourceGenerator).IsAssignableFrom(t) && !t.IsAbstract && t.GetConstructor(Type.EmptyTypes) is not null)
-                .OrderBy(static t => t.FullName, StringComparer.Ordinal)
-                .ToArray(),
-            LazyThreadSafetyMode.ExecutionAndPublication);
-
-        return () => generatorTypes.Value.Select(t => (ISourceGenerator)Activator.CreateInstance(t)!);
-    }
+    internal IEnumerable<ISourceGenerator> GetGenerators() => _factory();
 }
