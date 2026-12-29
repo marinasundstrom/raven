@@ -60,7 +60,7 @@ public static class BoundTreePrinter
         var nodeToSyntax = BoundTreeProjection.BuildNodeToSyntaxMap(cache);
         var roots = BoundTreeProjection.GetSyntacticRootNodes(cache);
         if (cache.Count > 0)
-            PopulateMissingSyntaxMappings(model, roots, nodeToSyntax);
+            BoundTreeRoots.PopulateMissingSyntaxMappings(model, roots, nodeToSyntax);
 
         var visitedNodes = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
         var visitedSyntaxes = new HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance);
@@ -90,11 +90,11 @@ public static class BoundTreePrinter
             var root = roots[i];
 
             // Skip error-only roots (usually artifacts of speculative binding / lookup noise)
-            if (!includeErrorNodes && IsErrorRoot(root))
+            if (!includeErrorNodes && BoundTreeRoots.IsErrorRoot(root))
                 continue;
 
             // We are only concerned with blocks: compilation-unit blocks and method-body blocks.
-            if (onlyBlockRoots && !IsBlockRoot(root))
+            if (onlyBlockRoots && !BoundTreeRoots.IsBlockRoot(root))
                 continue;
 
             // If this root corresponds to a syntax we've already printed somewhere
@@ -113,13 +113,11 @@ public static class BoundTreePrinter
             PrintChildren(root, nodeToSyntax, string.Empty, includeChildPropertyNames, groupChildCollections, displayCollectionIndices, visitedNodes, visitedSyntaxes, binderIds, getBinderId, includeBinderInfo, showBinderOnlyOnChange, parentBinderId: null);
         }
 
-        var synthesizedRoots = GetSynthesizedMethodRoots(model, view);
+        var synthesizedRoots = BoundTreeRoots.GetSynthesizedMethodRoots(model, view);
         if (synthesizedRoots.Count == 0)
-            return;
-
-        if (!printedAny && synthesizedRoots.Count == 0)
         {
-            Console.WriteLine("<no bound nodes>");
+            if (!printedAny)
+                Console.WriteLine("<no bound nodes>");
             return;
         }
 
@@ -138,63 +136,6 @@ public static class BoundTreePrinter
             PrintSynthesizedRoot(method, body);
             PrintChildren(body, emptyNodeToSyntax, string.Empty, includeChildPropertyNames, groupChildCollections, displayCollectionIndices, visitedNodes, visitedSyntaxes, binderIds, getBinderId, includeBinderInfo: false, showBinderOnlyOnChange, parentBinderId: null);
         }
-    }
-
-    private static bool IsBlockRoot(BoundNode node)
-    {
-        // Covers BoundBlockStatement and any future BoundBlock* node kinds.
-        return node.GetType().Name.StartsWith("BoundBlock", StringComparison.Ordinal);
-    }
-
-    private static bool IsErrorRoot(BoundNode node)
-    {
-        if (node is BoundErrorExpression)
-            return true;
-
-        if (node is BoundExpression expr && expr.Type is { } t && t.TypeKind == TypeKind.Error)
-            return true;
-
-        return false;
-    }
-
-    private static void PopulateMissingSyntaxMappings(
-        SemanticModel model,
-        IEnumerable<BoundNode> roots,
-        Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax)
-    {
-        var visited = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
-        foreach (var root in roots)
-            PopulateMissingSyntaxMappings(model, root, nodeToSyntax, visited, parentBinder: null);
-    }
-
-    private static void PopulateMissingSyntaxMappings(
-        SemanticModel model,
-        BoundNode node,
-        Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
-        HashSet<BoundNode> visited,
-        Binder? parentBinder)
-    {
-        if (!visited.Add(node))
-            return;
-
-        Binder? binderForChildren = parentBinder;
-
-        if (!nodeToSyntax.TryGetValue(node, out var info))
-        {
-            var syntax = model.GetSyntax(node);
-            if (syntax is not null)
-            {
-                var binder = parentBinder ?? model.GetBinder(syntax);
-                info = (syntax, binder);
-                nodeToSyntax[node] = info;
-            }
-        }
-
-        if (nodeToSyntax.TryGetValue(node, out info))
-            binderForChildren = info.Binder;
-
-        foreach (var child in BoundTreeChildren.GetChildren(node, false, false, false))
-            PopulateMissingSyntaxMappings(model, child.Node!, nodeToSyntax, visited, binderForChildren);
     }
 
     private static void PrintRoot(
@@ -240,53 +181,6 @@ public static class BoundTreePrinter
         var key = MaybeColorize("SynthesizedMethod", AnsiColor.BrightGreen);
         var value = MaybeColorize(FormatSymbol(method), AnsiColor.Cyan);
         Console.WriteLine($"{coloredName} [{key}={value}]");
-    }
-
-    private static List<(MethodSymbol Method, BoundBlockStatement Body)> GetSynthesizedMethodRoots(
-        SemanticModel model,
-        BoundTreeView view)
-    {
-        model.EnsureDeclarations();
-        model.EnsureRootBinderCreated();
-
-        var methods = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
-        var result = new List<(MethodSymbol Method, BoundBlockStatement Body)>();
-
-        foreach (var unionDeclaration in model.SyntaxTree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>())
-        {
-            if (model.TryGetUnionSymbol(unionDeclaration, out var unionSymbol))
-                CollectSynthesizedMethodRoots(model, view, unionSymbol, methods, result);
-
-            foreach (var caseClause in unionDeclaration.Members.OfType<CaseDeclarationSyntax>())
-            {
-                if (model.TryGetUnionCaseSymbol(caseClause, out var caseSymbol))
-                    CollectSynthesizedMethodRoots(model, view, caseSymbol, methods, result);
-            }
-        }
-
-        return result;
-    }
-
-    private static void CollectSynthesizedMethodRoots(
-        SemanticModel model,
-        BoundTreeView view,
-        NamedTypeSymbol containingType,
-        HashSet<MethodSymbol> methods,
-        List<(MethodSymbol Method, BoundBlockStatement Body)> result)
-    {
-        foreach (var method in containingType.GetMembers().OfType<MethodSymbol>())
-        {
-            if (!method.DeclaringSyntaxReferences.IsDefaultOrEmpty)
-                continue;
-
-            if (!methods.Add(method))
-                continue;
-
-            if (!model.Compilation.TryGetSynthesizedMethodBody(method, view, out var body) || body is null)
-                continue;
-
-            result.Add((method, body));
-        }
     }
 
     private static void PrintChildren(

@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class BoundTreeRoots {
+    internal static func IsBlockRoot(node: BoundNode) -> bool =>
+        node.GetType().Name.StartsWith("BoundBlock", StringComparison.Ordinal)
+
+    internal static func IsErrorRoot(node: BoundNode) -> bool {
+        if node is BoundErrorExpression {
+            return true
+        }
+
+        return node is BoundExpression { Type: { TypeKind: TypeKind.Error } }
+    }
+
+    internal static func PopulateMissingSyntaxMappings(
+        model: SemanticModel,
+        roots: IEnumerable<BoundNode>,
+        nodeToSyntax: Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)>
+    ) {
+        let visited = HashSet<BoundNode>(ReferenceEqualityComparer.Instance)
+        for root in roots {
+            PopulateMissingSyntaxMappings(model, root, nodeToSyntax, visited, null)
+        }
+    }
+
+    private static func PopulateMissingSyntaxMappings(
+        model: SemanticModel,
+        node: BoundNode,
+        nodeToSyntax: Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)>,
+        visited: HashSet<BoundNode>,
+        parentBinder: Binder?
+    ) {
+        if !visited.Add(node) {
+            return
+        }
+
+        var binderForChildren = parentBinder
+        if nodeToSyntax.TryGetValue(node, out let info) {
+            binderForChildren = info.Binder
+        } else if let syntax: SyntaxNode = model.GetSyntax(node) {
+            let binder = parentBinder ?? model.GetBinder(syntax)
+            nodeToSyntax.Add(node, (syntax, binder))
+            binderForChildren = binder
+        }
+
+        for child in BoundTreeChildren.GetChildren(node, false, false, false) {
+            PopulateMissingSyntaxMappings(model, child.Node!, nodeToSyntax, visited, binderForChildren)
+        }
+    }
+
+    internal static func GetSynthesizedMethodRoots(
+        model: SemanticModel,
+        view: BoundTreeView
+    ) -> List<(Method: MethodSymbol, Body: BoundBlockStatement)> {
+        model.EnsureDeclarations()
+        model.EnsureRootBinderCreated()
+
+        var methods: HashSet<MethodSymbol>? = null
+        let result = List<(Method: MethodSymbol, Body: BoundBlockStatement)>()
+        for declaration in model.SyntaxTree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>() {
+            methods ??= HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+            if model.TryGetUnionSymbol(declaration, out let unionSymbol) {
+                CollectSynthesizedMethodRoots(model, view, unionSymbol!, methods!, result)
+            }
+
+            for clause in declaration.Members.OfType<CaseDeclarationSyntax>() {
+                if model.TryGetUnionCaseSymbol(clause, out let caseSymbol) {
+                    CollectSynthesizedMethodRoots(model, view, caseSymbol!, methods!, result)
+                }
+            }
+        }
+
+        return result
+    }
+
+    private static func CollectSynthesizedMethodRoots(
+        model: SemanticModel,
+        view: BoundTreeView,
+        containingType: NamedTypeSymbol,
+        methods: HashSet<MethodSymbol>,
+        result: List<(Method: MethodSymbol, Body: BoundBlockStatement)>
+    ) {
+        for method in containingType.GetMembers().OfType<MethodSymbol>() {
+            if !method.DeclaringSyntaxReferences.IsDefaultOrEmpty || !methods.Add(method) {
+                continue
+            }
+
+            if model.Compilation.TryGetSynthesizedMethodBody(method, view, out let body) {
+                result.Add((method, body!))
+            }
+        }
+    }
+}

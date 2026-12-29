@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port bound-tree root filtering, syntax recovery and union bodies (2026-12-29)
+
+BoundTreeRoots applies the block and error filters, propagates parent
+binders through unmapped children and collects synthesized union and case
+methods in both views. Both implementations avoid a second dictionary
+lookup per node and allocate the method set only upon finding a union.
+The C# printer now reaches the empty-view message. Rendering is still
+C# and remains to be ported.
+
+Both empty-view tests failed before the change. On .NET 11 the seed and
+hybrid running all four Raven root operations passed 13 printer tests,
+13 adjacent tests and the same 7,709 parity tests. The new union tests
+exercise original and lowered roots. IL verification and the direct
+Raven document check passed. The separate compilation probe on 4afa9fb9a
+predates this slice.
+
 ## Respect the cached runtime method contract (2026-12-29)
 
 Use an explicit unwrap only on the successful TryGetRuntimeMethod branch

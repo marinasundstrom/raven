@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- `PrintBoundTree` now prints `<no bound nodes>` for an empty view instead
+  of silently returning.
+
 - Fixed `TypeParameterSyntax.Constraints` throwing when constraints were
   omitted or removed with `WithConstraints(null)`. It now returns an empty list.
 

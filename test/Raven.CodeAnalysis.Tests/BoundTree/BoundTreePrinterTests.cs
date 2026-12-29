@@ -79,9 +79,30 @@ public sealed class BoundTreePrinterTests
         Assert.Equal(2, text.Split("── " + label, StringSplitOptions.None).Length - 1);
     }
 
-    private static string Print(BoundTreeView view, bool names = false, bool group = false, bool indices = false)
+    [Theory]
+    [InlineData(BoundTreeView.Original)]
+    [InlineData(BoundTreeView.Lowered)]
+    public void EmptyCompilationReportsNoPrintableRoots(BoundTreeView view)
     {
-        var tree = SyntaxTree.ParseText("""
+        Assert.Equal("<no bound nodes>" + Environment.NewLine, Print(view, source: ""));
+    }
+
+    [Theory]
+    [InlineData(BoundTreeView.Original)]
+    [InlineData(BoundTreeView.Lowered)]
+    public void UnionIncludesSynthesizedRootsWithoutSourceBodies(BoundTreeView view)
+    {
+        var text = Print(view, source: "union Token { case Identifier(text: string); case End }");
+        Assert.Contains("=== Synthesized Method Bodies ===", text);
+        Assert.DoesNotContain("<no bound nodes>", text);
+        var roots = text.Split(Environment.NewLine).Where(line => line.Contains("[SynthesizedMethod=")).ToArray();
+        Assert.NotEmpty(roots);
+        Assert.Equal(roots.Length, roots.Distinct().Count());
+    }
+
+    private static string Print(BoundTreeView view, bool names = false, bool group = false, bool indices = false, string? source = null)
+    {
+        var tree = SyntaxTree.ParseText(source ?? """
             class Example {
                 func First() -> int {
                     return 11
