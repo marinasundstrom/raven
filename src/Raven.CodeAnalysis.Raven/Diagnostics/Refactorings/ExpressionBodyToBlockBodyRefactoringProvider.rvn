@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class ExpressionBodyToBlockBodyRefactoringProvider : CodeRefactoringProvider {
+    override func RegisterRefactorings(context: CodeRefactoringContext) {
+        if !RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var node) {
+            return
+        }
+        let declaration: SyntaxNode = ExpressionBodyToBlockBodyCodeFixProvider.FindDeclaration(node) else {
+            return
+        }
+        if !RefactoringSelectionHelper.IntersectsSelection(context, declaration.Span) {
+            return
+        }
+        if let action: CodeAction = ExpressionBodyToBlockBodyCodeFixProvider.CreateAction(
+            context.Document, declaration, context.CancellationToken, null) {
+            context.RegisterRefactoring(action)
+        }
+    }
+}

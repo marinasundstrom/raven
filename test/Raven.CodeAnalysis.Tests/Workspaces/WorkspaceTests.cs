@@ -57,52 +57,6 @@ public partial class WorkspaceTest
     }
 
     [Fact]
-    public async Task GetRefactorings_ExpressionBodyProvider_RewritesSelectedDeclaration()
-    {
-        var workspace = new AdhocWorkspace();
-        var solution = workspace.CurrentSolution;
-        var projectId = ProjectId.CreateNew(solution.Id);
-        solution = solution.AddProject(projectId, "P");
-
-        var code = "func Value() -> int => 1";
-        var documentId = DocumentId.CreateNew(projectId);
-        solution = solution.AddDocument(documentId, "Main.rvn", SourceText.From(code));
-        workspace.TryApplyChanges(solution);
-
-        var refactorings = workspace.GetRefactorings(
-            documentId,
-            [new ExpressionBodyToBlockBodyRefactoringProvider()],
-            new TextSpan(code.IndexOf("=>", StringComparison.Ordinal), 2));
-
-        var refactoring = Assert.Single(refactorings);
-        var updated = refactoring.Action.GetChangedSolution(workspace.CurrentSolution);
-        var updatedText = await updated.GetDocument(documentId)!.GetTextAsync();
-
-        Assert.Equal("func Value() -> int {\n    return 1\n}", updatedText.ToString());
-    }
-
-    [Fact]
-    public void GetRefactorings_ExpressionBodyProvider_IsAvailableFromDeclarationHeader()
-    {
-        var workspace = new AdhocWorkspace();
-        var solution = workspace.CurrentSolution;
-        var projectId = ProjectId.CreateNew(solution.Id);
-        solution = solution.AddProject(projectId, "P");
-
-        var code = "func Value() -> int => 1";
-        var documentId = DocumentId.CreateNew(projectId);
-        solution = solution.AddDocument(documentId, "Main.rvn", SourceText.From(code));
-        workspace.TryApplyChanges(solution);
-
-        var refactorings = workspace.GetRefactorings(
-            documentId,
-            [new ExpressionBodyToBlockBodyRefactoringProvider()],
-            new TextSpan(code.IndexOf("Value", StringComparison.Ordinal), 0));
-
-        Assert.Contains(refactorings, refactoring => refactoring.Action.Title == "Convert to block body");
-    }
-
-    [Fact]
     public async Task GetRefactorings_StringConcatenationProvider_RewritesSelectedExpression()
     {
         var workspace = new AdhocWorkspace();

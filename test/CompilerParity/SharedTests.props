@@ -536,6 +536,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentAnalyzerContractTests.cs" Link="DocumentAnalyzerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceSnapshotTests.cs" Link="WorkspaceSnapshotTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/CodeActionContractTests.cs" Link="CodeActionContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ExpressionBodyActionsTests.cs" Link="ExpressionBodyActionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/SelectionRefactoringTests.cs" Link="SelectionRefactoringTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/SyntaxCodeFixContractTests.cs" Link="SyntaxCodeFixContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NullComparisonFixTests.cs" Link="NullComparisonFixTests.cs" />

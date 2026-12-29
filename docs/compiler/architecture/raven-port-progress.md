@@ -20,6 +20,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port conversion to block bodies (2026-12-29)
+
+The RAV9025 fix and the matching refactoring now share a single edit in
+each implementation. They walk up to the nearest supported declaration
+once, preserve CRLF and indentation, and skip edits that discard comments
+or directives. A selected local function no longer resolves to the enclosing
+method. The providers defer semantic lookup until after syntax checks.
+No allocation or timing benchmark was run.
+
+On .NET 11 all seven shared action cases passed, including the two existing
+workspace refactoring tests. All 29 adjacent C# cases and five new cases
+passed. The C# suite passed 8,543 cases with the pending event and workspace
+changes. The 68-source Raven component passed IL verification and 8,601
+tests, matching 8,537 C# cases plus 64 Raven-only cases. The component
+used the updated C# seed and the self-built library from `0b8c9fe37`.
+The six new binder cases require the newer whole compiler and were not
+part of this component run.
+
 ## Port MSBuild compiler plugin builds (2026-12-29)
 
 Extracted the [host plugin builder](../workspace-snapshots.md#building-compiler-plugins)

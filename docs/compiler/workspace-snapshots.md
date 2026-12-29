@@ -97,6 +97,13 @@ reverse order. The caller can retry after access becomes available.
 
 ## Code fixes
 
+The expression-to-block refactoring and the RAV9025 fix share one edit.
+Selection stops at the nearest supported declaration, including a nested
+function inside a method. The providers keep the original expression text,
+indentation and LF or CRLF convention. They consume a terminating semicolon
+and decline edits that would discard a comment or directive. They request
+a semantic model only after the syntax and selection checks pass.
+
 `GetCodeFixes` can analyze a project or accept an existing diagnostic snapshot.
 The latter avoids running analyzers again. Providers registered for the diagnostic
 ID and for `*` receive one callback per diagnostic. Each callback sees the full
