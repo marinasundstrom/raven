@@ -1,0 +1,365 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public static class BoundTreePrinter {
+    static var Colorize: bool { get; set; } = true
+
+    [Extension]
+    static func PrintBoundTree(
+        model: SemanticModel,
+        includeChildPropertyNames: bool = false,
+        groupChildCollections: bool = false,
+        displayCollectionIndices: bool = false,
+        onlyBlockRoots: bool = true,
+        includeErrorNodes: bool = false,
+        includeBinderInfo: bool = true,
+        includeBinderChainOnRoots: bool = true,
+        showBinderOnlyOnChange: bool = true,
+        colorize: bool = true,
+        view: BoundTreeView = BoundTreeView.Original
+    ) {
+        ArgumentNullException.ThrowIfNull(model, nameof(model))
+        Colorize = colorize
+
+        func Print(selected: BoundTreeView, heading: string?) {
+            let renderer = BoundTreeRenderer(includeChildPropertyNames, groupChildCollections,
+                displayCollectionIndices, includeBinderInfo, showBinderOnlyOnChange, colorize)
+            renderer.Print(model, selected, heading, onlyBlockRoots, includeErrorNodes, includeBinderChainOnRoots)
+        }
+
+        if view == BoundTreeView.Both {
+            Print(BoundTreeView.Original, "=== Original Bound Tree ===")
+            Console.WriteLine()
+            Print(BoundTreeView.Lowered, "=== Lowered Bound Tree ===")
+        } else {
+            Print(view, null)
+        }
+    }
+}
+
+internal class BoundTreeRenderer(
+    private val names: bool,
+    private val groups: bool,
+    private val indices: bool,
+    private val binders: bool,
+    private val changesOnly: bool,
+    private val colorize: bool
+) {
+    private static readonly field BoundTreeDisplayFormat: SymbolDisplayFormat = SymbolDisplayFormat.MinimallyQualifiedFormat
+        .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters)
+        .WithLocalOptions(SymbolDisplayLocalOptions.IncludeBinding | SymbolDisplayLocalOptions.IncludeType | SymbolDisplayLocalOptions.IncludeConstantValue)
+        .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeModifiers | SymbolDisplayParameterOptions.IncludeName)
+        .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameAndContainingTypes)
+        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeModifiers)
+
+    private readonly field _visited: HashSet<BoundNode> = HashSet<BoundNode>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _printed: HashSet<SyntaxNode> = HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _ids: Dictionary<Binder, int> = Dictionary<Binder, int>(ReferenceEqualityComparer.Instance)
+
+    private func Color(text: string, color: AnsiColor) -> string =>
+        if colorize then "\u001b[${(int)color}m${text}\u001b[${(int)AnsiColor.Reset}m" else text
+
+    private func GetBinderId(binder: Binder) -> int {
+        if _ids.TryGetValue(binder, out let existing) {
+            return existing
+        }
+
+        // Number parents first so IDs increase down the chain.
+        if let parent: Binder = binder.ParentBinder {
+            _ = GetBinderId(parent)
+        }
+
+        let id = _ids.Count
+        _ids.Add(binder, id)
+        return id
+    }
+
+    internal func Print(model: SemanticModel, view: BoundTreeView, heading: string?, onlyBlocks: bool, errors: bool, chains: bool) {
+        if let title: string = heading {
+            Console.WriteLine(Color(title, AnsiColor.BrightCyan))
+        }
+
+        let cache = model.CollectBoundTreeNodes(view)
+        let map = BoundTreeProjection.BuildNodeToSyntaxMap(cache)
+        let roots = BoundTreeProjection.GetSyntacticRootNodes(cache)
+        if roots.Count > 0 {
+            BoundTreeRoots.PopulateMissingSyntaxMappings(model, roots, map)
+        }
+
+        var printedAny = false
+        for root in roots {
+            if (!errors && BoundTreeRoots.IsErrorRoot(root)) || (onlyBlocks && !BoundTreeRoots.IsBlockRoot(root)) {
+                continue
+            }
+
+            var syntax: SyntaxNode? = null
+            var binder: Binder? = null
+            if map.TryGetValue(root, out let info) {
+                if _printed.Contains(info.Syntax) {
+                    continue
+                }
+                syntax = info.Syntax
+                if binders {
+                    binder = info.Binder
+                }
+            }
+
+            if printedAny {
+                Console.WriteLine()
+            }
+            printedAny = true
+            let first = _visited.Add(root)
+            let description = Describe(root, syntax, binder)
+            Console.WriteLine(if first then description else description + " [cycle]")
+            if chains && binder is Binder owner {
+                let key = Color("BinderChain", AnsiColor.BrightGreen)
+                let chain = Color(FormatBinderChain(owner), AnsiColor.BrightBlack)
+                Console.WriteLine("  ${key}: ${chain}")
+            }
+            if first && syntax is SyntaxNode source {
+                _printed.Add(source)
+            }
+            PrintChildren(Children(root), map, "", null)
+        }
+
+        let synthesized = BoundTreeRoots.GetSynthesizedMethodRoots(model, view)
+        if synthesized.Count == 0 {
+            if !printedAny {
+                Console.WriteLine("<no bound nodes>")
+            }
+            return
+        }
+
+        if printedAny {
+            Console.WriteLine()
+        }
+        Console.WriteLine(Color("=== Synthesized Method Bodies ===", AnsiColor.BrightCyan))
+        for i in 0..synthesized.Count {
+            if i > 0 {
+                Console.WriteLine()
+            }
+
+            let entry = synthesized[i]
+            let detail = Detail("SynthesizedMethod", entry.Method.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan)
+            Console.WriteLine("${NodeName(entry.Body)} [${detail}]")
+            PrintChildren(Children(entry.Body), null, "", null)
+        }
+    }
+
+    private func Children(node: BoundNode) -> List<BoundTreeChild> =>
+        BoundTreeChildren.GetChildren(node, names, groups, indices)
+
+    private func PrintChildren(children: IReadOnlyList<BoundTreeChild>,
+        map: Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)>?, indent: string, parentId: int?) {
+        for i in 0..children.Count {
+            let child = children[i]
+            let last = i == children.Count - 1
+            let marker = Color(if last then "└── " else "├── ", AnsiColor.BrightBlack)
+            var nextId = parentId
+            var nested: IReadOnlyList<BoundTreeChild>? = null
+            if let node: BoundNode = child.Node {
+                let first = _visited.Add(node)
+                var syntax: SyntaxNode? = null
+                var binder: Binder? = null
+                if map is not null && map!.TryGetValue(node, out let info) {
+                    syntax = info.Syntax
+                    if binders {
+                        binder = info.Binder
+                    }
+                }
+
+                nextId = if let owner: Binder = binder { GetBinderId(owner) } else { null }
+                let visible: Binder? = if changesOnly && parentId == nextId { null } else { binder }
+                var description = Describe(node, syntax, visible)
+                if child.Name is string name && name.Length > 0 && (names || (indices && name.StartsWith("[", StringComparison.Ordinal))) {
+                    description = Color(name, if names then AnsiColor.BrightGreen else AnsiColor.BrightBlack) + ": " + description
+                }
+                if !first {
+                    description += " [cycle]"
+                }
+                Console.WriteLine(indent + marker + description)
+                if !first {
+                    continue
+                }
+                if let source: SyntaxNode = syntax {
+                    _printed.Add(source)
+                }
+                nested = Children(node)
+            } else {
+                let group = child.Name ?? "<group>"
+                Console.WriteLine(indent + marker + (if names then Color(group, AnsiColor.BrightBlue) else group))
+                nested = child.Children
+            }
+
+            if nested is IReadOnlyList<BoundTreeChild> items && items.Count > 0 {
+                PrintChildren(items, map, indent + (if last then "    " else "│   "), nextId)
+            }
+        }
+    }
+
+    private func NodeName(node: BoundNode) -> string {
+        let name = node.GetType().Name
+        return Color(if name.StartsWith("Bound", StringComparison.Ordinal) then name[5..] else name, AnsiColor.Yellow)
+    }
+
+    private func Detail(name: string, text: string, color: AnsiColor) -> string =>
+        Color(name, AnsiColor.BrightGreen) + "=" + Color(text, color)
+
+    private func Describe(node: BoundNode, syntax: SyntaxNode?, binder: Binder?) -> string {
+        let details = List<string>()
+        if let source: SyntaxNode = syntax {
+            details.Add(Detail("Syntax", "${source.Kind} [${RenderSourceSpan(source)}]", AnsiColor.BrightBlue))
+        }
+        if let owner: Binder = binder {
+            details.Add(Detail("Binder", "#${GetBinderId(owner)} ${FormatBinder(owner)}", AnsiColor.BrightBlack))
+        }
+
+        match node {
+            BoundExpression expression => {
+                if let type: TypeSymbol = expression.Type {
+                    details.Add(Detail("Type", type.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Magenta))
+                }
+                if let symbol: Symbol = expression.Symbol {
+                    details.Add(Detail("Symbol", symbol.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan))
+                }
+                if expression.Reason != BoundExpressionReason.None {
+                    details.Add(Detail("Reason", expression.Reason.ToString(), AnsiColor.BrightBlue))
+                }
+            }
+            BoundStatement statement => {
+                if let symbol: Symbol = statement.Symbol {
+                    details.Add(Detail("Symbol", symbol.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan))
+                }
+            }
+            _ => {}
+        }
+
+        for property in node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance) {
+            if property.GetIndexParameters().Length != 0 || BoundTreeChildren.ShouldSkipProperty(property.Name) {
+                continue
+            }
+            let declared = property.PropertyType
+            if typeof(BoundNode).IsAssignableFrom(declared) {
+                continue
+            }
+            let value: object = property.GetValue(node) else {
+                continue
+            }
+            let rendered = if declared != typeof(string) && typeof(IEnumerable).IsAssignableFrom(declared) {
+                FormatCollection((IEnumerable)value)
+            } else {
+                FormatValue(value, declared)
+            }
+            if let text: string = rendered {
+                details.Add(Color(property.Name, AnsiColor.BrightGreen) + "=" + text)
+            }
+        }
+
+        let name = NodeName(node)
+        return if details.Count > 0 then name + " [" + string.Join(", ", details) + "]" else name
+    }
+
+    private func FormatCollection(values: IEnumerable) -> string? {
+        if BoundTreeChildren.IsDefaultImmutableArray(values) {
+            return null
+        }
+
+        let items = List<string>()
+        for item in values {
+            if item is null {
+                continue
+            }
+            if item is BoundNode {
+                return null
+            }
+            let text: string = FormatValue(item, null) else {
+                return null
+            }
+            items.Add(text)
+        }
+        return if items.Count == 0 then null else "[" + string.Join(", ", items) + "]"
+    }
+
+    private func FormatValue(value: object, declared: Type?) -> string? => match value {
+        Symbol symbol => Color(symbol.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan)
+        string text => Color("\"" + text + "\"", AnsiColor.BrightRed)
+        bool flag => Color(if flag then "true" else "false", AnsiColor.BrightBlue)
+        Enum member => Color(member.ToString(), AnsiColor.BrightBlue)
+        _ when (declared ?? value.GetType()).IsPrimitive => Color(value.ToString()!, AnsiColor.Red)
+        _ when declared == typeof(object) => Color(value.ToString()!, AnsiColor.Black)
+        _ => null
+    }
+
+    private static func RenderSourceSpan(syntax: SyntaxNode) -> string {
+        let location = syntax.GetLocation()
+        if !location.IsInSource && !location.IsInMetadata {
+            return "(<Detached node>)"
+        }
+
+        let span = location.GetLineSpan()
+        let start = span.StartLinePosition
+        let end = span.EndLinePosition
+        return "(${start.Line + 1}, ${start.Character + 1}) - (${end.Line + 1}, ${end.Character + 1})"
+    }
+
+    private static func FormatBinder(binder: Binder) -> string {
+        let kind = match binder {
+            GlobalBinder => "GlobalBinder"
+            NamespaceBinder => "NamespaceBinder"
+            ImportBinder => "ImportBinder"
+            TopLevelBinder => "TopLevelBinder"
+            TypeDeclarationBinder => "TypeDeclarationBinder"
+            MethodBinder => "MethodBinder"
+            TypeMemberBinder => "TypeMemberBinder"
+            MethodBodyBinder => "MethodBodyBinder"
+            BlockBinder => "BlockBinder"
+            LocalScopeBinder => "LocalScopeBinder"
+            FunctionBinder => "FunctionBinder"
+            _ => binder.GetType().Name
+        }
+
+        return match binder {
+            GlobalBinder or ImportBinder => kind
+            NamespaceBinder ns => {
+                let name = if ns.NamespaceSymbol.IsGlobalNamespace then "<global>" else ns.NamespaceSymbol.ToDisplayString()
+                kind + " (" + name + ")"
+            }
+            TopLevelBinder => kind + " (synthesized Main)"
+            TypeDeclarationBinder td => kind + " (" + (td.ContainingSymbol?.Name ?? "?") + ")"
+            MethodBinder method => kind + " (" + (method.GetMethodSymbol()?.Name ?? "?") + ")"
+            _ => FormatBinderFallback(kind, binder)
+        }
+    }
+
+    private static func FormatBinderFallback(kind: string, binder: Binder) -> string {
+        let text = binder.ToString()
+        if string.IsNullOrWhiteSpace(text) || text == binder.GetType().Name ||
+            text == binder.GetType().FullName || text == kind {
+            return kind
+        }
+
+        return kind + " (" + text + ")"
+    }
+
+    private func FormatBinderChain(binder: Binder) -> string {
+        let parts = List<string>()
+        var current: Binder? = binder
+        while let owner: Binder = current {
+            parts.Add("#${GetBinderId(owner)} ${FormatBinder(owner)}")
+            current = owner.ParentBinder
+        }
+
+        parts.Reverse()
+        return string.Join(" → ", parts)
+    }
+}

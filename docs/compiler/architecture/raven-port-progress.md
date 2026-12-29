@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port bound-tree rendering (2026-12-29)
+
+The Raven printer now renders source and synthesized roots, grouped and
+indexed children, symbols, locations and binder chains. Both implementations
+keep numbering, cycle detection and formatting options on one renderer per
+view. Parent binders receive IDs first. Property and collection formatting
+share scalar handling. The public color switch still reflects the last
+request, while a running renderer keeps its own selected color mode.
+
+On .NET 11 the previous C# printer, revised C# printer and hybrid using
+the Raven printer passed 14 printer cases and the same 26 adjacent tests.
+The two revised builds passed 7,724 parity tests. The Raven printer passed
+IL verification. A separate comparison across 225 source, option and
+view combinations found 44 lines where the original printer itself
+alternated among three syntax origins for a shared error. The remaining
+25,032 lines matched. Address error projection independently.
+The direct Raven document check passed without a compiler seed reference.
+
 ## Reuse imported namespace receiver lookups (2026-12-29)
 
 Two stack samples during whole-library binding showed import lookup

@@ -100,7 +100,27 @@ public sealed class BoundTreePrinterTests
         Assert.Equal(roots.Length, roots.Distinct().Count());
     }
 
-    private static string Print(BoundTreeView view, bool names = false, bool group = false, bool indices = false, string? source = null)
+    [Fact]
+    public void BinderChainAndColorsAreOptionalWithoutChangingSyntaxDetails()
+    {
+        const string source = "class Example { func First() -> int { return 11 } }";
+        var plain = Print(BoundTreeView.Original, source: source);
+        Assert.Contains("BinderChain: #0 GlobalBinder", plain);
+        Assert.Contains("MethodBinder (First)", plain);
+        Assert.Contains("NumericLiteralExpression [(1, 46) - (1, 48)]", plain);
+        Assert.Contains("Type=int, Value=11", plain);
+
+        var colored = Print(BoundTreeView.Original, source: source, colorize: true);
+        Assert.Contains("\u001b[", colored);
+        Assert.Equal(plain, System.Text.RegularExpressions.Regex.Replace(colored, @"\x1b\[\d+m", ""));
+
+        var withoutBinders = Print(BoundTreeView.Original, source: source, binders: false);
+        Assert.DoesNotContain("Binder", withoutBinders);
+        Assert.Contains("NumericLiteralExpression [(1, 46) - (1, 48)]", withoutBinders);
+    }
+
+    private static string Print(BoundTreeView view, bool names = false, bool group = false, bool indices = false,
+        string? source = null, bool colorize = false, bool binders = true)
     {
         var tree = SyntaxTree.ParseText(source ?? """
             class Example {
@@ -122,7 +142,7 @@ public sealed class BoundTreePrinterTests
         try
         {
             Console.SetOut(output);
-            model.PrintBoundTree(names, group, indices, view: view, colorize: false);
+            model.PrintBoundTree(names, group, indices, includeBinderInfo: binders, view: view, colorize: colorize);
         }
         finally
         {

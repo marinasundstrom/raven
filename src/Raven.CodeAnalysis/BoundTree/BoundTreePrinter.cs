@@ -1,8 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
-using System.Linq.Expressions;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Symbols;
@@ -13,20 +11,7 @@ namespace Raven.CodeAnalysis;
 
 public static class BoundTreePrinter
 {
-    private static readonly SymbolDisplayFormat BoundTreeDisplayFormat = SymbolDisplayFormat.MinimallyQualifiedFormat
-        .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters)
-        .WithLocalOptions(SymbolDisplayLocalOptions.IncludeBinding | SymbolDisplayLocalOptions.IncludeType | SymbolDisplayLocalOptions.IncludeConstantValue)
-        .WithParameterOptions(/* SymbolDisplayParameterOptions.IncludeBinding | */ SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeModifiers | SymbolDisplayParameterOptions.IncludeName)
-        .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameAndContainingTypes)
-        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeModifiers); // | SymbolDisplayMemberOptions.IncludeAccessibility)
-
     public static bool Colorize { get; set; } = true;
-
-    private static string MaybeColorize(string text, AnsiColor color)
-        => Colorize ? ColorizeText(text, color) : text;
-
-    private static string ColorizeText(string text, AnsiColor color)
-        => $"\u001b[{(int)color}m{text}\u001b[{(int)AnsiColor.Reset}m";
 
     public static void PrintBoundTree(
         this SemanticModel model,
@@ -41,80 +26,92 @@ public static class BoundTreePrinter
         bool colorize = true,
         BoundTreeView view = BoundTreeView.Original)
     {
-        if (model is null)
-            throw new ArgumentNullException(nameof(model));
-
+        ArgumentNullException.ThrowIfNull(model);
         Colorize = colorize;
 
-        if (view is BoundTreeView.Both)
+        void Print(BoundTreeView selected, string? heading)
         {
-            Console.WriteLine(MaybeColorize("=== Original Bound Tree ===", AnsiColor.BrightCyan));
-            PrintBoundTree(model, includeChildPropertyNames, groupChildCollections, displayCollectionIndices, onlyBlockRoots, includeErrorNodes, includeBinderInfo, includeBinderChainOnRoots, showBinderOnlyOnChange, colorize, BoundTreeView.Original);
-            Console.WriteLine();
-            Console.WriteLine(MaybeColorize("=== Lowered Bound Tree ===", AnsiColor.BrightCyan));
-            PrintBoundTree(model, includeChildPropertyNames, groupChildCollections, displayCollectionIndices, onlyBlockRoots, includeErrorNodes, includeBinderInfo, includeBinderChainOnRoots, showBinderOnlyOnChange, colorize, BoundTreeView.Lowered);
-            return;
+            var renderer = new BoundTreeRenderer(includeChildPropertyNames, groupChildCollections,
+                displayCollectionIndices, includeBinderInfo, showBinderOnlyOnChange, colorize);
+            renderer.Print(model, selected, heading, onlyBlockRoots, includeErrorNodes, includeBinderChainOnRoots);
         }
+
+        if (view == BoundTreeView.Both)
+        {
+            Print(BoundTreeView.Original, "=== Original Bound Tree ===");
+            Console.WriteLine();
+            Print(BoundTreeView.Lowered, "=== Lowered Bound Tree ===");
+        }
+        else
+            Print(view, null);
+    }
+}
+
+internal sealed class BoundTreeRenderer(bool names, bool groups, bool indices, bool binders, bool changesOnly, bool colorize)
+{
+    private static readonly SymbolDisplayFormat BoundTreeDisplayFormat = SymbolDisplayFormat.MinimallyQualifiedFormat
+        .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters)
+        .WithLocalOptions(SymbolDisplayLocalOptions.IncludeBinding | SymbolDisplayLocalOptions.IncludeType | SymbolDisplayLocalOptions.IncludeConstantValue)
+        .WithParameterOptions(SymbolDisplayParameterOptions.IncludeType | SymbolDisplayParameterOptions.IncludeModifiers | SymbolDisplayParameterOptions.IncludeName)
+        .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameAndContainingTypes)
+        .WithMemberOptions(SymbolDisplayMemberOptions.IncludeContainingType | SymbolDisplayMemberOptions.IncludeType | SymbolDisplayMemberOptions.IncludeParameters | SymbolDisplayMemberOptions.IncludeModifiers);
+
+    private readonly HashSet<BoundNode> _visited = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<SyntaxNode> _printed = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<Binder, int> _ids = new(ReferenceEqualityComparer.Instance);
+
+    private string Color(string text, AnsiColor color)
+        => colorize ? $"\u001b[{(int)color}m{text}\u001b[{(int)AnsiColor.Reset}m" : text;
+
+    private int GetBinderId(Binder binder)
+    {
+        if (_ids.TryGetValue(binder, out var existing))
+            return existing;
+
+        // Number parents first so IDs increase down the chain.
+        if (binder.ParentBinder is { } parent)
+            GetBinderId(parent);
+        var id = _ids.Count;
+        _ids.Add(binder, id);
+        return id;
+    }
+
+    internal void Print(SemanticModel model, BoundTreeView view, string? heading, bool onlyBlocks, bool errors, bool chains)
+    {
+        if (heading is not null)
+            Console.WriteLine(Color(heading, AnsiColor.BrightCyan));
 
         var cache = model.CollectBoundTreeNodes(view);
-        var nodeToSyntax = BoundTreeProjection.BuildNodeToSyntaxMap(cache);
+        var map = BoundTreeProjection.BuildNodeToSyntaxMap(cache);
         var roots = BoundTreeProjection.GetSyntacticRootNodes(cache);
-        if (cache.Count > 0)
-            BoundTreeRoots.PopulateMissingSyntaxMappings(model, roots, nodeToSyntax);
-
-        var visitedNodes = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
-        var visitedSyntaxes = new HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance);
-
-        // Binder id map and id generator
-        var binderIds = new Dictionary<Binder, int>(ReferenceEqualityComparer.Instance);
-        var nextBinderId = 0;
-
-        int getBinderId(Binder b)
-        {
-            if (binderIds.TryGetValue(b, out var existing))
-                return existing;
-
-            // Assign parents first so IDs increase down the chain.
-            if (b.ParentBinder is not null)
-                _ = getBinderId(b.ParentBinder);
-
-            var id = nextBinderId++;
-            binderIds.Add(b, id);
-            return id;
-        }
+        if (roots.Count > 0)
+            BoundTreeRoots.PopulateMissingSyntaxMappings(model, roots, map);
 
         var printedAny = false;
-
-        for (var i = 0; i < roots.Count; i++)
+        foreach (var root in roots)
         {
-            var root = roots[i];
-
-            // Skip error-only roots (usually artifacts of speculative binding / lookup noise)
-            if (!includeErrorNodes && BoundTreeRoots.IsErrorRoot(root))
+            if ((!errors && BoundTreeRoots.IsErrorRoot(root)) || (onlyBlocks && !BoundTreeRoots.IsBlockRoot(root)))
                 continue;
 
-            // We are only concerned with blocks: compilation-unit blocks and method-body blocks.
-            if (onlyBlockRoots && !BoundTreeRoots.IsBlockRoot(root))
+            map.TryGetValue(root, out var info);
+            if (info.Syntax is not null && _printed.Contains(info.Syntax))
                 continue;
-
-            // If this root corresponds to a syntax we've already printed somewhere
-            // in another tree, skip it.
-            if (nodeToSyntax.TryGetValue(root, out var syntax) &&
-                visitedSyntaxes.Contains(syntax.Syntax))
-            {
-                continue;
-            }
 
             if (printedAny)
                 Console.WriteLine();
             printedAny = true;
-
-            PrintRoot(root, nodeToSyntax, visitedNodes, visitedSyntaxes, binderIds, getBinderId, includeBinderInfo, includeBinderChainOnRoots);
-            PrintChildren(root, nodeToSyntax, string.Empty, includeChildPropertyNames, groupChildCollections, displayCollectionIndices, visitedNodes, visitedSyntaxes, binderIds, getBinderId, includeBinderInfo, showBinderOnlyOnChange, parentBinderId: null);
+            var first = _visited.Add(root);
+            var description = Describe(root, info.Syntax, binders ? info.Binder : null);
+            Console.WriteLine(first ? description : description + " [cycle]");
+            if (binders && chains && info.Binder is { } binder)
+                Console.WriteLine($"  {Color("BinderChain", AnsiColor.BrightGreen)}: {Color(FormatBinderChain(binder), AnsiColor.BrightBlack)}");
+            if (first && info.Syntax is not null)
+                _printed.Add(info.Syntax);
+            PrintChildren(Children(root), map, "", null);
         }
 
-        var synthesizedRoots = BoundTreeRoots.GetSynthesizedMethodRoots(model, view);
-        if (synthesizedRoots.Count == 0)
+        var synthesized = BoundTreeRoots.GetSynthesizedMethodRoots(model, view);
+        if (synthesized.Count == 0)
         {
             if (!printedAny)
                 Console.WriteLine("<no bound nodes>");
@@ -123,372 +120,157 @@ public static class BoundTreePrinter
 
         if (printedAny)
             Console.WriteLine();
-
-        Console.WriteLine(MaybeColorize("=== Synthesized Method Bodies ===", AnsiColor.BrightCyan));
-
-        var emptyNodeToSyntax = new Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)>(ReferenceEqualityComparer.Instance);
-        for (var i = 0; i < synthesizedRoots.Count; i++)
+        Console.WriteLine(Color("=== Synthesized Method Bodies ===", AnsiColor.BrightCyan));
+        for (var i = 0; i < synthesized.Count; i++)
         {
-            var (method, body) = synthesizedRoots[i];
             if (i > 0)
                 Console.WriteLine();
 
-            PrintSynthesizedRoot(method, body);
-            PrintChildren(body, emptyNodeToSyntax, string.Empty, includeChildPropertyNames, groupChildCollections, displayCollectionIndices, visitedNodes, visitedSyntaxes, binderIds, getBinderId, includeBinderInfo: false, showBinderOnlyOnChange, parentBinderId: null);
+            var (method, body) = synthesized[i];
+            var detail = Detail("SynthesizedMethod", method.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan);
+            Console.WriteLine($"{NodeName(body)} [{detail}]");
+            PrintChildren(Children(body), null, "", null);
         }
     }
 
-    private static void PrintRoot(
-        BoundNode node,
-        IReadOnlyDictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
-        HashSet<BoundNode> visitedNodes,
-        HashSet<SyntaxNode> visitedSyntaxes,
-        Dictionary<Binder, int> binderIds,
-        Func<Binder, int> getBinderId,
-        bool includeBinderInfo,
-        bool includeBinderChainOnRoots)
+    private List<BoundTreeChild> Children(BoundNode node)
+        => BoundTreeChildren.GetChildren(node, names, groups, indices);
+
+    private void PrintChildren(IReadOnlyList<BoundTreeChild> children,
+        Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)>? map, string indent, int? parentId)
     {
-        var alreadyVisitedNode = !visitedNodes.Add(node);
-
-        var description = Describe(node, nodeToSyntax, includeBinderInfo, getBinderId);
-        if (alreadyVisitedNode)
-            description += " [cycle]";
-
-        // Root prints without tree marker.
-        Console.WriteLine(description);
-
-        if (includeBinderInfo && includeBinderChainOnRoots && nodeToSyntax.TryGetValue(node, out var rootInfo))
-        {
-            var chain = FormatBinderChain(rootInfo.Binder, getBinderId);
-            if (!string.IsNullOrWhiteSpace(chain))
-                Console.WriteLine($"  {MaybeColorize("BinderChain", AnsiColor.BrightGreen)}: {MaybeColorize(chain, AnsiColor.BrightBlack)}");
-        }
-
-        if (alreadyVisitedNode)
-            return;
-
-        if (nodeToSyntax.TryGetValue(node, out var syntax))
-            visitedSyntaxes.Add(syntax.Syntax);
-    }
-
-    private static void PrintSynthesizedRoot(MethodSymbol method, BoundBlockStatement body)
-    {
-        var name = body.GetType().Name;
-        if (name.StartsWith("Bound", StringComparison.Ordinal))
-            name = name["Bound".Length..];
-
-        var coloredName = MaybeColorize(name, AnsiColor.Yellow);
-        var key = MaybeColorize("SynthesizedMethod", AnsiColor.BrightGreen);
-        var value = MaybeColorize(FormatSymbol(method), AnsiColor.Cyan);
-        Console.WriteLine($"{coloredName} [{key}={value}]");
-    }
-
-    private static void PrintChildren(
-        BoundNode node,
-        IReadOnlyDictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
-        string indent,
-        bool includeChildPropertyNames,
-        bool groupChildCollections,
-        bool displayCollectionIndices,
-        HashSet<BoundNode> visitedNodes,
-        HashSet<SyntaxNode> visitedSyntaxes,
-        Dictionary<Binder, int> binderIds,
-        Func<Binder, int> getBinderId,
-        bool includeBinderInfo,
-        bool showBinderOnlyOnChange,
-        int? parentBinderId)
-    {
-        var children = BoundTreeChildren.GetChildren(node, includeChildPropertyNames, groupChildCollections, displayCollectionIndices);
         for (var i = 0; i < children.Count; i++)
         {
-            PrintRecursive(
-                children[i],
-                nodeToSyntax,
-                indent,
-                i == children.Count - 1,
-                includeChildPropertyNames,
-                groupChildCollections,
-                displayCollectionIndices,
-                visitedNodes,
-                visitedSyntaxes,
-                binderIds,
-                getBinderId,
-                includeBinderInfo,
-                showBinderOnlyOnChange,
-                parentBinderId);
-        }
-    }
-
-    private static void PrintRecursive(
-        BoundTreeChild child,
-        IReadOnlyDictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
-        string indent,
-        bool isLast,
-        bool includeChildPropertyNames,
-        bool groupChildCollections,
-        bool displayCollectionIndices,
-        HashSet<BoundNode> visitedNodes,
-        HashSet<SyntaxNode> visitedSyntaxes,
-        Dictionary<Binder, int> binderIds,
-        Func<Binder, int> getBinderId,
-        bool includeBinderInfo,
-        bool showBinderOnlyOnChange,
-        int? parentBinderId)
-    {
-        var markerRaw = isLast ? "└── " : "├── ";
-        var marker = MaybeColorize(markerRaw, AnsiColor.BrightBlack);
-
-        // Group entry (for collection properties)
-        if (child.IsGroup)
-        {
-            var groupName = child.Name ?? "<group>";
-            var groupText = includeChildPropertyNames ? MaybeColorize(groupName, AnsiColor.BrightBlue) : groupName;
-            Console.WriteLine($"{indent}{marker}{groupText}");
-
-            if (child.Children is null || child.Children.Count == 0)
-                return;
-
-            for (var i = 0; i < child.Children.Count; i++)
+            var child = children[i];
+            var last = i == children.Count - 1;
+            var marker = Color(last ? "└── " : "├── ", AnsiColor.BrightBlack);
+            var nextId = parentId;
+            IReadOnlyList<BoundTreeChild>? nested;
+            if (child.Node is { } node)
             {
-                var childIndent = indent + (isLast ? "    " : "│   ");
-                PrintRecursive(
-                    child.Children[i],
-                    nodeToSyntax,
-                    childIndent,
-                    i == child.Children.Count - 1,
-                    includeChildPropertyNames,
-                    groupChildCollections,
-                    displayCollectionIndices,
-                    visitedNodes,
-                    visitedSyntaxes,
-                    binderIds,
-                    getBinderId,
-                    includeBinderInfo,
-                    showBinderOnlyOnChange,
-                    parentBinderId);
+                var first = _visited.Add(node);
+                SyntaxNode? syntax = null;
+                Binder? binder = null;
+                if (map is not null && map.TryGetValue(node, out var info))
+                {
+                    syntax = info.Syntax;
+                    if (binders)
+                        binder = info.Binder;
+                }
+
+                nextId = binder is null ? null : GetBinderId(binder);
+                var description = Describe(node, syntax, changesOnly && parentId == nextId ? null : binder);
+                if (child.Name is { Length: > 0 } name && (names || (indices && name.StartsWith("[", StringComparison.Ordinal))))
+                    description = Color(name, names ? AnsiColor.BrightGreen : AnsiColor.BrightBlack) + ": " + description;
+                if (!first)
+                    description += " [cycle]";
+                Console.WriteLine(indent + marker + description);
+                if (!first)
+                    continue;
+                if (syntax is not null)
+                    _printed.Add(syntax);
+                nested = Children(node);
+            }
+            else
+            {
+                var group = child.Name ?? "<group>";
+                Console.WriteLine(indent + marker + (names ? Color(group, AnsiColor.BrightBlue) : group));
+                nested = child.Children;
             }
 
-            return;
-        }
-
-        var node = child.Node!;
-        var alreadyVisitedNode = !visitedNodes.Add(node);
-
-        int? currentBinderId = null;
-        if (includeBinderInfo && nodeToSyntax.TryGetValue(node, out var infoForBinder))
-            currentBinderId = getBinderId(infoForBinder.Binder);
-
-        var printBinder = includeBinderInfo && (!showBinderOnlyOnChange || parentBinderId is null || currentBinderId != parentBinderId);
-        var description = Describe(node, nodeToSyntax, includeBinderInfo: printBinder, getBinderId);
-        var hasName = !string.IsNullOrEmpty(child.Name);
-        var isIndexName = hasName && child.Name!.StartsWith("[", StringComparison.Ordinal);
-        if ((includeChildPropertyNames && hasName) || (displayCollectionIndices && isIndexName))
-        {
-            var nameColor = includeChildPropertyNames ? AnsiColor.BrightGreen : AnsiColor.BrightBlack;
-            description = $"{MaybeColorize(child.Name!, nameColor)}: {description}";
-        }
-        if (alreadyVisitedNode)
-            description += " [cycle]";
-
-        Console.WriteLine($"{indent}{marker}{description}");
-
-        if (alreadyVisitedNode)
-            return;
-
-        // Mark this node's syntax as visited (if any)
-        if (nodeToSyntax.TryGetValue(node, out var syntax))
-            visitedSyntaxes.Add(syntax.Syntax);
-
-        var children = BoundTreeChildren.GetChildren(node, includeChildPropertyNames, groupChildCollections, displayCollectionIndices);
-        for (var i = 0; i < children.Count; i++)
-        {
-            var childIndent = indent + (isLast ? "    " : "│   ");
-            PrintRecursive(
-                children[i],
-                nodeToSyntax,
-                childIndent,
-                i == children.Count - 1,
-                includeChildPropertyNames,
-                groupChildCollections,
-                displayCollectionIndices,
-                visitedNodes,
-                visitedSyntaxes,
-                binderIds,
-                getBinderId,
-                includeBinderInfo,
-                showBinderOnlyOnChange,
-                currentBinderId);
+            if (nested is { Count: > 0 })
+                PrintChildren(nested, map, indent + (last ? "    " : "│   "), nextId);
         }
     }
 
-    private static string Describe(
-        BoundNode node,
-        IReadOnlyDictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> nodeToSyntax,
-        bool includeBinderInfo,
-        Func<Binder, int> getBinderId)
+    private string NodeName(BoundNode node)
     {
         var name = node.GetType().Name;
-        if (name.StartsWith("Bound", StringComparison.Ordinal))
-            name = name["Bound".Length..];
+        return Color(name.StartsWith("Bound", StringComparison.Ordinal) ? name[5..] : name, AnsiColor.Yellow);
+    }
 
-        var coloredName = MaybeColorize(name, AnsiColor.Yellow);
+    private string Detail(string name, string text, AnsiColor color)
+        => Color(name, AnsiColor.BrightGreen) + "=" + Color(text, color);
 
+    private string Describe(BoundNode node, SyntaxNode? syntax, Binder? binder)
+    {
         var details = new List<string>();
-
-        static string K(string key, string value, Func<string, string> k, Func<string, string> v)
-            => $"{k(key)}={v(value)}";
-
-        if (nodeToSyntax.TryGetValue(node, out var info))
-        {
-            var kindStr = info.Syntax.Kind.ToString();
-            kindStr = $"{kindStr} [{RenderSourceSpan(info)}]";
-            details.Add(K("Syntax", kindStr, s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.BrightBlue)));
-
-            if (includeBinderInfo)
-            {
-                var id = getBinderId(info.Binder);
-                details.Add(K("Binder", $"#{id} {FormatBinder(info.Binder)}", s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.BrightBlack)));
-            }
-        }
+        if (syntax is not null)
+            details.Add(Detail("Syntax", $"{syntax.Kind} [{RenderSourceSpan(syntax)}]", AnsiColor.BrightBlue));
+        if (binder is not null)
+            details.Add(Detail("Binder", $"#{GetBinderId(binder)} {FormatBinder(binder)}", AnsiColor.BrightBlack));
 
         switch (node)
         {
             case BoundExpression expression:
                 if (expression.Type is { } type)
-                    details.Add(K("Type", FormatType(type), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Magenta)));
-                if (expression.Symbol is { } exprSymbol)
-                    details.Add(K("Symbol", FormatSymbol(exprSymbol), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Cyan)));
+                    details.Add(Detail("Type", type.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Magenta));
+                if (expression.Symbol is { } symbol)
+                    details.Add(Detail("Symbol", symbol.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan));
                 if (expression.Reason != BoundExpressionReason.None)
-                    details.Add(K("Reason", expression.Reason.ToString(), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.BrightBlue)));
+                    details.Add(Detail("Reason", expression.Reason.ToString(), AnsiColor.BrightBlue));
                 break;
-            case BoundStatement statement:
-                if (statement.Symbol is { } stmtSymbol)
-                    details.Add(K("Symbol", FormatSymbol(stmtSymbol), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Cyan)));
+            case BoundStatement { Symbol: { } statementSymbol }:
+                details.Add(Detail("Symbol", statementSymbol.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan));
                 break;
         }
 
         foreach (var property in node.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
-            if (property.GetIndexParameters().Length > 0)
+            if (property.GetIndexParameters().Length != 0 || BoundTreeChildren.ShouldSkipProperty(property.Name))
+                continue;
+            var declared = property.PropertyType;
+            if (typeof(BoundNode).IsAssignableFrom(declared) || property.GetValue(node) is not { } value)
                 continue;
 
-            if (BoundTreeChildren.ShouldSkipProperty(property.Name))
-                continue;
-
-            var propertyType = property.PropertyType;
-
-            if (typeof(BoundNode).IsAssignableFrom(propertyType))
-                continue;
-
-            if (typeof(IEnumerable).IsAssignableFrom(propertyType) && propertyType != typeof(string))
-            {
-                var enumerableValue = property.GetValue(node);
-                if (enumerableValue is null || BoundTreeChildren.IsDefaultImmutableArray(enumerableValue))
-                    continue;
-
-
-                var items = new List<string>();
-                var containsBoundNodes = false;
-
-                foreach (var item in (IEnumerable)enumerableValue)
-                {
-                    if (item is null)
-                        continue;
-
-                    if (item is BoundNode)
-                    {
-                        containsBoundNodes = true;
-                        break;
-                    }
-
-                    if (item is Symbol symbolItem)
-                        items.Add(MaybeColorize(FormatSymbol(symbolItem), AnsiColor.Cyan));
-                    else if (item is TypeSymbol typeItem)
-                        items.Add(MaybeColorize(FormatType(typeItem), AnsiColor.Magenta));
-                    else if (item is string stringItem)
-                        items.Add(MaybeColorize("\"" + stringItem + "\"", AnsiColor.BrightRed));
-                    else if (item is bool boolItem)
-                        items.Add(MaybeColorize(boolItem ? "true" : "false", AnsiColor.BrightBlue));
-                    else if (item is Enum enumItem)
-                        items.Add(MaybeColorize(enumItem.ToString(), AnsiColor.BrightBlue));
-                    else if (item.GetType().IsPrimitive)
-                        items.Add(MaybeColorize(item.ToString()!, AnsiColor.Red));
-                    else
-                    {
-                        containsBoundNodes = true;
-                        break;
-                    }
-                }
-
-                if (!containsBoundNodes && items.Count > 0)
-                    details.Add($"{MaybeColorize(property.Name, AnsiColor.BrightGreen)}=[{string.Join(", ", items)}]");
-
-                continue;
-            }
-
-            var value = property.GetValue(node);
-            if (value is null)
-                continue;
-
-            if (value is Symbol symbolValue)
-            {
-                details.Add(K(property.Name, FormatSymbol(symbolValue), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Cyan)));
-                continue;
-            }
-
-            if (value is TypeSymbol typeValue)
-            {
-                details.Add(K(property.Name, FormatType(typeValue), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Magenta)));
-                continue;
-            }
-
-            if (value is string stringValue)
-            {
-                details.Add(K(property.Name, "\"" + stringValue + "\"", s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.BrightRed)));
-                continue;
-            }
-
-            if (value is bool boolValue)
-            {
-                details.Add(K(property.Name, boolValue ? "true" : "false", s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.BrightBlue)));
-                continue;
-            }
-
-            if (value is Enum enumValue)
-            {
-                details.Add(K(property.Name, enumValue.ToString(), s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.BrightBlue)));
-                continue;
-            }
-
-            if (propertyType.IsPrimitive)
-            {
-                details.Add(K(property.Name, value.ToString()!, s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Red)));
-                continue;
-            }
-
-            if (propertyType == typeof(object))
-            {
-                details.Add(K(property.Name, value.ToString()!, s => MaybeColorize(s, AnsiColor.BrightGreen), s => MaybeColorize(s, AnsiColor.Black)));
-            }
+            var text = declared != typeof(string) && typeof(IEnumerable).IsAssignableFrom(declared)
+                ? FormatCollection((IEnumerable)value)
+                : FormatValue(value, declared);
+            if (text is not null)
+                details.Add(Color(property.Name, AnsiColor.BrightGreen) + "=" + text);
         }
 
-        return details.Count > 0 ? $"{coloredName} [{string.Join(", ", details)}]" : coloredName;
+        var name = NodeName(node);
+        return details.Count > 0 ? $"{name} [{string.Join(", ", details)}]" : name;
     }
 
-    private static string RenderSourceSpan((SyntaxNode Syntax, Binder Binder) info)
+    private string? FormatCollection(IEnumerable values)
     {
-        // Format like: (1, 2) - (1, 3)
-        // Note: Line/character positions are 0-based in Roslyn-style APIs; print as 1-based.
-        var location = info.Syntax?.GetLocation();
+        if (BoundTreeChildren.IsDefaultImmutableArray(values))
+            return null;
 
+        var items = new List<string>();
+        foreach (var item in values)
+        {
+            if (item is null)
+                continue;
+            if (item is BoundNode || FormatValue(item, null) is not { } text)
+                return null;
+            items.Add(text);
+        }
+        return items.Count == 0 ? null : "[" + string.Join(", ", items) + "]";
+    }
+
+    private string? FormatValue(object value, Type? declared) => value switch
+    {
+        Symbol symbol => Color(symbol.ToDisplayString(BoundTreeDisplayFormat), AnsiColor.Cyan),
+        string text => Color("\"" + text + "\"", AnsiColor.BrightRed),
+        bool flag => Color(flag ? "true" : "false", AnsiColor.BrightBlue),
+        Enum member => Color(member.ToString(), AnsiColor.BrightBlue),
+        _ when (declared ?? value.GetType()).IsPrimitive => Color(value.ToString()!, AnsiColor.Red),
+        _ when declared == typeof(object) => Color(value.ToString()!, AnsiColor.Black),
+        _ => null
+    };
+
+    private static string RenderSourceSpan(SyntaxNode syntax)
+    {
+        var location = syntax.GetLocation();
         if (location is null || (!location.IsInSource && !location.IsInMetadata))
             return "(<Detached node>)";
 
         var span = location.GetLineSpan();
-
         var start = span.StartLinePosition;
         var end = span.EndLinePosition;
-
         return $"({start.Line + 1}, {start.Character + 1}) - ({end.Line + 1}, {end.Character + 1})";
     }
 
@@ -553,28 +335,17 @@ public static class BoundTreePrinter
         return kind + " (" + text + ")";
     }
 
-    private static string FormatBinderChain(Binder binder, Func<Binder, int> getBinderId)
+    private string FormatBinderChain(Binder binder)
     {
         var parts = new List<string>();
         for (var current = binder; current is not null; current = current.ParentBinder)
         {
-            var id = getBinderId(current);
+            var id = GetBinderId(current);
             parts.Add($"#{id} {FormatBinder(current)}");
         }
 
         // We collected leaf->root; reverse to show root->leaf.
         parts.Reverse();
         return string.Join(" → ", parts);
-    }
-
-
-    private static string FormatType(TypeSymbol type)
-    {
-        return type.ToDisplayString(BoundTreeDisplayFormat);
-    }
-
-    private static string FormatSymbol(Symbol symbol)
-    {
-        return symbol.ToDisplayString(BoundTreeDisplayFormat);
     }
 }
