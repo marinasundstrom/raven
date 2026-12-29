@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Workspace syntax diagnostics now use the authored document, including
+  local macro files, without compiling the project. Canceled document
+  diagnostic requests stop before resolving project references.
+
 - Detached document semantic queries now respect assembly names, project
   options and references. Removed documents return no model or expanded root.
   Pre-canceled queries stop before compilation.

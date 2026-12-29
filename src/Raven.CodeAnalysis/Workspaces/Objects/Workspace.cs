@@ -819,6 +819,15 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
+        var (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken);
+        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
+        return compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken);
+    }
+
+    private (Project Project, SyntaxTree Tree) GetDiagnosticInput(
+        ProjectId projectId, DocumentId documentId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var solution = CurrentSolution;
         var project = solution.GetProject(projectId)
             ?? throw new ArgumentException("Project not found", nameof(projectId));
@@ -829,8 +838,7 @@ public class Workspace
         var syntaxTree = document.SyntaxTree
             ?? throw new InvalidOperationException("Document does not have a syntax tree.");
 
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
-        return compilation.GetDocumentDiagnostics(syntaxTree, analyzerOptions, cancellationToken);
+        return (project, syntaxTree);
     }
 
     public ImmutableArray<Diagnostic> GetDocumentDiagnosticsWithAnalyzers(
@@ -1170,18 +1178,9 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
-        var solution = CurrentSolution;
-        var project = solution.GetProject(projectId)
-            ?? throw new ArgumentException("Project not found", nameof(projectId));
-
-        var document = project.GetDocument(documentId)
-            ?? throw new ArgumentException("Document not found", nameof(documentId));
-
-        var syntaxTree = document.SyntaxTree
-            ?? throw new InvalidOperationException("Document does not have a syntax tree.");
-
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
-        return compilation.GetSyntaxDiagnostics(syntaxTree, analyzerOptions, cancellationToken);
+        var (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken);
+        // Parse diagnostics belong to the authored tree, before local macro partitioning.
+        return DiagnosticPolicy.CollectSyntax(tree, project.CompilationOptions, analyzerOptions, cancellationToken);
     }
 
     /// <summary>

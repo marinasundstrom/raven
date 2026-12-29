@@ -41,3 +41,16 @@ again before acquiring the model.
 For mixed local macro files, the default model uses the consumer projection.
 Pass an authored position to select the model for a macro declaration. Use
 nodes from the resulting model's syntax tree for symbol queries.
+
+## Document diagnostics
+
+`Workspace.GetDocumentSyntaxDiagnostics` reads parse errors from the selected
+document's authored syntax tree. It applies the project's severity and suppression
+policy without building dependencies, running generators or partitioning local
+macros. A circular project reference therefore does not block syntax feedback.
+The public compilation-level syntax query still requires a tree owned by that
+compilation.
+
+`Workspace.GetDocumentDiagnostics` uses the project's analysis compilation to
+include semantic diagnostics. Both workspace entry points check cancellation
+before resolving the document or traversing dependencies.

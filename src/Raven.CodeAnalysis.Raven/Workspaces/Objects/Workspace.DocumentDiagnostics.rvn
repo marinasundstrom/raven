@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Workspace {
+    func GetDocumentDiagnostics(projectId: ProjectId, documentId: DocumentId,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        let (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken)
+        let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+        return compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken)
+    }
+
+    private func GetDiagnosticInput(projectId: ProjectId, documentId: DocumentId,
+        cancellationToken: CancellationToken) -> (Project: Project, Tree: SyntaxTree) {
+        cancellationToken.ThrowIfCancellationRequested()
+        let project: Project = CurrentSolution.GetProject(projectId) else {
+            throw ArgumentException("Project not found", nameof(projectId))
+        }
+        let document: Document = project.GetDocument(documentId) else {
+            throw ArgumentException("Document not found", nameof(documentId))
+        }
+        let tree: SyntaxTree = document.SyntaxTree else {
+            throw InvalidOperationException("Document does not have a syntax tree.")
+        }
+        return (project, tree)
+    }
+
+    func GetDocumentSyntaxDiagnostics(projectId: ProjectId, documentId: DocumentId,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        let (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken)
+        // Parse diagnostics belong to the authored tree, before local macro partitioning.
+        return DiagnosticPolicy.CollectSyntax(tree, project.CompilationOptions, analyzerOptions, cancellationToken)
+    }
+}

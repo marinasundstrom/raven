@@ -20,6 +20,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port workspace document diagnostics (2026-12-29)
+
+Shared diagnostic policy now applies severity, suppression and ordering to the
+authored syntax tree without constructing a project compilation. Semantic
+requests use the analysis cache. Both entry points check cancellation first.
+Three local macro cases and two canceled requests failed against the original
+C# implementation. See [workspace snapshots](../workspace-snapshots.md).
+
+On .NET 11 the 45-input workspace component passed ILVerify and all seven
+focused cases matched C#. The broader run matched 8,329 shared cases with 64
+additional Raven checks. All 138 adjacent C# cases passed before and after.
+The self-built library from 0b8c9fe37 bound the changed policy, compilation
+and workspace diagnostic files plus document semantic queries against 2,962
+project sources with zero diagnostics. The component executed the new policy
+and workspace code against the previous library. The updated Compilation
+delegation awaits a whole-library self-build.
+
 ## Port document semantic models and expanded roots (2026-12-29)
 
 Both implementations resolve the current document once, reuse project

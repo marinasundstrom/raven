@@ -216,60 +216,12 @@ public partial class Compilation : CompilationDiagnosticServices
         if (!SyntaxTrees.Contains(syntaxTree))
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
 
-        cancellationToken.ThrowIfCancellationRequested();
-
-        List<Diagnostic>? diagnostics = null;
-        var reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false;
-        foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (ApplyCompilationOptions(diagnostic, reportSuppressed, cancellationToken) is { } mapped)
-                (diagnostics ??= []).Add(mapped);
-        }
-
-        return diagnostics is null
-            ? []
-            : diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+        return DiagnosticPolicy.CollectSyntax(syntaxTree, Options, analyzerOptions, cancellationToken, _sourceDiagnosticSuppressionMaps);
     }
 
     internal Diagnostic? ApplyCompilationOptions(
         Diagnostic diagnostic,
         bool reportSuppressedDiagnostics = false,
         CancellationToken cancellationToken = default)
-    {
-        if (!Options.EnableSuggestions &&
-            diagnostic.Properties.ContainsKey(Diagnostics.SuggestionsDiagnosticProperties.OriginalCodeKey) &&
-            diagnostic.Properties.ContainsKey(Diagnostics.SuggestionsDiagnosticProperties.RewrittenCodeKey))
-        {
-            return null;
-        }
-
-        var options = Options.SpecificDiagnosticOptions;
-        if (!options.TryGetValue(diagnostic.Id, out var report))
-            options.TryGetValue("*", out report);
-
-        if (report == ReportDiagnostic.Suppress ||
-            (report == ReportDiagnostic.Default && !diagnostic.Descriptor.IsEnabledByDefault))
-            return reportSuppressedDiagnostics ? diagnostic.WithSuppression(true) : null;
-
-        var severity = report switch
-        {
-            ReportDiagnostic.Error => DiagnosticSeverity.Error,
-            ReportDiagnostic.Warn => DiagnosticSeverity.Warning,
-            ReportDiagnostic.Info => DiagnosticSeverity.Info,
-            ReportDiagnostic.Hidden => DiagnosticSeverity.Hidden,
-            _ => diagnostic.Severity
-        };
-        var mapped = severity == diagnostic.Severity ? diagnostic : diagnostic.WithSeverity(severity);
-
-        // Source pragmas cannot suppress errors. Avoid scanning trivia for them.
-        if (severity != DiagnosticSeverity.Error && mapped.Location.SourceTree is { } sourceTree)
-        {
-            var map = _sourceDiagnosticSuppressionMaps.GetOrAdd(sourceTree, static tree => SourceDiagnosticSuppressionMap.Create(tree));
-            if (map.IsSuppressed(mapped))
-                return reportSuppressedDiagnostics ? mapped.WithSuppression(true) : null;
-        }
-
-        return mapped;
-    }
+        => DiagnosticPolicy.Apply(diagnostic, Options, reportSuppressedDiagnostics, _sourceDiagnosticSuppressionMaps);
 }
