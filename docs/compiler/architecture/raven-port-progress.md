@@ -22,6 +22,26 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Verify the Raven self-rebuild at 6e8be086a (2026-12-30)
+
+The C#-seeded Raven library rebuilt all 3,034 frozen Raven sources with
+194 references on .NET 11 in 53 minutes 24 seconds. The bootstrap host
+loaded no C# compiler library. Both builds used portable async and the
+same source digests. Both assemblies were 7,800,832 bytes. Only the COFF
+timestamp and module version ID differed. Clearing those fields in memory
+gave identical bytes and SHA-256
+`984619ebecadf6d44aaccd46622c0561ac5532f6d512a1affdbdd76b6a0446a5`.
+This comparison applies to the matching build options in this run.
+
+Both generations passed the same 9,180 cases by name and multiplicity,
+including 9,116 shared with the C# project and 64 differential or ownership
+checks. A further 686 cases matched in a separate host without the C#
+library. ILVerify reported the same three unverifiable stack allocations
+across 39,712 methods in both builds, in AttributeUsageHelper.FormatTargetName,
+DecimalConstantMetadata.Attribute and LiteralEmission.EmitDecimal. This
+snapshot predates the latest macro contract and printer changes. Native
+neoCLR execution was outside this run.
+
 ## Match literal details in the bound-tree printer (2026-12-30)
 
 Linked original completion, generator, diagnostic, location and printer
