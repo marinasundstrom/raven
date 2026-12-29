@@ -110,6 +110,15 @@ internal static class IdentifierBinding
                 if (!host.CheckMember(symbol, location))
                     return new BoundErrorExpression(host.ErrorType, reason: BoundExpressionReason.Inaccessible);
                 host.UseMember(symbol, location);
+                if (symbol is PropertySymbol { IsExtensionProperty: true } extension)
+                {
+                    if (InstanceReceiverBinding.Self(scope) is { } receiver)
+                        return new BoundMemberAccessExpression(receiver, extension);
+
+                    scope.Diagnostics.ReportSelfNotAvailableInStaticContext(location);
+                    return Failure(host, syntax);
+                }
+
                 return symbol switch
                 {
                     FieldSymbol field => new BoundFieldAccess(field),

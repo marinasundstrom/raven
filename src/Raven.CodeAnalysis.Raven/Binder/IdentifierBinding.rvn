@@ -135,6 +135,13 @@ internal static class IdentifierBinding {
                     return BoundFieldAccess(storage)
                 }
                 if let property: PropertySymbol = candidate {
+                    if property.IsExtensionProperty {
+                        let receiver: BoundExpression = InstanceReceiverBinding.Self(scope) else {
+                            scope.Diagnostics.ReportSelfNotAvailableInStaticContext(location)
+                            return Failure(host, syntax)
+                        }
+                        return BoundMemberAccessExpression(receiver, property)
+                    }
                     if let backing: FieldSymbol = MemberWriteAccess.FieldOnly(property) {
                         return BoundFieldAccess(backing)
                     }

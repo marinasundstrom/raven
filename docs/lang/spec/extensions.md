@@ -89,7 +89,12 @@ type. Members may be function declarations, computed properties, or instance ind
 synthesizes a `self` parameter whose type matches the receiver and passes it as
 the first argument whenever the member is invoked. The `self` parameter behaves
 like a `val` binding: it cannot be reassigned but may be used to access members
-or forwarded to other calls. Extension members default to `public`
+or forwarded to other calls. When an unqualified name resolves to an instance
+property of the same extension, the property receives the current `self`.
+For example, an instance getter can read its sibling as `Size` or `self.Size`.
+A static member has no implicit receiver for that read.
+
+Extension members default to `public`
 accessibility and may be marked `internal` to restrict their visibility.
 The compiler reports `RAV0332` for `private`, `protected` or `fileprivate`
 on an extension member. To limit an extension to one file, put `fileprivate`

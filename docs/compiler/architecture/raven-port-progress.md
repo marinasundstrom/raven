@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind implicit extension property receivers (2026-12-29)
+
+Both binders now supply the same receiver as explicit `self` when an
+unqualified name resolves to an instance extension property. A static context
+reports the existing self diagnostic. Previously an unqualified read could
+reach emission without a receiver. This resolves the probe recorded below.
+
+The 59-case baseline grew to 62 cases. The unqualified read and static
+diagnostic failed before the fix while explicit access worked. All 62 passed
+by name on .NET 11 with C# and with the IL-verified Raven binding method
+linked into the Raven host. Recompiling the original unqualified symbol
+properties also passed ILVerify. The adjacent C# extension suite plus focused
+tests passed 165 cases. Native neoCLR execution remains untested.
+
 ## Port extension membership queries (2026-12-29)
 
 Raven now exposes the method, property and named-type extension queries

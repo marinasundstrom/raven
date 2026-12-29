@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unqualified reads of sibling instance properties inside extensions.
+  A missing receiver in a static member now produces a diagnostic during binding.
+
 - Fixed C# discovery of Raven instance extension properties on .NET. Raven
   emits `ExtensionMarkerAttribute` and still reads older Raven markers.
 
