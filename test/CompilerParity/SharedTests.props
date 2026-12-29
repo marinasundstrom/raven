@@ -836,6 +836,16 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MethodClauseMacroTests.cs" Link="Macros/MethodClauseMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MinimalDslMacroToolingAcceptanceTests.cs" Link="Macros/MinimalDslMacroToolingAcceptanceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/StronglyTypedExpressionMacroTests.cs" Link="Macros/StronglyTypedExpressionMacroTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CompileMacroCodeGenTests.cs" Link="CodeGen/CompileMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmbedFileContentMacroTests.cs" Link="CodeGen/EmbedFileContentMacroTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ErrorMacroCodeGenTests.cs" Link="CodeGen/ErrorMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/FreestandingMacroCodeGenTests.cs" Link="CodeGen/FreestandingMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/JsonMacroCodeGenTests.cs" Link="CodeGen/JsonMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/QueryMacroCodeGenTests.cs" Link="CodeGen/QueryMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/QuoteMacroCodeGenTests.cs" Link="CodeGen/QuoteMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Sha256DigestMacroTests.cs" Link="CodeGen/Sha256DigestMacroTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/StopwatchMacroCodeGenTests.cs" Link="CodeGen/StopwatchMacroCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/XmlMacroCodeGenTests.cs" Link="CodeGen/XmlMacroCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroDeclarationContractTests.cs" Link="Macros/MacroDeclarationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroSignatureContractTests.cs" Link="Macros/MacroSignatureContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroReuseContractTests.cs" Link="Macros/LocalMacroReuseContractTests.cs" />

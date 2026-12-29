@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Exercise standard macro code generation on .NET (2026-12-30)
+
+Linked ten original C# suites for compilation, embedded files, error
+contracts, freestanding expansion, JSON, queries, quotation, digests,
+timing and XML. All 81 cases matched by name in the original suite,
+C# parity and the standalone Raven library from 6e8be086a on .NET 11.
+Each host used its own standard macro plugin.
+
 ## Share macro partition and semantic tests (2026-12-30)
 
 Linked the remaining 14 macro test files. The guard DSL uses the same
