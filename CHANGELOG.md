@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Adding an inferred return type to a nested function now annotates the
+  function identified by the diagnostic and leaves its enclosing method alone.
+
 - Removing an unused property preserves comments and line endings around
   the declaration, including when it is the only member of a type.
 

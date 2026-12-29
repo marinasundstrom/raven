@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port inferred return type edits (2026-12-29)
+
+Two new C# tests showed that a local function returning an integer
+could put an integer annotation on its enclosing method returning a
+Boolean. Both implementations now use the reported identifier's direct
+parent to find the parameter list. This removes two ancestor searches
+and the boxed adapter. The fix skips existing annotations and missing
+closing parentheses.
+
+On .NET 11 the C# and Raven component runs passed the same 31 cases.
+All 37 existing adjacent C# cases and the five new tests passed.
+IL verification passed for the 82-source Raven component against
+the previous self-build.
+
 ## Port unused property removal (2026-12-29)
 
 The old fix removed comments or their preceding line break in three

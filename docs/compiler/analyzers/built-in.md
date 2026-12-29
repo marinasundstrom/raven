@@ -46,6 +46,10 @@ only the name. The `OrError` action preserves existing arguments and adds
 a placeholder factory, reusing a trailing comma when present. Replace
 the placeholder with the error appropriate for the caller.
 
+The inferred return type fix (`RAV9001`) uses the declaration identifier
+reported by the analyzer. A suggestion on a nested function applies only
+to that function, even if its enclosing method also lacks a return type.
+
 For string concatenations, `RAV9021` highlights the outermost chain that
 needs interpolation. In `text += "Hello " + name` the suggestion applies
 to `"Hello " + name` alone. `RAV9022` marks the individual `+` between two
