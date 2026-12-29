@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port extension membership queries (2026-12-29)
+
+Raven now exposes the method, property and named-type extension queries
+through receiver-specific containers. The predicates reuse the existing
+classification and type facts. The interface member `IsExtensionProperty`
+continues to take precedence over the same-named extension in ordinary access.
+
+The .NET 11 baseline had 33 cases. All 39 shared receiver tests passed by
+name in C# and with the IL-verified Raven extension component. The new cases
+distinguish method receiver resolution from type-level extension metadata.
+The direct translation uses `self.ExtensionMemberKind` as C# uses its explicit
+receiver. A separate probe using the unqualified property exposed a missing
+receiver during emission. Track this independently of the API translation.
+
 ## Restore by-reference extension properties for C# consumers (2026-12-29)
 
 The Raven port exposes `RefKind.IsByRef` and `ParameterSymbol.IsByRefParameter`

@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis
+
+public extension MethodSymbolExtensions for MethodSymbol {
+    val ExtensionMemberKind: ExtensionMemberKind => SymbolExtensions.GetExtensionMemberKind(self)
+
+    val IsInstanceExtensionMember: bool => self.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance
+
+    val IsStaticExtensionMember: bool => self.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Static
+}
+
+public extension PropertySymbolExtensions for PropertySymbol {
+    val ExtensionMemberKind: ExtensionMemberKind => SymbolExtensions.GetExtensionMemberKind(self)
+
+    val IsExtensionProperty: bool => self.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance
+
+    val IsInstanceExtensionMember: bool => self.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance
+
+    val IsStaticExtensionMember: bool => self.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Static
+}
+
+public extension NamedTypeSymbolExtensions for NamedTypeSymbol {
+    val HasStaticExtensionMembers: bool => ExtensionMemberFacts.HasStaticExtensionMembers(self)
+}

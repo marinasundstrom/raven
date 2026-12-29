@@ -15,6 +15,37 @@ public sealed class ExtensionReceiverContractTests
     internal interface LazyMethod : MethodSymbol, IMethodParameterInfo { }
 
     [Theory]
+    [InlineData(ExtensionMemberKind.None)]
+    [InlineData(ExtensionMemberKind.Static)]
+    [InlineData(ExtensionMemberKind.Instance)]
+    public void PublicPropertiesClassifyMethodsAndProperties(ExtensionMemberKind expected)
+    {
+        var receiver = expected == ExtensionMemberKind.None ? null : Type("Receiver");
+        var owner = Provider(receiver);
+        var method = Method(owner, receiver: expected == ExtensionMemberKind.Instance ? receiver : null);
+        var property = Property(owner, method);
+
+        Assert.Equal(expected, method.ExtensionMemberKind);
+        Assert.Equal(expected, property.ExtensionMemberKind);
+        Assert.Equal(expected == ExtensionMemberKind.Instance, method.IsInstanceExtensionMember);
+        Assert.Equal(expected == ExtensionMemberKind.Instance, property.IsInstanceExtensionMember);
+        Assert.Equal(expected == ExtensionMemberKind.Static, method.IsStaticExtensionMember);
+        Assert.Equal(expected == ExtensionMemberKind.Static, property.IsStaticExtensionMember);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void PublicTypePropertyRecognizesContainerAndMemberReceivers(bool container, bool members)
+    {
+        var owner = Make<ProviderType>(SymbolKind.Type, "Owner", TypeKind.Class);
+        Set(owner, "get_ExtensionReceiverType", container ? Type("Receiver") : null);
+        Set(owner, "get_HasMemberLevelExtensions", members);
+        Assert.Equal(container || members, owner.HasStaticExtensionMembers);
+    }
+
+    [Theory]
     [InlineData(MethodKind.Ordinary, true)]
     [InlineData(MethodKind.Conversion, false)]
     [InlineData(MethodKind.UserDefinedOperator, false)]
