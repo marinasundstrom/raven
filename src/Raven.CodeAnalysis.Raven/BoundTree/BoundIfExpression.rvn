@@ -17,14 +17,21 @@ internal partial class BoundIfExpression : BoundExpression {
     val ElseBranch: BoundExpression? { get; }
 
     private static func Handle(thenBranch: BoundExpression, elseBranch: BoundExpression?) -> TypeSymbol {
-        let thenType = thenBranch.Type
-        let elseType = elseBranch?.Type
-        if thenType is null {
-            return elseType ?? throw InvalidOperationException("If expression must have a type.")
+        let thenType: TypeSymbol = thenBranch.Type else {
+            return elseBranch?.Type ?? throw InvalidOperationException("If expression must have a type.")
         }
-        if elseType is null || SymbolEqualityComparer.Default.Equals(elseType, thenType) {
-            return thenType!
+        let elseType: TypeSymbol = elseBranch?.Type else {
+            return thenType
         }
-        return TypeSymbolNormalization.GetBestCommonType([thenType!, elseType!])
+        if SymbolEqualityComparer.Default.Equals(elseType, thenType) {
+            return thenType
+        }
+
+        let exitsThen = BoundNodeFacts.IsAbruptExpression(thenBranch)
+        if exitsThen != BoundNodeFacts.IsAbruptExpression(elseBranch) {
+            return if exitsThen then elseType else thenType
+        }
+
+        return TypeSymbolNormalization.GetBestCommonType([thenType, elseType])
     }
 }

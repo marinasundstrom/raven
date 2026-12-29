@@ -79,6 +79,25 @@ from the other branch's independently known type when there is no surrounding
 target; see [collection expressions](collection-expressions.md). An `if` used
 only for its effects may omit `else`.
 
+A branch that exits with `return`, `throw`, `break`, or `continue` does
+not supply a value to the conditional. When only one branch can reach
+the end of the expression, its value determines the inferred type. The
+return value is checked against the enclosing function's return type.
+
+```raven
+func HasText(value: object) -> bool {
+    let text = if let s: string = value {
+        s
+    } else {
+        return false
+    }
+    return text.Length > 0
+}
+```
+
+Here `text` is a `string`. The `else` branch exits `HasText` before the
+initializer completes.
+
 An `if let` header tests a pattern and introduces its bindings in the successful
 branch:
 

@@ -29,6 +29,10 @@ internal sealed partial class BoundIfExpression : BoundExpression
         if (elseType is null || SymbolEqualityComparer.Default.Equals(elseType, thenType))
             return thenType;
 
+        var exitsThen = BoundNodeFacts.IsAbruptExpression(thenBranch);
+        if (exitsThen != BoundNodeFacts.IsAbruptExpression(elseBranch))
+            return exitsThen ? elseType : thenType;
+
         return TypeSymbolNormalization.GetBestCommonType(new[] { thenType, elseType });
     }
 }

@@ -8,6 +8,20 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class BoundIfExpressionContractTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UpdatingToAnExitingBranchPreservesTheOtherValue(bool exitFirst)
+    {
+        var condition = Literal(Type("Boolean"), 0);
+        var value = Literal(Type("Value"), 1);
+        var exit = new BoundReturnExpression(condition, condition.Type!);
+        var node = new BoundIfExpression(condition, value, value);
+        var updated = exitFirst ? node.Update(condition, exit, value) : node.Update(condition, value, exit);
+        Assert.Same(value.Type, updated.Type);
+        Assert.Same(exit, exitFirst ? updated.ThenBranch : updated.ElseBranch);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void EqualOrMissingElseTypePreservesThenType(bool includeElse)

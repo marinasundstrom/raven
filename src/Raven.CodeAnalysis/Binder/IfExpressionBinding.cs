@@ -48,7 +48,7 @@ internal static class IfExpressionBinding
             // Cached conditions retain their symbols but not their temporary scope.
             if (condition is BoundIsPatternExpression test)
                 services.RegisterCondition(test.Pattern);
-            first = services.BindBranch(syntax, body, Usable(target ?? second?.Type));
+            first = services.BindBranch(syntax, body, Usable(target ?? (BoundNodeFacts.IsAbruptExpression(second) ? null : second?.Type)));
         }
         finally
         {
@@ -61,10 +61,14 @@ internal static class IfExpressionBinding
             return new BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.OtherError);
         }
 
+        var exitsThen = BoundNodeFacts.IsAbruptExpression(first);
         second ??= services.BindBranch(alternative, alternative.Expression,
-            Usable(target ?? (NeedsTarget(alternative.Expression) ? first.Type : null)));
-        var left = first.Type ?? services.ErrorType;
-        var right = second.Type ?? services.ErrorType;
+            Usable(target ?? (!exitsThen && NeedsTarget(alternative.Expression) ? first.Type : null)));
+        var exitsElse = BoundNodeFacts.IsAbruptExpression(second);
+        // A transfer exits the surrounding control flow without supplying a value.
+        var left = (exitsThen && !exitsElse ? second : first).Type ?? services.ErrorType;
+        var right = (exitsElse && !exitsThen ? first : second).Type ?? services.ErrorType;
+
         if (ResultType(services, left, right, target) is not { } result)
         {
             diagnostics.ReportCannotConvertFromTypeToType(
@@ -74,8 +78,8 @@ internal static class IfExpressionBinding
         }
 
         return new BoundIfExpression(condition,
-            services.ConvertBranch(result, first, body),
-            services.ConvertBranch(result, second, alternative.Expression));
+            exitsThen ? first : services.ConvertBranch(result, first, body),
+            exitsElse ? second : services.ConvertBranch(result, second, alternative.Expression));
     }
 
     private static TypeSymbol? Usable(TypeSymbol? type) => type?.TypeKind == TypeKind.Error ? null : type;

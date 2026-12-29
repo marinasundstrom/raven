@@ -9,6 +9,32 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class IfExpressionBindingTests
 {
     [Theory]
+    [InlineData("if flag { \"a\" } else { return false }")]
+    [InlineData("if flag { return false } else { \"a\" }")]
+    [InlineData("if flag { \"a\" } else if other { \"b\" } else { return false }")]
+    [InlineData("if flag { \"a\" } else { throw System.Exception() }")]
+    [InlineData("if let text: string = value { text } else { return false }")]
+    public void ExitingBranchDoesNotDetermineTheLocalType(string expression)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Example {
+                func Test(value: object, flag: bool, other: bool) -> bool {
+                    let input = {{expression}}
+                    return input.Length > 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("test", [tree],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Empty(errors);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration));
+        Assert.Equal(SpecialType.System_String, local.Type.SpecialType);
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
     public void EmptyBranchUsesSiblingTypeWithoutLeakingPattern(bool earlyElse, bool cached)

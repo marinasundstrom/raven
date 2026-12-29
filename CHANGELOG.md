@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed type inference in `if` and `if let` expressions when one branch
+  exits early. A `return` or `throw` no longer forces an unrelated conversion
+  on the value produced by the other branch.
+
 - Pipe completion filters stage names up to the caret and preserves existing
   argument lists. Property suggestions respect setter nullability and are
   limited to stages without a call argument list.

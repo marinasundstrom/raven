@@ -42,10 +42,13 @@ internal static class IfExpressionBinding {
 
         let first = branches.First
         let target = branches.Target
+        let exitsThen = BoundNodeFacts.IsAbruptExpression(first)
         let second = branches.Second ?? services.BindBranch(clause, clause.Expression,
-            Usable(target ?? (if NeedsTarget(clause.Expression) then first.Type else null)))
-        let left = first.Type ?? services.ErrorType
-        let right = second.Type ?? services.ErrorType
+            Usable(target ?? (if !exitsThen && NeedsTarget(clause.Expression) then first.Type else null)))
+        let exitsElse = BoundNodeFacts.IsAbruptExpression(second)
+        // A transfer exits the surrounding control flow without supplying a value.
+        let left = (if exitsThen && !exitsElse then second else first).Type ?? services.ErrorType
+        let right = (if exitsElse && !exitsThen then first else second).Type ?? services.ErrorType
         let result: TypeSymbol = ResultType(services, left, right, target) else {
             DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(diagnostics,
                 left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -54,8 +57,8 @@ internal static class IfExpressionBinding {
         }
 
         return BoundIfExpression(branches.Condition,
-            services.ConvertBranch(result, first, body),
-            services.ConvertBranch(result, second, clause.Expression))
+            if exitsThen then first else services.ConvertBranch(result, first, body),
+            if exitsElse then second else services.ConvertBranch(result, second, clause.Expression))
     }
 
     private static func BindThen(services: IfExpressionServices, syntax: ExpressionSyntax, pattern: PatternSyntax?,
@@ -77,7 +80,7 @@ internal static class IfExpressionBinding {
             if let bound: BoundIsPatternExpression = condition {
                 services.RegisterCondition(bound.Pattern)
             }
-            let first = services.BindBranch(syntax, body, Usable(target ?? second?.Type))
+            let first = services.BindBranch(syntax, body, Usable(target ?? (if BoundNodeFacts.IsAbruptExpression(second) then null else second?.Type)))
             return (condition, target, first, second)
         } finally {
             Restore(services, shadows)

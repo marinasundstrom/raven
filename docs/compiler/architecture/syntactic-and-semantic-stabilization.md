@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Conditional expressions with an early exit
+
+While porting pipe completion, an `if let` initializer that selected a
+parameter type or returned `false` produced RAV1503. Both binders treated
+the type of the enclosing function's return value as a branch result.
+The smaller `if flag { "a" } else { return false }` reproduced it.
+
+Binding now uses the same abrupt-exit check as match arms. A branch that
+cannot supply a value contributes neither a sibling target for an empty
+collection nor a conversion to the conditional result. When exactly one
+branch can complete, the bound node keeps that branch's type even when a
+rewriter rebuilds the node. The compiler still checks the returned value
+against the enclosing function. This rule belongs to shared binding on
+both targets. The throwing example applies to runtimes supporting exceptions.
+
 ## Interface constructor lookup
 
 Early invocation lookup and full binding each had a separate path that

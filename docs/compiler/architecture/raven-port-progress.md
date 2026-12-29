@@ -20,6 +20,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Stabilize conditional values across early exits (2026-12-29)
+
+Fixed the RAV1503 failure discovered while porting pipe completion. Both
+binders exclude an exiting branch from value inference and conversion.
+Rebuilding a bound conditional also preserves the surviving branch type.
+The [stabilization notes](syntactic-and-semantic-stabilization.md) record
+the reduced example and target scope.
+
+The .NET 11 runs matched 265 shared cases by name, up from 258. The
+wider C# suite retained all 541 prior cases and passed 549. The Raven
+test harness linked three freshly compiled methods into the hybrid library
+and referenced the updated block declaration binder through a separate
+assembly alias. ILVerify checked 22 methods on the two affected types.
+The original nested pipe initializer now compiles. Both implementations
+emitted the same test program and returned the expected booleans for a
+nonempty string, an empty string, a positive integer and a negative integer.
+These checks cover .NET compilation and execution. A fresh whole-library
+self-build and native neoCLR execution remain outstanding.
+
 ## Port pipe target completion (2026-12-29)
 
 The C# and Raven components recognize a bare stage or a call's callee by
