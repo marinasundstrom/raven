@@ -231,6 +231,14 @@ caches the discovered types and creates fresh instances on enumeration.
 The workspace also discovers code fixes from assembly-backed analyzer
 references, sharing the scan with analyzer discovery.
 
+The .NET project loader shares a successful extension load by normalized
+assembly path. Dependencies resolve in the extension's load context while
+the compiler assembly comes from the host, so analyzer and generator types
+retain their identity. When a load fails, the caller receives the error and
+a later request can retry the same path. This allows a project to build a
+previously missing DLL and load it without restarting the host. Successfully
+loaded assemblies remain cached for the process lifetime.
+
 Using separate references is intentional. Generators change the inputs to
 binding and emit, so changing them invalidates the project compilation.
 Analyzers observe a compilation and contribute diagnostics without changing

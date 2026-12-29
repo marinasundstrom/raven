@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 
-using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
@@ -32,8 +31,7 @@ internal static class ProjectSystemGeneratedDocumentHelper
         string generatedName,
         ProjectPreludeOptions options)
     {
-        var project = solution.GetProject(projectId);
-        if (project is null)
+        if (solution.GetProject(projectId) is null)
             return solution;
 
         var importLines = options.GenerateLegacyStandardImports
@@ -53,7 +51,8 @@ internal static class ProjectSystemGeneratedDocumentHelper
                 continue;
             }
 
-            importLines.Add(ToImportName(include, import.Static));
+            // Namespace and static imports both use Raven's wildcard syntax.
+            importLines.Add(include.EndsWith(".*", StringComparison.Ordinal) ? include : include + ".*");
         }
 
         if (importLines.Count == 0 && aliasLines.Count == 0)
@@ -63,7 +62,8 @@ internal static class ProjectSystemGeneratedDocumentHelper
         if (importLines.Count > 0)
         {
             sourceLines.Add("global {");
-            sourceLines.AddRange(importLines.Distinct(StringComparer.Ordinal).Select(static importName => $"    import {importName}"));
+            foreach (var name in importLines.Distinct(StringComparer.Ordinal))
+                sourceLines.Add($"    import {name}");
             sourceLines.Add("}");
         }
 
@@ -76,23 +76,8 @@ internal static class ProjectSystemGeneratedDocumentHelper
         }
 
         sourceLines.Add(string.Empty);
-        var generatedSource = string.Join(Environment.NewLine, sourceLines);
-
-        Directory.CreateDirectory(generatedDirectory);
-
-        var generatedPath = Path.Combine(generatedDirectory, generatedName);
-        File.WriteAllText(generatedPath, generatedSource);
-
-        var generatedId = DocumentId.CreateNew(projectId);
-        return solution.AddDocument(generatedId, generatedName, SourceText.From(generatedSource), generatedPath);
-    }
-
-    private static string ToImportName(string include, bool isStatic)
-    {
-        if (include.EndsWith(".*", StringComparison.Ordinal))
-            return include;
-
-        return isStatic ? include + ".*" : include + ".*";
+        return AddGeneratedDocument(solution, projectId, generatedDirectory, generatedName,
+            string.Join(Environment.NewLine, sourceLines));
     }
 
     public static Solution AddGeneratedTargetFrameworkAttributeDocumentIfNeeded(
@@ -102,15 +87,12 @@ internal static class ProjectSystemGeneratedDocumentHelper
         string generatedName,
         string? targetFramework)
     {
-        if (string.IsNullOrWhiteSpace(targetFramework))
+        if (!TargetFrameworkMoniker.TryParse(targetFramework, out var tfm) || tfm is null)
             return solution;
 
         var project = solution.GetProject(projectId);
         if (project is null || project.CompilationOptions?.MetadataImportOptions is not null
             || ContainsAssemblyTargetFrameworkAttribute(project))
-            return solution;
-
-        if (!TargetFrameworkMoniker.TryParse(targetFramework, out var tfm) || tfm is null)
             return solution;
 
         var frameworkString = tfm.ToFrameworkString();
@@ -121,6 +103,12 @@ internal static class ProjectSystemGeneratedDocumentHelper
             $"[assembly: TargetFramework(\"{EscapeRavenString(frameworkString)}\")]",
             string.Empty);
 
+        return AddGeneratedDocument(solution, projectId, generatedDirectory, generatedName, generatedSource);
+    }
+
+    private static Solution AddGeneratedDocument(Solution solution, ProjectId projectId, string generatedDirectory,
+        string generatedName, string generatedSource)
+    {
         Directory.CreateDirectory(generatedDirectory);
 
         var generatedPath = Path.Combine(generatedDirectory, generatedName);
@@ -134,17 +122,10 @@ internal static class ProjectSystemGeneratedDocumentHelper
     {
         foreach (var document in project.Documents)
         {
-            if (!RavenFileExtensions.HasRavenExtension(document.Name) &&
-                (document.FilePath is null || !RavenFileExtensions.HasRavenExtension(document.FilePath)))
-            {
-                continue;
-            }
-
-            var tree = SyntaxTree.ParseText(document.Text, path: document.FilePath ?? document.Name);
-            if (tree.GetRoot() is not CompilationUnitSyntax compilationUnit)
+            if (document.SyntaxTree is not { } tree)
                 continue;
 
-            foreach (var attributeList in compilationUnit.AttributeLists)
+            foreach (var attributeList in tree.GetRoot().AttributeLists)
             {
                 if (!string.Equals(attributeList.Target?.Identifier.ValueText, "assembly", StringComparison.OrdinalIgnoreCase))
                     continue;

@@ -14,30 +14,31 @@ internal static class ExtensionAssemblyLoader
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         var fullPath = Path.GetFullPath(path);
-        return s_assemblies.GetOrAdd(
+        var entry = s_assemblies.GetOrAdd(
             fullPath,
             static assemblyPath => new Lazy<Assembly>(
                 () => new ExtensionLoadContext(assemblyPath).LoadExtension(),
-                LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+                LazyThreadSafetyMode.ExecutionAndPublication));
+        try
+        {
+            return entry.Value;
+        }
+        catch
+        {
+            // A concurrent retry may have already installed a new entry.
+            s_assemblies.TryRemove(new KeyValuePair<string, Lazy<Assembly>>(fullPath, entry));
+            throw;
+        }
     }
 
-    private sealed class ExtensionLoadContext : AssemblyLoadContext
+    private sealed class ExtensionLoadContext(string extensionPath)
+        : AssemblyLoadContext($"Raven extension: {extensionPath}", isCollectible: false)
     {
         private static readonly Assembly s_codeAnalysisAssembly = typeof(Compilation).Assembly;
-        private static readonly string s_codeAnalysisAssemblyName =
-            s_codeAnalysisAssembly.GetName().Name!;
+        private static readonly string? s_codeAnalysisAssemblyName = s_codeAnalysisAssembly.GetName().Name;
+        private readonly AssemblyDependencyResolver _resolver = new(extensionPath);
 
-        private readonly string _extensionPath;
-        private readonly AssemblyDependencyResolver _resolver;
-
-        public ExtensionLoadContext(string extensionPath)
-            : base($"Raven extension: {extensionPath}", isCollectible: false)
-        {
-            _extensionPath = extensionPath;
-            _resolver = new AssemblyDependencyResolver(extensionPath);
-        }
-
-        public Assembly LoadExtension() => LoadFromAssemblyPath(_extensionPath);
+        public Assembly LoadExtension() => LoadFromAssemblyPath(extensionPath);
 
         protected override Assembly? Load(AssemblyName assemblyName)
         {

@@ -1,0 +1,49 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Reflection.*
+import System.Runtime.Loader.*
+import System.Threading.*
+
+internal static class ExtensionAssemblyLoader {
+    private static readonly field s_assemblies: ConcurrentDictionary<string, Lazy<Assembly>> =
+        ConcurrentDictionary<string, Lazy<Assembly>>(StringComparer.OrdinalIgnoreCase)
+
+    static func LoadFromPath(path: string) -> Assembly {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path, nameof(path))
+        let fullPath = Path.GetFullPath(path)
+        let entry = s_assemblies.GetOrAdd(fullPath, static func(assemblyPath) =>
+            Lazy<Assembly>(func() => ExtensionLoadContext(assemblyPath).LoadExtension(),
+                LazyThreadSafetyMode.ExecutionAndPublication))
+        try {
+            return entry.Value
+        } catch {
+            // A concurrent retry may have already installed a new entry.
+            s_assemblies.TryRemove(KeyValuePair<string, Lazy<Assembly>>(fullPath, entry))
+            throw
+        }
+    }
+
+    private class ExtensionLoadContext(extensionPath: string) : AssemblyLoadContext("Raven extension: ${extensionPath}", false) {
+        private static readonly field s_codeAnalysisAssembly: Assembly = typeof(Compilation).Assembly
+
+        private static readonly field s_codeAnalysisAssemblyName: string? = s_codeAnalysisAssembly.GetName().Name
+
+        private readonly field _resolver: AssemblyDependencyResolver = AssemblyDependencyResolver(extensionPath)
+
+        func LoadExtension() -> Assembly => LoadFromAssemblyPath(extensionPath)
+
+        protected override func Load(assemblyName: AssemblyName) -> Assembly? {
+            if string.Equals(assemblyName.Name, s_codeAnalysisAssemblyName, StringComparison.OrdinalIgnoreCase) {
+                return s_codeAnalysisAssembly
+            }
+            let dependencyPath: string = _resolver.ResolveAssemblyToPath(assemblyName) else {
+                return null
+            }
+            return LoadFromAssemblyPath(dependencyPath)
+        }
+    }
+}

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The .NET project loader retries failed extension loads on later requests.
+  Framework attribute generation now checks the workspace's syntax trees,
+  including files recognized by a custom provider.
+
 - `Workspace.ApplyCodeFixes` now publishes the last accepted edit when the
   iteration limit is reached. Canceled code-fix discovery also stops for
   empty diagnostic sets.

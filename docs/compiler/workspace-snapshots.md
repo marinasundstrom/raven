@@ -112,3 +112,16 @@ snapshot for the provider. See [provider scopes and equivalence keys](extending-
 It publishes each changed solution before the next analysis. The workspace
 therefore includes the final accepted change even when the iteration limit
 is reached. Cancellation does not roll back previously published edits.
+
+## Generated project inputs
+
+The .NET project system writes a prelude when imports or aliases are present.
+It keeps the first occurrence of each wildcard import in declaration order.
+Namespace and static imports both use `.*`. Aliases follow the global block.
+
+Before generating a target framework attribute, the project system checks
+the workspace syntax trees for an existing assembly attribute. This respects
+the project's parse options and custom syntax-tree providers. A document
+without a syntax tree cannot contribute an assembly attribute. Invalid
+framework names and projects with explicit metadata import settings skip
+generation. Each generated document has the same source as its on-disk file.

@@ -20,6 +20,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port workspace extension loading and generated project inputs (2026-12-29)
+
+The Raven workspace now loads .NET extensions, generates project preludes and
+framework attributes, and describes snapshot versions through DebugTrace.
+Three new cases failed on C# before the corrections. A failed lazy assembly
+load blocked later builds at that path, and the framework check ignored two
+attribute spellings on files handled by a custom syntax-tree provider. Both
+implementations now remove only the failed cache entry and inspect the
+workspace's existing syntax trees. See [extension loading](../extending-projects.md#package-extensions)
+and [generated inputs](../workspace-snapshots.md#generated-project-inputs).
+
+On .NET 11, 8,385 shared tests matched by name across C# and the 51-source
+Raven workspace component using the existing self-built library. The 64
+additional Raven checks and component IL verification passed. The focused
+37-case baseline and five C# MSBuild integration cases also passed after the
+changes. The Raven MSBuild evaluator and project service remain to be ported.
+This run did not rebuild the whole library or execute on neoCLR.
+
 ## Port workspace code fixes and Fix All (2026-12-29)
 
 The matching Workspace.CodeFixes files cover discovery from project or supplied

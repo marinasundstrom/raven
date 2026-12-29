@@ -1,0 +1,139 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class ProjectSystemGeneratedDocumentHelper {
+    private static readonly field s_standardPreludeImports: string[] = [
+        "System.*",
+        "System.Collections.*",
+        "System.Collections.Generic.*",
+        "System.IO.*",
+        "System.Linq.*",
+        "System.Net.Http.*",
+        "System.Threading.*",
+        "System.Threading.Tasks.*",
+        "System.Result.*",
+        OptionalFacts.QualifiedTypeName + ".*"
+    ]
+
+    static func AddGeneratedPreludeDocument(solution: Solution, projectId: ProjectId,
+        generatedDirectory: string, generatedName: string, options: ProjectPreludeOptions) -> Solution {
+        if solution.GetProject(projectId) is null {
+            return solution
+        }
+
+        let importLines = if options.GenerateLegacyStandardImports {
+            s_standardPreludeImports.ToList()
+        } else {
+            List<string>()
+        }
+        let aliasLines = List<string>()
+        for item in options.Imports {
+            if string.IsNullOrWhiteSpace(item.Include) {
+                continue
+            }
+            let include = item.Include.Trim()
+            if let name: string = item.Alias {
+                if !string.IsNullOrWhiteSpace(name) {
+                    aliasLines.Add("alias ${name.Trim()} = ${include}")
+                    continue
+                }
+            }
+
+            // Namespace and static imports both use Raven's wildcard syntax.
+            importLines.Add(if include.EndsWith(".*", StringComparison.Ordinal) { include } else { include + ".*" })
+        }
+        if importLines.Count == 0 && aliasLines.Count == 0 {
+            return solution
+        }
+
+        let sourceLines = List<string>()
+        if importLines.Count > 0 {
+            sourceLines.Add("global {")
+            for name in importLines.Distinct(StringComparer.Ordinal) {
+                sourceLines.Add("    import ${name}")
+            }
+            sourceLines.Add("}")
+        }
+        if aliasLines.Count > 0 {
+            if sourceLines.Count > 0 {
+                sourceLines.Add(string.Empty)
+            }
+            sourceLines.AddRange(aliasLines)
+        }
+
+        sourceLines.Add(string.Empty)
+        return AddGeneratedDocument(solution, projectId, generatedDirectory, generatedName,
+            string.Join(Environment.NewLine, sourceLines))
+    }
+
+    static func AddGeneratedTargetFrameworkAttributeDocumentIfNeeded(solution: Solution, projectId: ProjectId,
+        generatedDirectory: string, generatedName: string, targetFramework: string?) -> Solution {
+        if !TargetFrameworkMoniker.TryParse(targetFramework, out let parsed) {
+            return solution
+        }
+        let tfm: TargetFrameworkMoniker = parsed else {
+            return solution
+        }
+        let project: Project = solution.GetProject(projectId) else {
+            return solution
+        }
+        if project.CompilationOptions?.MetadataImportOptions is not null || ContainsAssemblyTargetFrameworkAttribute(project) {
+            return solution
+        }
+
+        let frameworkString = EscapeRavenString(tfm.ToFrameworkString())
+        let source = string.Join(Environment.NewLine,
+            "import System.Runtime.Versioning.*",
+            string.Empty,
+            "[assembly: TargetFramework(\"${frameworkString}\")]",
+            string.Empty)
+        return AddGeneratedDocument(solution, projectId, generatedDirectory, generatedName, source)
+    }
+
+    private static func AddGeneratedDocument(solution: Solution, projectId: ProjectId, generatedDirectory: string,
+        generatedName: string, source: string) -> Solution {
+        Directory.CreateDirectory(generatedDirectory)
+        let path = Path.Combine(generatedDirectory, generatedName)
+        File.WriteAllText(path, source)
+        return solution.AddDocument(DocumentId.CreateNew(projectId), generatedName, SourceText.From(source), path)
+    }
+
+    private static func ContainsAssemblyTargetFrameworkAttribute(project: Project) -> bool {
+        for document in project.Documents {
+            let tree: SyntaxTree = document.SyntaxTree else {
+                continue
+            }
+            for attributes in tree.GetRoot().AttributeLists {
+                if !string.Equals(attributes.Target?.Identifier.ValueText, "assembly", StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+                for attribute in attributes.Attributes {
+                    let name = attribute.Name.ToString()
+                    if name.Equals("TargetFramework", StringComparison.OrdinalIgnoreCase) ||
+                        name.Equals("TargetFrameworkAttribute", StringComparison.OrdinalIgnoreCase) ||
+                        name.EndsWith(".TargetFramework", StringComparison.OrdinalIgnoreCase) ||
+                        name.EndsWith(".TargetFrameworkAttribute", StringComparison.OrdinalIgnoreCase) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func EscapeRavenString(value: string) -> string =>
+        value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
+}
+
+internal record class ProjectPreludeOptions(GenerateLegacyStandardImports: bool, Imports: ImmutableArray<ProjectPreludeImportInfo>) {
+    static val Default: ProjectPreludeOptions { get; } = ProjectPreludeOptions(true, ImmutableArray<ProjectPreludeImportInfo>.Empty)
+}
+
+internal readonly record struct ProjectPreludeImportInfo(Include: string, Static: bool, Alias: string?)
