@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a duplicate `RAV9021` on `+=` expressions with string concatenation
+  on the right. The suggestion highlights the concatenation once.
+
 - Fixed member suggestions for generic overloads and constructed types.
   `RAV9016` now counts calls through delegate fields. `RAV9017` recognizes
   inherited instance access and distinguishes calls on another receiver.

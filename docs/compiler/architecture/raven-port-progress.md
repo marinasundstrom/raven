@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port string concatenation suggestions (2026-12-29)
+
+Ported RAV9021 and RAV9022. The C# reference reported a duplicate
+interpolation suggestion on the operator in an embedded `+=` expression.
+Both analyzers now visit the right-hand concatenation once. The check
+short-circuits on the first part needing interpolation and tests supported
+constant types directly, avoiding a list and discarded formatted strings.
+
+On .NET 11, 15 shared cases check diagnostic IDs and exact source spans.
+The 11 existing analyzer and code fix cases passed in C#. The component
+built by `8ad3f560b` passed ILVerify. All 8,089 C# parity cases matched
+the Raven run, which also passed 64 Raven-specific cases.
+
 ## Port member visibility and static analysis (2026-12-29)
 
 Ported RAV9016 and RAV9017. Both implementations use the shared interface

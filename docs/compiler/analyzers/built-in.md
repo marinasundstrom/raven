@@ -34,6 +34,11 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+For string concatenations, `RAV9021` highlights the outermost chain that
+needs interpolation. In `text += "Hello " + name` the suggestion applies
+to `"Hello " + name` alone. `RAV9022` marks the individual `+` between two
+operands that can be merged into literal text.
+
 The opt-in member checks protect interface implementations while checking
 other overloads independently. The private suggestion (`RAV9016`) checks for
 uses outside the declaring type across all source files, including calls

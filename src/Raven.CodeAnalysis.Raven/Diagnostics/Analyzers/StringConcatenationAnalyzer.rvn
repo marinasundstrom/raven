@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class StringConcatenationAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9021"
+
+    const MergeDiagnosticId: string = "RAV9022"
+
+    private static readonly field InterpolationDescriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "String concatenation can be an interpolated string",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "String concatenation can be simplified to an interpolated string.",
+        category: "Style",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    private static readonly field MergeDescriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: MergeDiagnosticId,
+        title: "String concatenation can be merged",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "String concatenation can be simplified to a single string literal.",
+        category: "Style",
+        defaultSeverity: DiagnosticSeverity.Info)
+
+    // The right side of += already receives its own add-expression visit.
+    override func Initialize(context: AnalysisContext) =>
+        context.RegisterSyntaxNodeAction(AnalyzeAddExpression, SyntaxKind.AddExpression)
+
+    private static func AnalyzeAddExpression(context: SyntaxNodeAnalysisContext) {
+        let model = context.SemanticModel
+        let add: InfixOperatorExpressionSyntax = context.Node else {
+            return
+        }
+        if !IsStringType(model.GetTypeInfo(add).Type) {
+            return
+        }
+
+        if CanMergeIntoStringText(add.Left, model) && CanMergeIntoStringText(add.Right, model) {
+            context.ReportDiagnostic(Diagnostic.Create(MergeDescriptor, add.OperatorToken.GetLocation()))
+            return
+        }
+
+        if add.Parent is InfixOperatorExpressionSyntax { Kind: SyntaxKind.AddExpression } parent &&
+            IsStringType(model.GetTypeInfo(parent).Type) {
+            return
+        }
+
+        if NeedsInterpolation(add.Left, model) || NeedsInterpolation(add.Right, model) {
+            context.ReportDiagnostic(Diagnostic.Create(InterpolationDescriptor, add.GetLocation()))
+        }
+    }
+
+    private static func NeedsInterpolation(expression: ExpressionSyntax, model: SemanticModel) -> bool {
+        if expression is InfixOperatorExpressionSyntax { Kind: SyntaxKind.AddExpression } add &&
+            IsStringType(model.GetTypeInfo(add).Type) {
+            return NeedsInterpolation(add.Left, model) || NeedsInterpolation(add.Right, model)
+        }
+        return !CanMergeIntoStringText(expression, model)
+    }
+
+    internal static func IsStringType(type: TypeSymbol?) -> bool =>
+        type?.SpecialType == SpecialType.System_String
+
+    internal static func CanMergeIntoStringText(expression: ExpressionSyntax, semanticModel: SemanticModel) -> bool {
+        var current = expression
+        while current is ParenthesizedExpressionSyntax parenthesized {
+            current = parenthesized.Expression
+        }
+        if let literal: LiteralExpressionSyntax = current {
+            return literal.Kind == SyntaxKind.StringLiteralExpression || CanFormatConstant(literal.Token.Value)
+        }
+
+        let symbol = semanticModel.GetSymbolInfo(current).Symbol
+        return match (symbol?.UnderlyingSymbol ?? symbol) {
+            LocalSymbol { IsConst: true } local => CanFormatConstant(local.ConstantValue)
+            FieldSymbol { IsConst: true } constantField => CanFormatConstant(constantField.GetConstantValue())
+            _ => false
+        }
+    }
+
+    private static func CanFormatConstant(value: object?) -> bool =>
+        value is null or string or char or bool or sbyte or byte or short or ushort or int or uint or long or ulong or IntPtr or UIntPtr
+}
