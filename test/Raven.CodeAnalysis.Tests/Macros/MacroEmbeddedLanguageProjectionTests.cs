@@ -5,6 +5,7 @@ using System.Threading;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 using Xunit;
 

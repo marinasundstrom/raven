@@ -89,12 +89,8 @@ public sealed class MinimalDslMacroToolingAcceptanceTests
 
     private static MacroReference CreateCheckedInGuardMacroReference()
     {
-        var repositoryRoot = Path.GetFullPath(
-            Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
         var sourcePath = Path.Combine(
-            repositoryRoot,
-            "samples",
-            "projects",
+            MacroTestSources.ProjectDirectory,
             "macro-dsl",
             "macros",
             "GuardMacro.rvn");

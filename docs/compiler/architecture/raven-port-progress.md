@@ -22,6 +22,16 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share macro partition and semantic tests (2026-12-30)
+
+Linked the remaining 14 macro test files. The guard DSL uses the same
+source discovery as the markup tests. The projection suite imports
+Raven.CodeAnalysis.Text explicitly so it also compiles without the
+original project's global imports. The original C# suite, C# parity
+project and standalone Raven library at 6e8be086a passed the same 66 cases
+on .NET 11, including method clauses, typed expansions, semantic model
+queries inside fragments, cancellation and concurrent declarations.
+
 ## Exercise standard and checked-in macros in both compiler hosts (2026-12-30)
 
 Linked nine original test files covering plugin loading, declaration

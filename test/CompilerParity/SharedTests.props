@@ -822,6 +822,20 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroSignatureHelpTests.cs" Link="Macros/MacroSignatureHelpTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroCapabilityDeclarationTests.cs" Link="Macros/MacroCapabilityDeclarationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/DataLiteralMacroToolingAcceptanceTests.cs" Link="Macros/DataLiteralMacroToolingAcceptanceTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/AttachedMacroContextHostTests.cs" Link="Macros/AttachedMacroContextHostTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/FreestandingMacroContextTests.cs" Link="Macros/FreestandingMacroContextTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroAdapterPartitionTests.cs" Link="Macros/MacroAdapterPartitionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroArgumentSemanticModelTests.cs" Link="Macros/MacroArgumentSemanticModelTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroConstraintResolutionTests.cs" Link="Macros/MacroConstraintResolutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroDeclarationConcurrencyTests.cs" Link="Macros/MacroDeclarationConcurrencyTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroEmbeddedLanguageProjectionTests.cs" Link="Macros/MacroEmbeddedLanguageProjectionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroFragmentLocalTests.cs" Link="Macros/MacroFragmentLocalTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroFragmentSemanticInfoTests.cs" Link="Macros/MacroFragmentSemanticInfoTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroToolingSnapshotCacheTests.cs" Link="Macros/MacroToolingSnapshotCacheTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MemberMacroToolingTests.cs" Link="Macros/MemberMacroToolingTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MethodClauseMacroTests.cs" Link="Macros/MethodClauseMacroTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MinimalDslMacroToolingAcceptanceTests.cs" Link="Macros/MinimalDslMacroToolingAcceptanceTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/StronglyTypedExpressionMacroTests.cs" Link="Macros/StronglyTypedExpressionMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroDeclarationContractTests.cs" Link="Macros/MacroDeclarationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroSignatureContractTests.cs" Link="Macros/MacroSignatureContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroReuseContractTests.cs" Link="Macros/LocalMacroReuseContractTests.cs" />
