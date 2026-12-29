@@ -1,0 +1,272 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MemberInitializationAnalysis {
+    static func IsAssignedInInstanceInitialization(
+        semanticModel: SemanticModel,
+        typeDeclaration: TypeDeclarationSyntax,
+        member: Symbol
+    ) -> bool {
+        let owner = member.ContainingType
+        let declarations: TypeDeclarationSyntax[] = if owner is NamedTypeSymbol { DeclaringSyntaxReferences: { Length: > 1 } references } {
+            references.Select(static func(reference) => reference.GetSyntax())
+                .OfType<TypeDeclarationSyntax>().ToArray()
+        } else {
+            [typeDeclaration]
+        }
+        let analysis = AssignmentAnalysis(member)
+        var lifecycle = Flow(Paths.Unassigned)
+        for declaration in declarations {
+            for item in declaration.Members {
+                let initializer: ParameterlessConstructorDeclarationSyntax = item else {
+                    continue
+                }
+                if initializer.Modifiers.Any(static func(token) => token.Kind == SyntaxKind.StaticKeyword) {
+                    continue
+                }
+                let body: SyntaxNode? = (initializer.Body as SyntaxNode) ?? initializer.ExpressionBody?.Expression
+                if let node: SyntaxNode = body {
+                    lifecycle = analysis.Then(lifecycle, GetModel(semanticModel, declaration).GetOperation(node))
+                }
+            }
+        }
+
+        var hasConstructor = false
+        for declaration in declarations {
+            let model = GetModel(semanticModel, declaration)
+            for item in declaration.Members {
+                let ctor: BaseConstructorDeclarationSyntax = item else {
+                    continue
+                }
+                if ctor.Modifiers.Any(static func(token) => token.Kind == SyntaxKind.StaticKeyword) {
+                    continue
+                }
+                hasConstructor = true
+                let body: SyntaxNode? = (ctor.Body as SyntaxNode) ?? ctor.ExpressionBody?.Expression
+                let state = if let node: SyntaxNode = body {
+                    analysis.Then(lifecycle, model.GetOperation(node))
+                } else {
+                    lifecycle
+                }
+                if !IsInitialized(state) {
+                    return false
+                }
+            }
+        }
+
+        if !IsInitialized(lifecycle) && owner?.Constructors.Any(static func(ctor) =>
+            !ctor.IsStatic && ctor.DeclaringSyntaxReferences.Any(static func(reference) =>
+                reference.GetSyntax() is ParameterlessConstructorDeclarationSyntax)) == true {
+            return false
+        }
+
+        // Initializer blocks run only on the primary construction path.
+        var primary = lifecycle
+        var hasPrimary = false
+        for declaration in declarations {
+            if declaration.ParameterList is null {
+                continue
+            }
+            hasPrimary = true
+            let model = GetModel(semanticModel, declaration)
+            for item in declaration.Members {
+                if let initializer: InitializerBlockDeclarationSyntax = item {
+                    primary = analysis.Then(primary, model.GetOperation(initializer.Body))
+                }
+            }
+        }
+
+        return (hasConstructor && !hasPrimary) || IsInitialized(primary)
+    }
+
+    private static func GetModel(model: SemanticModel, declaration: TypeDeclarationSyntax) -> SemanticModel {
+        let tree = declaration.SyntaxTree!
+        return if object.ReferenceEquals(tree, model.SyntaxTree) {
+            model
+        } else {
+            model.Compilation.GetSemanticModel(tree)
+        }
+    }
+
+    private static func IsInitialized(flow: Flow) -> bool =>
+        ((flow.Normal | flow.Returned) & Paths.Unassigned) == Paths.None
+
+    [Flags]
+    private enum Paths {
+        None = 0,
+        Unassigned = 1,
+        Assigned = 2,
+    }
+
+    private readonly record struct Flow(
+        Normal: Paths,
+        Returned: Paths = Paths.None,
+        Broken: Paths = Paths.None,
+        Continued: Paths = Paths.None
+    ) {
+        func Join(other: Flow) -> Flow =>
+            Flow(Normal | other.Normal, Returned | other.Returned,
+                Broken | other.Broken, Continued | other.Continued)
+    }
+
+    // Deferred bodies and assignments to another instance cannot establish initialization.
+    private class AssignmentAnalysis(member: Symbol) {
+        func Then(before: Flow, operation: Operation?) -> Flow =>
+            Analyze(operation, before.Normal).Join(before with { Normal = Paths.None })
+
+        private func Sequence(operations: IEnumerable<Operation>, incoming: Paths) -> Flow {
+            var state = Flow(incoming)
+            for operation in operations {
+                state = Then(state, operation)
+            }
+            return state
+        }
+
+        private func Analyze(operation: Operation?, incoming: Paths) -> Flow {
+            let current: Operation = operation else {
+                return Flow(incoming)
+            }
+            if incoming == Paths.None {
+                return Flow(incoming)
+            }
+
+            match current {
+                LambdaOperation or FunctionOperation or NameOfOperation => return Flow(incoming)
+                AssignmentOperation assignment => {
+                    let assigned = Analyze(assignment.Value, incoming)
+                    if assigned.Normal != Paths.None && IsAssignmentToMember(assignment) {
+                        return assigned with { Normal = Paths.Assigned }
+                    }
+                    return assigned
+                }
+                ReturnOperation returned => {
+                    let result = Analyze(returned.ReturnedValue, incoming)
+                    return result with { Returned = result.Returned | result.Normal, Normal = Paths.None }
+                }
+                ThrowOperation => return Flow(Paths.None)
+                ConditionalOperation conditional => {
+                    let condition = Analyze(conditional.Condition, incoming)
+                    let branches = if conditional.Condition is LiteralOperation { Value: bool constant } {
+                        let branch = if constant {
+                            conditional.WhenTrue
+                        } else {
+                            conditional.WhenFalse
+                        }
+                        Analyze(branch, condition.Normal)
+                    } else {
+                        Analyze(conditional.WhenTrue, condition.Normal).Join(Analyze(conditional.WhenFalse, condition.Normal))
+                    }
+                    return branches.Join(condition with { Normal = Paths.None })
+                }
+                ConditionalAccessOperation access => {
+                    let receiver = Analyze(access.Receiver, incoming)
+                    return receiver.Join(Then(receiver, access.WhenNotNull))
+                }
+                CoalesceOperation coalesce => {
+                    let left = Analyze(coalesce.Left, incoming)
+                    return left.Join(Then(left, coalesce.Right))
+                }
+                BinaryOperation binary when current.Syntax is InfixOperatorExpressionSyntax syntax &&
+                    syntax.OperatorToken.Kind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.BarBarToken => {
+                    let first = Analyze(binary.Left, incoming)
+                    return first.Join(Then(first, binary.Right))
+                }
+                WhileLoopOperation iteration => {
+                    let test = Analyze(iteration.Condition, incoming)
+                    if iteration.Condition is LiteralOperation { Value: false } {
+                        return test
+                    }
+                    let body = Analyze(iteration.Body, test.Normal)
+                    let zeroIterations = if iteration.Condition is LiteralOperation { Value: true } {
+                        Paths.None
+                    } else {
+                        test.Normal
+                    }
+                    return Flow(zeroIterations | body.Broken, body.Returned).Join(test with { Normal = Paths.None })
+                }
+                ForLoopOperation iteration => {
+                    let collection = Analyze(iteration.Collection, incoming)
+                    let body = Analyze(iteration.Body, collection.Normal)
+                    return Flow(collection.Normal | body.Broken, body.Returned)
+                        .Join(collection with { Normal = Paths.None })
+                }
+                LoopOperation iteration => {
+                    let repeated = Analyze(iteration.Body, incoming)
+                    return Flow(repeated.Broken, repeated.Returned)
+                }
+                TryOperation guarded => {
+                    var alternatives = Analyze(guarded.Body, incoming)
+                    for handler in guarded.Catches {
+                        alternatives = alternatives.Join(Analyze(handler.Body, incoming))
+                    }
+                    if let cleanup: Operation = guarded.Finally {
+                        return ApplyFinally(alternatives, cleanup)
+                    }
+                    return alternatives
+                }
+                TryExpressionOperation capture => return Flow(incoming).Join(Analyze(capture.Operation, incoming))
+                SwitchOperation selection => {
+                    let input = Analyze(selection.Value, incoming)
+                    var arms = Flow(Paths.None)
+                    for arm in selection.ArmValues {
+                        arms = arms.Join(Analyze(arm, input.Normal))
+                    }
+                    let exhaustive = match selection.Syntax {
+                        MatchExpressionSyntax expression => selection.SemanticModel.GetMatchExhaustiveness(expression).IsExhaustive
+                        PostfixMatchExpressionSyntax expression => selection.SemanticModel.GetMatchExhaustiveness(expression).IsExhaustive
+                        MatchStatementSyntax statement => selection.SemanticModel.GetMatchExhaustiveness(statement).IsExhaustive
+                        _ => false
+                    }
+                    if exhaustive {
+                        return arms.Join(input with { Normal = Paths.None })
+                    }
+                    return arms.Join(input)
+                }
+                _ => {}
+            }
+
+            return match current.Kind {
+                OperationKind.Break or OperationKind.BreakExpression => Flow(Paths.None, Broken: incoming)
+                OperationKind.Continue or OperationKind.ContinueExpression => Flow(Paths.None, Continued: incoming)
+                // Unknown jump destinations cannot establish definite initialization.
+                OperationKind.Goto or OperationKind.ConditionalGoto => Flow(incoming, Returned: incoming)
+                _ => Sequence(current.ChildOperations, incoming)
+            }
+        }
+
+        private func ApplyFinally(before: Flow, finallyOperation: Operation) -> Flow {
+            let normal = Analyze(finallyOperation, before.Normal)
+            let returned = Analyze(finallyOperation, before.Returned)
+            let broken = Analyze(finallyOperation, before.Broken)
+            let continued = Analyze(finallyOperation, before.Continued)
+            return normal
+                .Join(returned with { Returned = returned.Returned | returned.Normal, Normal = Paths.None })
+                .Join(broken with { Broken = broken.Broken | broken.Normal, Normal = Paths.None })
+                .Join(continued with { Continued = continued.Continued | continued.Normal, Normal = Paths.None })
+        }
+
+        private func IsAssignmentToMember(assignment: AssignmentOperation) -> bool {
+            let left: ExpressionOrPatternSyntax? = match assignment.Syntax {
+                AssignmentStatementSyntax statement => statement.Left
+                AssignmentExpressionSyntax expression => expression.Left
+                _ => null
+            }
+            if left is not IdentifierNameSyntax && left is not MemberAccessExpressionSyntax { Expression: SelfExpressionSyntax } {
+                return false
+            }
+
+            var target = assignment.SemanticModel.GetSymbolInfo(left!).Symbol?.UnderlyingSymbol
+            if target is FieldSymbol { AssociatedSymbol: PropertySymbol property } {
+                target = property.UnderlyingSymbol
+            }
+            return SymbolEqualityComparer.Default.Equals(target, member.UnderlyingSymbol)
+        }
+    }
+}

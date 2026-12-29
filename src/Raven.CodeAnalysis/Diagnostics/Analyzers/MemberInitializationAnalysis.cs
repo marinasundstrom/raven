@@ -15,57 +15,72 @@ internal static class MemberInitializationAnalysis
         TypeDeclarationSyntax typeDeclaration,
         Symbol member)
     {
-        var declarations = member.ContainingType?.DeclaringSyntaxReferences
-            .Select(reference => reference.GetSyntax()).OfType<TypeDeclarationSyntax>().ToArray()
-            ?? [typeDeclaration];
+        var owner = member.ContainingType;
+        TypeDeclarationSyntax[] declarations = owner is not null && owner.DeclaringSyntaxReferences.Length > 1
+            ? owner.DeclaringSyntaxReferences.Select(static reference => reference.GetSyntax()).OfType<TypeDeclarationSyntax>().ToArray()
+            : [typeDeclaration];
         var analysis = new AssignmentAnalysis(member);
         var lifecycle = new Flow(Paths.Unassigned);
         foreach (var declaration in declarations)
         {
-            var model = semanticModel.Compilation.GetSemanticModel(declaration.SyntaxTree);
-            foreach (var initializer in declaration.Members.OfType<ParameterlessConstructorDeclarationSyntax>()
-                         .Where(initializer => !initializer.Modifiers.Any(token => token.Kind == SyntaxKind.StaticKeyword)))
+            foreach (var item in declaration.Members)
             {
+                if (item is not ParameterlessConstructorDeclarationSyntax initializer ||
+                    initializer.Modifiers.Any(static token => token.Kind == SyntaxKind.StaticKeyword))
+                    continue;
+
                 var body = (SyntaxNode?)initializer.Body ?? initializer.ExpressionBody?.Expression;
                 if (body is not null)
-                    lifecycle = analysis.Then(lifecycle, model.GetOperation(body));
+                    lifecycle = analysis.Then(lifecycle, GetModel(semanticModel, declaration).GetOperation(body));
             }
         }
 
-        var constructors = declarations.SelectMany(declaration => declaration.Members)
-            .OfType<BaseConstructorDeclarationSyntax>()
-            .Where(ctor => !ctor.Modifiers.Any(token => token.Kind == SyntaxKind.StaticKeyword)).ToArray();
-        foreach (var ctor in constructors)
+        var hasConstructor = false;
+        foreach (var declaration in declarations)
         {
-            var model = semanticModel.Compilation.GetSemanticModel(ctor.SyntaxTree);
-            var body = (SyntaxNode?)ctor.Body ?? ctor.ExpressionBody?.Expression;
-            var state = body is null ? lifecycle : analysis.Then(lifecycle, model.GetOperation(body));
-            if (!IsInitialized(state))
-                return false;
+            var model = GetModel(semanticModel, declaration);
+            foreach (var item in declaration.Members)
+            {
+                if (item is not BaseConstructorDeclarationSyntax ctor ||
+                    ctor.Modifiers.Any(static token => token.Kind == SyntaxKind.StaticKeyword))
+                    continue;
+
+                hasConstructor = true;
+                var body = (SyntaxNode?)ctor.Body ?? ctor.ExpressionBody?.Expression;
+                var state = body is null ? lifecycle : analysis.Then(lifecycle, model.GetOperation(body));
+                if (!IsInitialized(state))
+                    return false;
+            }
         }
 
-        var hasLifecycleConstructor = member.ContainingType?.Constructors.Any(ctor => !ctor.IsStatic &&
-            ctor.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax() is ParameterlessConstructorDeclarationSyntax)) == true;
-        if (hasLifecycleConstructor && !IsInitialized(lifecycle))
+        if (!IsInitialized(lifecycle) && owner?.Constructors.Any(static ctor => !ctor.IsStatic &&
+            ctor.DeclaringSyntaxReferences.Any(static reference => reference.GetSyntax() is ParameterlessConstructorDeclarationSyntax)) == true)
             return false;
 
-        // Primary initializer blocks execute only on the primary constructor.
-        // With no explicit constructor there is also an implicit construction path.
-        var primaryDeclarations = declarations.Where(declaration => declaration.ParameterList is not null).ToArray();
-        if (constructors.Length == 0 || primaryDeclarations.Length != 0)
+        // Initializer blocks run only on the primary construction path.
+        var primary = lifecycle;
+        var hasPrimary = false;
+        foreach (var declaration in declarations)
         {
-            var primary = lifecycle;
-            foreach (var declaration in primaryDeclarations)
+            if (declaration.ParameterList is null)
+                continue;
+
+            hasPrimary = true;
+            var model = GetModel(semanticModel, declaration);
+            foreach (var item in declaration.Members)
             {
-                var model = semanticModel.Compilation.GetSemanticModel(declaration.SyntaxTree);
-                foreach (var initializer in declaration.Members.OfType<InitializerBlockDeclarationSyntax>())
+                if (item is InitializerBlockDeclarationSyntax initializer)
                     primary = analysis.Then(primary, model.GetOperation(initializer.Body));
             }
-            if (!IsInitialized(primary))
-                return false;
         }
 
-        return true;
+        return (hasConstructor && !hasPrimary) || IsInitialized(primary);
+    }
+
+    private static SemanticModel GetModel(SemanticModel model, TypeDeclarationSyntax declaration)
+    {
+        var tree = declaration.SyntaxTree!;
+        return ReferenceEquals(tree, model.SyntaxTree) ? model : model.Compilation.GetSemanticModel(tree);
     }
 
     private static bool IsInitialized(Flow flow)
@@ -107,7 +122,7 @@ internal static class MemberInitializationAnalysis
                     return new Flow(incoming);
                 case AssignmentOperation assignment:
                     var assigned = Analyze(assignment.Value, incoming);
-                    return IsAssignmentToMember(assignment) && assigned.Normal != Paths.None
+                    return assigned.Normal != Paths.None && IsAssignmentToMember(assignment)
                         ? assigned with { Normal = Paths.Assigned }
                         : assigned;
                 case ReturnOperation returned:

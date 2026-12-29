@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+/// <summary>
+/// Reports stored properties that lack initialization on a normal constructor exit.
+/// </summary>
+public class UninitializedPropertyAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9006"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Property is not initialized",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "'{0}' needs an initial value. Set it in an initializer or on every normal constructor path.",
+        category: "Initialization",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) {
+        context.EnableConcurrentExecution()
+        context.RegisterSymbolAction(AnalyzeProperty, SymbolKind.Property)
+    }
+
+    private static func AnalyzeProperty(context: SymbolAnalysisContext) {
+        let symbol: SourcePropertySymbol = context.Symbol else {
+            return
+        }
+        if !IsCandidate(symbol) {
+            return
+        }
+
+        for reference in symbol.DeclaringSyntaxReferences {
+            context.CancellationToken.ThrowIfCancellationRequested()
+            let declaration: PropertyDeclarationSyntax = reference.GetSyntax(context.CancellationToken) else {
+                continue
+            }
+            if HasExplicitGetAccessorImplementation(declaration) {
+                continue
+            }
+            let owner: TypeDeclarationSyntax = declaration.FirstAncestorOrSelf<TypeDeclarationSyntax>() else {
+                continue
+            }
+
+            let model = context.Compilation.GetSemanticModel(reference.SyntaxTree)
+            if MemberInitializationAnalysis.IsAssignedInInstanceInitialization(model, owner, symbol) {
+                continue
+            }
+
+            context.ReportDiagnostic(Diagnostic.Create(Descriptor, declaration.Identifier.GetLocation(), symbol.Name))
+        }
+    }
+
+    private static func IsCandidate(symbol: SourcePropertySymbol) -> bool =>
+        !symbol.IsRequired &&
+        !symbol.IsStatic &&
+        (symbol.IsAutoProperty || symbol.EmitAsFieldOnly) &&
+        symbol.BackingField?.Initializer is null &&
+        symbol.DeclaredAccessibility != Accessibility.NotApplicable
+
+    private static func HasExplicitGetAccessorImplementation(declaration: PropertyDeclarationSyntax) -> bool =>
+        declaration.ExpressionBody is not null ||
+        declaration.AccessorList?.Accessors.Any(static func(accessor) =>
+            accessor.Kind == SyntaxKind.GetAccessorDeclaration &&
+            (accessor.Body is not null || accessor.ExpressionBody is not null)) == true
+}

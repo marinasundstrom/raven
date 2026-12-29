@@ -17,6 +17,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port member initialization analysis (2026-12-29)
+
+Ported field and stored-property checks (RAV9032 and RAV9006), including
+normal and abrupt control flow through constructor bodies. Both versions
+reuse the current semantic model for its tree, look up other parts only
+for multiply declared types and avoid temporary arrays of constructors
+and primary declarations.
+
+The existing property verifier and the direct analyzer tests share the
+same 18 constructor cases. The new tests also run those cases on explicit
+fields and cover partial declarations across trees, generic instances,
+primary initialization and storage eligibility. All 50 passed against
+the original C# implementation and the Raven component before the C#
+optimization. Afterward the rebuilt C# workspace fixtures matched all
+45 baseline cases. All 7,821 shared .NET 11 cases matched, plus 64 Raven
+cases. ILVerify passed on the separate analyzer assembly emitted by the
+Raven-built compiler. Whole-library self-build validation is still pending.
+
 ## Port event delegate nullability analysis (2026-12-29)
 
 Ported RAV9003 and the existing public event type helpers. Both versions
