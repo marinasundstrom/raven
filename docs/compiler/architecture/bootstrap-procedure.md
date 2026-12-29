@@ -937,6 +937,18 @@ exist or that the compiler already runs on neoCLR.
 
 ## Artifact identity and build seeds
 
+Build the C# driver first. It runs the compiler during the initial .NET build
+of `Raven.CodeAnalysis.Raven`. Keep the C# compiler library out of the Raven
+project's compile references. Declare packages used by the port directly.
+Keep the `Seed` alias in the Raven parity test project for explicit comparisons.
+Reference pack discovery and compilation must use the selected implementation.
+
+Check the project's resolved references as well as the emitted assembly.
+An unused project reference can affect binding without appearing in emitted
+metadata. The shared text bootstrap test compiles the independent text sources
+against framework references alone, loads the resulting assembly and executes
+it. A full rebuild of the compiler library is a separate qualification step.
+
 An immutable build seed and a frozen development line are different things.
 During dual maintenance, retain exact seed compiler/library artifacts while
 continuing to fix C# source. Deliberately select and qualify a new seed revision

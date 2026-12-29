@@ -1,4 +1,5 @@
 using System.Reflection;
+
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
@@ -36,5 +37,7 @@ public sealed class SyntaxRuntimeIdentityTests
     {
         var assembly = typeof(TextSpan).Assembly;
         Assert.NotEmpty(assembly.GetTypes());
+        Assert.DoesNotContain(assembly.GetReferencedAssemblies(),
+            reference => reference.Name == "Raven.CodeAnalysis");
     }
 }

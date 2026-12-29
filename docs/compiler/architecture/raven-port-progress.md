@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Remove the seed from the Raven library dependency graph (2026-12-29)
+
+The Raven project now declares Mono.Cecil directly. MSBuild ResolveReferences
+on .NET SDK 11.0.100 changed from 195 references including the C# project to
+181 with zero project references. The only packages are Mono.Cecil 0.11.6
+and System.Reflection.MetadataLoadContext 9.0.0. The comparison test project
+retains its explicit seed alias. Assembly identity coverage now also checks
+that the selected implementation has no assembly reference to the C# compiler.
+
+The C# compiler at 41103f807 compiled all 2,869 Raven inputs without the seed
+as a metadata reference. Binding and emission took 1,544 seconds in total.
+The emitted .NET 11 library passed identity checks and 7,803 of 7,807 current
+direct tests. The four failures reproduce the two span constructor and two
+unchanged union name cases fixed after this snapshot in e0613b7eb and
+d238178c0. ILVerify reported four unverifiable stack allocations in attribute
+formatting, decimal metadata, decimal literal emission and union naming.
+The current C# parity project passed all 7,743 shared tests.
+
+With no C# compiler assembly in its host, that unmodified Raven library then
+compiled the 13 independent text inputs. Its output verified and passed the
+same 72 text tests as the C# implementation. This is a second-generation
+text check. Full library self-compilation remains a separate gate.
+
+- Raven library SHA-256 `dd2247c7f86be64d5c6bc21a4f5a51e27b6be8242c35988e0aa5915b8425b5ae`
+- Text library SHA-256 `2d90baa6309cfe6a1a6b2496e48d1d9d31110f21f40a5c112de253ac402daa7f`
+
 ## Bound union property name storage (2026-12-29)
 
 Both compilers now concatenate the invariant uppercase initial and the
