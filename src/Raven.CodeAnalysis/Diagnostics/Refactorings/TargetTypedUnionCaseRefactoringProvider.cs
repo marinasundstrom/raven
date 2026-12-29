@@ -25,9 +25,9 @@ public sealed class TargetTypedUnionCaseRefactoringProvider : CodeRefactoringPro
                     new TextChange(localDeclaration.Span, declarationSuggestion.RewrittenStatementText)));
         }
 
-        foreach (var expression in node.AncestorsAndSelf().OfType<ExpressionSyntax>())
+        for (SyntaxNode? current = node; current is not null; current = current.Parent)
         {
-            if (!RefactoringSelectionHelper.IntersectsSelection(context, expression.Span))
+            if (current is not ExpressionSyntax expression || !RefactoringSelectionHelper.IntersectsSelection(context, expression.Span))
                 continue;
 
             if (!TryCreateExpressionSuggestion(expression, semanticModel, out var expressionSuggestion))

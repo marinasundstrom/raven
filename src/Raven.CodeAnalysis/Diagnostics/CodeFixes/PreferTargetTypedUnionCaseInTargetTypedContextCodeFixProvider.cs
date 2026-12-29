@@ -23,21 +23,18 @@ public sealed class PreferTargetTypedUnionCaseInTargetTypedContextCodeFixProvide
         if (!diagnostic.Location.IsInSource)
             return;
 
-        string? rewritten = null;
-        if (SuggestionsDiagnosticProperties.TryGetRewriteSuggestion(diagnostic, out _, out var rewrittenFromProperties))
-            rewritten = rewrittenFromProperties;
-
-        if (string.IsNullOrWhiteSpace(rewritten))
-        {
-            var args = diagnostic.GetMessageArgs();
-            if (args.Length >= 2 && args[1] is string rewrittenFromArgs && !string.IsNullOrWhiteSpace(rewrittenFromArgs))
-                rewritten = rewrittenFromArgs;
-        }
-
-        if (string.IsNullOrWhiteSpace(rewritten))
+        if (!SuggestionsDiagnosticProperties.TryGetRewriteSuggestion(diagnostic, out var original, out var rewritten))
             return;
 
-        var change = new TextChange(diagnostic.Location.SourceSpan, rewritten);
+        var span = diagnostic.Location.SourceSpan;
+        var text = context.Document.Text;
+        if (span.End > text.Length)
+            return;
+
+        if (span.Length != original.Length || string.CompareOrdinal(text.ToString(), span.Start, original, 0, span.Length) != 0)
+            return;
+
+        var change = new TextChange(span, rewritten);
         context.RegisterCodeFix(
             CodeAction.CreateTextChange(
                 "Rewrite to target-typed union case syntax",

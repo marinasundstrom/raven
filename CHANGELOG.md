@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Union-case code fixes skip missing or stale rewrite data, preventing a
+  diagnostic type name from replacing a declaration.
+
 - The block-body code fix and refactoring select the closest declaration
   and preserve CRLF line endings. Both skip edits that would remove comments
   or directives around the expression.

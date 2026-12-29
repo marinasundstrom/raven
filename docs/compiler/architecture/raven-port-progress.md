@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port target-typed union case actions (2026-12-29)
+
+Ported both union case code fixes and the selection refactoring. The fixes
+check the analyzer's original text against the current source before editing.
+The old fallback could replace a whole declaration with the second message
+argument of RAV9010, a type name. Both versions now require the structured
+rewrite. The refactoring walks parent links directly and stops at the first
+applicable expression.
+
+All 20 shared cases matched on .NET 11, including five action tests. The
+71-input workspace component passed IL verification using the corrected C#
+seed and the self-built library from `0b8c9fe37`. All 26 existing adjacent
+C# cases and the five new tests passed. No native runtime was exercised.
+
 ## Port conversion to block bodies (2026-12-29)
 
 The RAV9025 fix and the matching refactoring now share a single edit in

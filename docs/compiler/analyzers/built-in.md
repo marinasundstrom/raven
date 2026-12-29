@@ -58,7 +58,10 @@ When suggestions are enabled, `RAV9010` and `RAV9011` check the declared
 cases of the union before proposing a shorter form. For example, a local
 with type `Shape` can use `.Circle(2)` for the case `Shape.Circle(2)`.
 A static factory such as `Shape.Create()` is left alone, even when it
-returns `Shape`.
+returns `Shape`. The two fixes require the original and replacement text
+stored by the analyzer. If the current source no longer matches the original
+declaration or case expression, the editor skips the edit. Diagnostic message
+arguments describe types and are never inserted as replacement source.
 
 The unused import check (`RAV9031`) considers wildcard namespace imports
 in the compilation unit and each namespace. Calls through an extension
