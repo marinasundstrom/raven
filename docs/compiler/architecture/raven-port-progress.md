@@ -20,6 +20,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reconcile symbol display helpers (2026-12-29)
+
+The API comparison found a C#-only internal extension,
+`UseSpecialTypesIfEnabled`. It returned its input on both branches and had
+no callers. Removed it from C# instead of adding a redundant Raven API.
+The 52 shared symbol display contract and format value tests passed by name
+before and after the C# cleanup and on the Raven library on .NET 11.
+
 ## Restore nested pattern traversal in the Raven walker (2026-12-29)
 
 Two new shared tests exposed missing overrides in the Raven implementation.
