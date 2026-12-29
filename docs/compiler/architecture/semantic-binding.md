@@ -60,11 +60,22 @@ The method produces a textual tree that shows how binders are nested for the cur
 
 ## Bound tree
 
-The semantic analysis of a syntax tree results in a Bound tree. It's the binders that create bound nodes.
+Binders turn syntax into bound nodes that describe what a program means.
+A bound expression can carry a type, a resolved symbol and child expressions.
+The code generator uses the bound tree to emit code.
 
-The Bound tree contains Bound nodes that represent meaning in the program, such as expressions and their bound symbols an child expressions. This tree is not tied to the syntax, but the units of meaning.
+### Querying bound nodes
 
-The code generator is using this bound tree when generating the actual IL (bytecode).
+The internal `SemanticModel.GetBoundNode` query defaults to
+`BoundTreeView.Original`. It can bind a surrounding expression to recover
+context such as the target type of a lambda. A query for an expanded macro
+can map the replacement back to the authored syntax.
+
+`BoundTreeView.Lowered` requests the result of lowering and uses a separate
+cache. An original node can serve as input to lowering. Only the lowering
+result belongs in the lowered cache, even when the pass returns its input
+unchanged. Query order must preserve both views. A single-node query rejects
+`BoundTreeView.Both` because it returns one node.
 
 ### Match binding split
 

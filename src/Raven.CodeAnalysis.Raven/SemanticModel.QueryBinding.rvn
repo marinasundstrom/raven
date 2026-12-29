@@ -206,7 +206,7 @@ public open partial class SemanticModel {
                 BindContextualRootForSemanticQuery(root)
             }
 
-            if TryFindBoundNodeBySyntax(contextual, node, out let result) {
+            if TryFindBoundNodeBySyntax(contextual, node, out let found) && found is BoundNode result {
                 CacheBoundNode(node, result, GetBinderForIncrementalSemanticQuery(node))
                 Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeContextualCacheHit()
                 boundNode = result

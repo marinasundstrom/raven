@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func LowerBoundNode(syntaxNode: SyntaxNode, binder: Binder, boundNode: BoundNode) -> BoundNode {
+        let rewritten = RewriteAsyncIfNeeded(syntaxNode, binder, boundNode)
+        let owner: Symbol = binder.ContainingSymbol else {
+            return rewritten
+        }
+        try {
+            return rewritten match {
+                BoundBlockStatement block => Lowerer.LowerBlock(owner, block)
+                BoundStatement statement => Lowerer.LowerStatement(owner, statement)
+                BoundExpression expression => Lowerer.LowerExpression(owner, expression)
+                _ => rewritten
+            }
+        } catch {
+            return rewritten
+        }
+    }
+
+    private func RewriteAsyncIfNeeded(syntaxNode: SyntaxNode, binder: Binder, boundNode: BoundNode) -> BoundNode {
+        let owner = binder.ContainingSymbol
+        if boundNode is BoundExpression expression && syntaxNode is ArrowExpressionClauseSyntax &&
+            owner is SourceMethodSymbol expressionMethod {
+            let body = ConvertExpressionBodyToBlock(expressionMethod, expression)
+            if AsyncLowerer.ShouldRewrite(expressionMethod, body) {
+                return AsyncLowerer.Rewrite(expressionMethod, body)
+            }
+            return boundNode
+        }
+
+        let block: BoundBlockStatement = boundNode else {
+            return boundNode
+        }
+        let fallback = (owner as SourceMethodSymbol) ?? TryGetEnclosingSourceMethod(syntaxNode)
+        let method = ResolveCanonicalSourceMethodForSyntax(syntaxNode, fallback)
+        if method is SourceMethodSymbol source && AsyncLowerer.ShouldRewrite(source, block) {
+            return AsyncLowerer.Rewrite(source, block)
+        }
+        if owner is SourceLambdaSymbol lambda && AsyncLowerer.ShouldRewrite(lambda, block) {
+            return AsyncLowerer.Rewrite(lambda, block).Body
+        }
+        if syntaxNode is CompilationUnitSyntax && TryGetTopLevelMainMethod(binder) is SourceMethodSymbol main &&
+            AsyncLowerer.ShouldRewrite(main, block) {
+            return AsyncLowerer.Rewrite(main, block)
+        }
+        return boundNode
+    }
+
+    private func ResolveCanonicalSourceMethodForSyntax(syntaxNode: SyntaxNode, fallback: SourceMethodSymbol?) -> SourceMethodSymbol? {
+        var current: SyntaxNode? = syntaxNode
+        while let node: SyntaxNode = current {
+            if let declaration: BaseMethodDeclarationSyntax = node {
+                return ResolveCanonicalSourceMethod(declaration, fallback)
+            }
+            current = node.Parent
+        }
+        return fallback
+    }
+
+    private func ResolveCanonicalSourceMethod(declaration: BaseMethodDeclarationSyntax,
+        fallback: SourceMethodSymbol? = null) -> SourceMethodSymbol? {
+        let declared = if object.ReferenceEquals(declaration.SyntaxTree, SyntaxTree) {
+            GetDeclaredSymbol(declaration) as SourceMethodSymbol
+        } else {
+            fallback
+        }
+        let method: SourceMethodSymbol = declared else {
+            return null
+        }
+        if method.IsAsync && !method.IsSignatureSkeleton {
+            return method
+        }
+        let syntax: MethodDeclarationSyntax = declaration else {
+            return method
+        }
+        let modifiers = syntax.Modifiers
+        for i in 0..modifiers.Count {
+            if modifiers[i].Kind == SyntaxKind.AsyncKeyword {
+                return FindAsyncMethodBySyntax(syntax, method) ?? method
+            }
+        }
+        return method
+    }
+
+    private func FindAsyncMethodBySyntax(syntax: MethodDeclarationSyntax, declared: SourceMethodSymbol) -> SourceMethodSymbol? {
+        if let container: NamedTypeSymbol = declared.ContainingType {
+            let count = syntax.ParameterList.Parameters.Count
+            let arity = syntax.TypeParameterList?.Parameters.Count ?? 0
+            for member in container.GetMembers(declared.Name) {
+                if member is SourceMethodSymbol candidate && candidate.IsAsync && !candidate.IsSignatureSkeleton &&
+                    candidate.Parameters.Length == count && candidate.TypeParameters.Length == arity &&
+                    DeclaresMethod(candidate, syntax) {
+                    return candidate
+                }
+            }
+        }
+
+        let name = syntax.Identifier.ValueText
+        for member in NamespaceSymbolExtensions.GetAllMembersRecursive(Compilation.Module.GlobalNamespace) {
+            let type: NamedTypeSymbol = member else {
+                continue
+            }
+            for item in type.GetMembers(name) {
+                if item is SourceMethodSymbol candidate && candidate.IsAsync && DeclaresMethod(candidate, syntax) {
+                    return candidate
+                }
+            }
+        }
+        return null
+    }
+
+    private static func DeclaresMethod(method: SourceMethodSymbol, syntax: MethodDeclarationSyntax) -> bool {
+        for reference in method.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == syntax.SyntaxTree && reference.Span == syntax.Span {
+                return true
+            }
+        }
+        return false
+    }
+}

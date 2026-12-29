@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Query original and lowered bound nodes (2026-12-29)
+
+The Raven semantic model now resolves bound nodes through macro replacements,
+contextual roots and function bodies. Original and lowered queries have
+separate paths in both implementations. Compilation units no longer probe
+the same original cache twice to populate a lowered entry. Async method
+lookup checks the containing type before searching the compilation and
+matches source references without constructing a sequence of candidates.
+
+Both implementations annotate unsuccessful syntax lookups as nullable.
+Raven checks the result explicitly in the incremental query. Invocation
+lookup now has a per-model recursion guard in Raven.
+
+On .NET 11 the C# build and hybrid matched 218 focused cases and 7,709
+parity cases. Two new query-order cases passed against the previous C#
+host and both revised builds. The IL-verified hybrid used the three Raven
+bound-node overloads, syntax lookup, incremental query and canonical
+method resolution with their private helpers. Other services still ran
+in C#.
+
+All 2,850 Raven inputs parsed. Direct semantic checks of 18 files found
+one remaining error. `SemanticModel.BinderConstruction.rvn` calls
+`BindCompilationUnit`, whose import, alias and namespace setup still
+needs to be ported.
+
 ## Register and validate macro declarations (2026-12-29)
 
 The Raven semantic model now registers source macros, resolves constraints

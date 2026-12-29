@@ -1676,134 +1676,128 @@ public partial class SemanticModel : MacroLoweringServices
             return memberAccessBoundNode;
         }
 
-        if (view is BoundTreeView.Lowered &&
-            TryResolveLoweringNode(node) is { } loweringNode &&
-            !ReferenceEquals(loweringNode, node))
-        {
-            return GetBoundNode(loweringNode, view);
-        }
+        if (view is BoundTreeView.Lowered && node is ArrowExpressionClauseSyntax arrow)
+            return GetBoundNode(arrow.Expression, view);
 
         if (node is CompilationUnitSyntax compilationUnit)
             EnsureTopLevelCompilationUnitBound(compilationUnit);
 
-        if (view is BoundTreeView.Original)
+        return view == BoundTreeView.Original ? GetOriginalBoundNode(node) : GetLoweredBoundNode(node);
+    }
+
+    private BoundNode GetOriginalBoundNode(SyntaxNode node)
+    {
+        var queries = Compilation.PerformanceInstrumentation.SemanticQuery;
+        if (TryGetCachedBoundNode(node) is { } cachedNode &&
+            !IsLikelyStaleFunctionBodyNode(cachedNode))
         {
-            if (TryGetCachedBoundNode(node) is { } cachedNode &&
-                !IsLikelyStaleFunctionBodyNode(cachedNode))
-            {
-                Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeCacheHit();
-                return cachedNode;
-            }
-
-            if (TryGetContextualBindingRoot(node, out var contextualRoot) &&
-                !ReferenceEquals(contextualRoot, node))
-            {
-                BoundNode? contextualBoundRoot = TryGetCachedBoundNode(contextualRoot);
-                if (contextualBoundRoot is not null &&
-                    TryFindBoundNodeBySyntax(contextualBoundRoot, node, out var cachedContextualNode) &&
-                    IsLikelyStaleFunctionBodyNode(cachedContextualNode))
-                {
-                    ClearCachedSemanticState(contextualRoot);
-                    contextualBoundRoot = null;
-                }
-
-                contextualBoundRoot ??= BindContextualRootForSemanticQuery(contextualRoot);
-
-                if (TryGetCachedBoundNode(node) is { } contextCachedNode &&
-                    !IsLikelyStaleFunctionBodyNode(contextCachedNode))
-                {
-                    Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeContextualCacheHit();
-                    return contextCachedNode;
-                }
-
-                if (TryFindBoundNodeBySyntax(contextualBoundRoot, node, out var contextualBoundNode))
-                {
-                    Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeContextualCacheHit();
-                    CacheBoundNode(node, contextualBoundNode, GetBinder(node));
-                    return contextualBoundNode;
-                }
-            }
-
-            if (TryGetEnclosingFunctionExpression(node, out var enclosingFunctionExpression))
-            {
-                var cachedInFunctionBody = TryGetCachedBoundNode(node);
-                if (cachedInFunctionBody is null || IsLikelyStaleFunctionBodyNode(cachedInFunctionBody))
-                {
-                    var rebindRoot = GetFunctionExpressionRebindRoot(enclosingFunctionExpression);
-                    ClearCachedSemanticState(rebindRoot);
-                    var reboundRoot = GetBoundNode(rebindRoot, view);
-                    if (TryGetCachedBoundNode(node) is { } reboundFromFunction)
-                    {
-                        Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeContextualCacheHit();
-                        return reboundFromFunction;
-                    }
-
-                    if (TryFindBoundNodeBySyntax(reboundRoot, node, out var reboundFromRoot))
-                    {
-                        Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeContextualCacheHit();
-                        CacheBoundNode(node, reboundFromRoot, GetBinder(node));
-                        return reboundFromRoot;
-                    }
-                }
-                else
-                {
-                    Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeCacheHit();
-                    return cachedInFunctionBody;
-                }
-            }
-
-            if (node is CompilationUnitSyntax compilationUnitNode)
-            {
-                EnsureTopLevelCompilationUnitBound(compilationUnitNode);
-                if (TryGetCachedBoundNode(compilationUnitNode) is { } cachedCompilationUnit)
-                {
-                    Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeCacheHit();
-                    return cachedCompilationUnit;
-                }
-
-                return CreateSyntheticTopLevelBlock(compilationUnitNode);
-            }
-
-            if (node is GlobalStatementSyntax globalStatementNode)
-                return BindContextualRootForSemanticQuery(globalStatementNode);
-
-            Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeBindFallback();
-            if (IsMemberInitializerExpression(node))
-                return BindContextualRootForSemanticQuery(node);
-
-            var binder = GetBinder(node);
-            var bound = BindNodeWithCurrentDiagnosticMode(binder, node);
-
-            if (node is BlockStatementSyntax blockSyntax &&
-                bound is BoundBlockStatement boundBlock &&
-                !boundBlock.Statements.Any() &&
-                blockSyntax.Statements.Count > 0 &&
-                node.Parent is { } methodDeclaration &&
-                binder is not MethodBodyBinder &&
-                TryResolveMethodSymbolForDeclaration(methodDeclaration, out var methodSymbol))
-            {
-                var fallbackParentBinder = GetMethodBodyParentBinder(methodDeclaration, binder.ParentBinder, ensureSourceDeclarations: true);
-                var methodBodyBinder = new MethodBodyBinder(methodSymbol, fallbackParentBinder);
-                CacheBinder(node, methodBodyBinder);
-                bound = BindNodeWithCurrentDiagnosticMode(methodBodyBinder, node);
-            }
-
-            return bound;
+            queries.RecordBoundNodeCacheHit();
+            return cachedNode;
         }
 
+        if (TryGetContextualBindingRoot(node, out var contextualRoot) &&
+            !ReferenceEquals(contextualRoot, node))
+        {
+            BoundNode? contextualBoundRoot = TryGetCachedBoundNode(contextualRoot);
+            if (contextualBoundRoot is not null &&
+                TryFindBoundNodeBySyntax(contextualBoundRoot, node, out var cachedContextualNode) &&
+                IsLikelyStaleFunctionBodyNode(cachedContextualNode))
+            {
+                ClearCachedSemanticState(contextualRoot);
+                contextualBoundRoot = null;
+            }
+
+            contextualBoundRoot ??= BindContextualRootForSemanticQuery(contextualRoot);
+
+            if (TryGetCachedBoundNode(node) is { } contextCachedNode &&
+                !IsLikelyStaleFunctionBodyNode(contextCachedNode))
+            {
+                queries.RecordBoundNodeContextualCacheHit();
+                return contextCachedNode;
+            }
+
+            if (TryFindBoundNodeBySyntax(contextualBoundRoot, node, out var contextualBoundNode))
+            {
+                queries.RecordBoundNodeContextualCacheHit();
+                CacheBoundNode(node, contextualBoundNode, GetBinder(node));
+                return contextualBoundNode;
+            }
+        }
+
+        if (TryGetEnclosingFunctionExpression(node, out var enclosingFunctionExpression))
+        {
+            var cachedInFunctionBody = TryGetCachedBoundNode(node);
+            if (cachedInFunctionBody is null || IsLikelyStaleFunctionBodyNode(cachedInFunctionBody))
+            {
+                var rebindRoot = GetFunctionExpressionRebindRoot(enclosingFunctionExpression);
+                ClearCachedSemanticState(rebindRoot);
+                var reboundRoot = GetBoundNode(rebindRoot, BoundTreeView.Original);
+                if (TryGetCachedBoundNode(node) is { } reboundFromFunction)
+                {
+                    queries.RecordBoundNodeContextualCacheHit();
+                    return reboundFromFunction;
+                }
+
+                if (TryFindBoundNodeBySyntax(reboundRoot, node, out var reboundFromRoot))
+                {
+                    queries.RecordBoundNodeContextualCacheHit();
+                    CacheBoundNode(node, reboundFromRoot, GetBinder(node));
+                    return reboundFromRoot;
+                }
+            }
+            else
+            {
+                queries.RecordBoundNodeCacheHit();
+                return cachedInFunctionBody;
+            }
+        }
+
+        if (node is CompilationUnitSyntax compilationUnitNode)
+        {
+            EnsureTopLevelCompilationUnitBound(compilationUnitNode);
+            if (TryGetCachedBoundNode(compilationUnitNode) is { } cachedCompilationUnit)
+            {
+                queries.RecordBoundNodeCacheHit();
+                return cachedCompilationUnit;
+            }
+
+            return CreateSyntheticTopLevelBlock(compilationUnitNode);
+        }
+
+        if (node is GlobalStatementSyntax globalStatementNode)
+            return BindContextualRootForSemanticQuery(globalStatementNode);
+
+        queries.RecordBoundNodeBindFallback();
+        if (IsMemberInitializerExpression(node))
+            return BindContextualRootForSemanticQuery(node);
+
+        var binder = GetBinder(node);
+        var bound = BindNodeWithCurrentDiagnosticMode(binder, node);
+
+        if (node is BlockStatementSyntax blockSyntax &&
+            bound is BoundBlockStatement boundBlock &&
+            !boundBlock.Statements.Any() &&
+            blockSyntax.Statements.Count > 0 &&
+            node.Parent is { } methodDeclaration &&
+            binder is not MethodBodyBinder &&
+            TryResolveMethodSymbolForDeclaration(methodDeclaration, out var methodSymbol))
+        {
+            var fallbackParentBinder = GetMethodBodyParentBinder(methodDeclaration, binder.ParentBinder, ensureSourceDeclarations: true);
+            var methodBodyBinder = new MethodBodyBinder(methodSymbol, fallbackParentBinder);
+            CacheBinder(node, methodBodyBinder);
+            bound = BindNodeWithCurrentDiagnosticMode(methodBodyBinder, node);
+        }
+
+        return bound;
+    }
+
+    private BoundNode GetLoweredBoundNode(SyntaxNode node)
+    {
+        var queries = Compilation.PerformanceInstrumentation.SemanticQuery;
         if (TryGetCachedLoweredBoundNode(node) is { } loweredCached)
         {
-            Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeLoweredCacheHit();
+            queries.RecordBoundNodeLoweredCacheHit();
             return loweredCached;
-        }
-
-        if (node is CompilationUnitSyntax &&
-            TryGetCachedBoundNode(node) is not { } &&
-            TryGetCachedBoundNode(TryResolveLoweringNode(node) ?? node) is { } loweredTarget)
-        {
-            CacheLoweredBoundNode(node, loweredTarget, GetBinder(node));
-            Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeLoweredCacheHit();
-            return loweredTarget;
         }
 
         var binderForLowering = GetBinder(node);
@@ -1818,7 +1812,7 @@ public partial class SemanticModel : MacroLoweringServices
         }
 
         boundNode ??= BindNodeWithCurrentDiagnosticMode(binderForLowering, node);
-        Compilation.PerformanceInstrumentation.SemanticQuery.RecordBoundNodeLoweredFallback();
+        queries.RecordBoundNodeLoweredFallback();
         var loweredNode = LowerBoundNode(node, binderForLowering, boundNode);
         CacheLoweredBoundNode(node, loweredNode, binderForLowering);
         return loweredNode;
@@ -1927,9 +1921,9 @@ public partial class SemanticModel : MacroLoweringServices
         return (BoundExpression)GetBoundNode((SyntaxNode)expression);
     }
 
-    private bool TryFindBoundNodeBySyntax(BoundNode root, SyntaxNode targetSyntax, out BoundNode boundNode)
+    private bool TryFindBoundNodeBySyntax(BoundNode root, SyntaxNode targetSyntax, [NotNullWhen(true)] out BoundNode? boundNode)
     {
-        boundNode = _boundNodes.Syntax.Find(root, targetSyntax)!;
+        boundNode = _boundNodes.Syntax.Find(root, targetSyntax);
         return boundNode is not null;
     }
 
@@ -2015,45 +2009,58 @@ public partial class SemanticModel : MacroLoweringServices
         if (methodDeclaration is not MethodDeclarationSyntax methodSyntax)
             return declared;
 
-        if (!methodSyntax.Modifiers.Any(modifier => modifier.Kind == SyntaxKind.AsyncKeyword))
-            return declared;
+        var modifiers = methodSyntax.Modifiers;
+        for (var i = 0; i < modifiers.Count; i++)
+        {
+            if (modifiers[i].Kind == SyntaxKind.AsyncKeyword)
+                return FindAsyncMethodBySyntax(methodSyntax, declared) ?? declared;
+        }
 
-        if (declared.ContainingType is not NamedTypeSymbol containingType)
-            return FindCompilationWideAsyncMethodBySyntax(methodSyntax) ?? declared;
-
-        var parameterCount = methodSyntax.ParameterList?.Parameters.Count ?? 0;
-        var arity = methodSyntax.TypeParameterList?.Parameters.Count ?? 0;
-
-        var candidate = containingType
-            .GetMembers(declared.Name)
-            .OfType<SourceMethodSymbol>()
-            .FirstOrDefault(candidate =>
-                candidate.IsAsync &&
-                !candidate.IsSignatureSkeleton &&
-                candidate.Parameters.Length == parameterCount &&
-                candidate.TypeParameters.Length == arity &&
-                candidate.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == methodSyntax.SyntaxTree &&
-                    reference.Span == methodSyntax.Span))
-            ?? FindCompilationWideAsyncMethodBySyntax(methodSyntax);
-
-        return candidate ?? declared;
+        return declared;
     }
 
-    private SourceMethodSymbol? FindCompilationWideAsyncMethodBySyntax(MethodDeclarationSyntax methodSyntax)
+    private SourceMethodSymbol? FindAsyncMethodBySyntax(MethodDeclarationSyntax syntax, SourceMethodSymbol declared)
     {
-        var targetTree = methodSyntax.SyntaxTree;
-        var targetSpan = methodSyntax.Span;
+        if (declared.ContainingType is NamedTypeSymbol container)
+        {
+            var count = syntax.ParameterList.Parameters.Count;
+            var arity = syntax.TypeParameterList?.Parameters.Count ?? 0;
+            foreach (var member in container.GetMembers(declared.Name))
+            {
+                if (member is SourceMethodSymbol candidate && candidate.IsAsync && !candidate.IsSignatureSkeleton &&
+                    candidate.Parameters.Length == count && candidate.TypeParameters.Length == arity &&
+                    DeclaresMethod(candidate, syntax))
+                {
+                    return candidate;
+                }
+            }
+        }
 
-        return Compilation.Module.GlobalNamespace
-            .GetAllMembersRecursive()
-            .OfType<NamedTypeSymbol>()
-            .SelectMany(type => type.GetMembers(methodSyntax.Identifier.ValueText).OfType<SourceMethodSymbol>())
-            .FirstOrDefault(method =>
-                method.IsAsync &&
-                method.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan));
+        var name = syntax.Identifier.ValueText;
+        foreach (var member in Compilation.Module.GlobalNamespace.GetAllMembersRecursive())
+        {
+            if (member is not NamedTypeSymbol type)
+                continue;
+
+            foreach (var item in type.GetMembers(name))
+            {
+                if (item is SourceMethodSymbol candidate && candidate.IsAsync && DeclaresMethod(candidate, syntax))
+                    return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool DeclaresMethod(SourceMethodSymbol method, MethodDeclarationSyntax syntax)
+    {
+        foreach (var reference in method.DeclaringSyntaxReferences)
+        {
+            if (reference.SyntaxTree == syntax.SyntaxTree && reference.Span == syntax.Span)
+                return true;
+        }
+
+        return false;
     }
 
     private SourceMethodSymbol? ResolveCanonicalSourceMethodForSyntax(SyntaxNode syntaxNode, SourceMethodSymbol? fallback)
@@ -2065,15 +2072,6 @@ public partial class SemanticModel : MacroLoweringServices
         }
 
         return fallback;
-    }
-
-    private SyntaxNode? TryResolveLoweringNode(SyntaxNode syntaxNode)
-    {
-        return syntaxNode switch
-        {
-            ArrowExpressionClauseSyntax arrow => arrow.Expression,
-            _ => null
-        };
     }
 
     private static BoundBlockStatement ConvertExpressionBodyToBlock(SourceMethodSymbol method, BoundExpression expression)

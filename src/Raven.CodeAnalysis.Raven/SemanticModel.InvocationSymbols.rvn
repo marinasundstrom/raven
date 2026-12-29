@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Concurrent.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
@@ -8,6 +9,8 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private readonly field _availableInvocationSymbolInfoInProgress = ConcurrentDictionary<SyntaxNode, byte>()
+
     private func TryGetAvailableInvocationSymbolInfo(node: SyntaxNode, out info: SymbolInfo) -> bool {
         info = SymbolInfo.None
         let invocation: InvocationExpressionSyntax = TryGetInvocationForSymbolInfoNode(node) else {
