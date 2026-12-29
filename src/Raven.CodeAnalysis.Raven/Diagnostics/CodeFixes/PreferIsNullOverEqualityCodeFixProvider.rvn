@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class PreferIsNullOverEqualityCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(PreferIsNullOverEqualityAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, PreferIsNullOverEqualityAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node = root.FindNode(diagnostic.Location.SourceSpan)
+        let binary: InfixOperatorExpressionSyntax = node.FirstAncestorOrSelf<InfixOperatorExpressionSyntax>() else {
+            return
+        }
+        if binary.OperatorToken.Kind is not (SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken) {
+            return
+        }
+
+        let leftIsNull = IsNullLiteral(binary.Left)
+        if !leftIsNull && !IsNullLiteral(binary.Right) {
+            return
+        }
+
+        let expression = if leftIsNull {
+            binary.Right
+        } else {
+            binary.Left
+        }
+        // The retained operand keeps its own trivia. Never discard comments or directives.
+        let text = context.Document.Text
+        var i = if leftIsNull {
+            binary.Span.Start
+        } else {
+            expression.Span.End
+        }
+        let end = if leftIsNull {
+            expression.Span.Start
+        } else {
+            binary.Span.End
+        }
+        while i < end {
+            if text[i] is '/' or '#' {
+                return
+            }
+            i += 1
+        }
+
+        let replacement = if binary.OperatorToken.Kind == SyntaxKind.EqualsEqualsToken {
+            "$expression is null"
+        } else {
+            "$expression is not null"
+        }
+        let change = TextChange(binary.Span, replacement)
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Use strict null check", context.Document.Id, change, nameof(PreferIsNullOverEqualityCodeFixProvider)))
+    }
+
+    private static func IsNullLiteral(expression: ExpressionSyntax) -> bool {
+        var current = expression
+        while let parenthesized: ParenthesizedExpressionSyntax = current {
+            current = parenthesized.Expression
+        }
+        return current.Kind == SyntaxKind.NullLiteralExpression
+    }
+}

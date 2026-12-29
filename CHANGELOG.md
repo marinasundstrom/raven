@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The null-comparison code fix skips edits that would discard a comment or
+  directive. Comments inside the retained operand stay in place.
+
 - Expression-body conversion now finds the nearest local function when the
   selection is inside a method.
 

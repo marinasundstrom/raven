@@ -17,6 +17,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the null-comparison code fix (2026-12-29)
+
+Both providers use the document tree and walk directly to the nearest infix
+expression. They skip a rewrite if the removed region contains a comment
+or directive marker. The original C# provider lost comments on either side
+of the comparison. The retained operand keeps its parentheses and trivia.
+
+On .NET 11 the seven shared cases passed in both implementations. C# passed
+8,316 shared and 29 adjacent cases. The Raven component passed ILVerify,
+8,305 matching cases and 64 additional checks against the dc52fddb0 snapshot
+workspace. The eleven incremental compilation cases ran separately on the
+whole-library build. The loop, lexical binding and declaration separator
+style fixes belong to Raven.Analyzers and remain outside the compiler port.
+
+Across the self-build at 0b8c9fe37 and the latest component, 31 named
+public types from the C# assembly still lack a matching metadata name.
+This excludes ten generated SymbolExtensions containers. The outstanding
+areas include built-in provider registration, fixes and refactorings,
+completion, editing, RavenWorkspace, persistence and MSBuild integration.
+Matching names say nothing about member completeness or semantic parity.
+Next, complete document semantic queries and workspace diagnostics before
+porting providers that depend on them.
+
 ## Port expression-body, redundant accessor and var-to-let fixes (2026-12-29)
 
 Ported three syntax fixes and the matching expression-body and redundant
