@@ -512,6 +512,9 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/QualifiedNameBindingTests.cs" Link="QualifiedNameBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/GenericNameBindingTests.cs" Link="GenericNameBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/IdentifierBindingTests.cs" Link="IdentifierBindingTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/CompilationTestBase.cs" Link="CompilationTestBase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Binding/SemanticModelSyntaxOwnershipTests.cs" Link="SemanticModelSyntaxOwnershipTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Caching/SemanticModelCachingTests.cs" Link="SemanticModelCachingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Binding/NodeInterestBindingTests.cs" Link="NodeInterestBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Resolution/CompilationUnitImportTests.cs" Link="CompilationUnitImportTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Analysis/LiteralHoverPreviewFormatterTests.cs" Link="LiteralHoverPreviewFormatterTests.cs" />

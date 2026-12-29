@@ -20,6 +20,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share semantic model cache and syntax ownership tests (2026-12-29)
+
+The final cache observation distinguishes non-reporting bound nodes from
+entries created during diagnostics. The Raven implementation delegates to
+the same cache used by the semantic model. The two existing C# suites now
+use their original compilation fixture in both parity projects.
+
+The .NET 11 baseline and both parity runs passed the same 90 cases by name.
+Raven used the previous lifecycle host with the IL-verified internal method
+linked in. This checks detached syntax, query order and diagnostic reporting
+without exposing test helpers to public API consumers.
+
 ## Exercise incremental compilation reuse and binder lifetimes (2026-12-29)
 
 The Raven semantic model now supplies the internal lifecycle snapshots,

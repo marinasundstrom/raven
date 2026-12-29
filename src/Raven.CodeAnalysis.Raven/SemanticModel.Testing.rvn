@@ -6,6 +6,8 @@ import Raven.CodeAnalysis.Syntax.*
 public open partial class SemanticModel {
     internal func HasCachedBoundNodeForTesting(node: SyntaxNode) -> bool => TryGetCachedBoundNode(node) is not null
 
+    internal func IsCachedBoundNodeNonReportingForTesting(node: SyntaxNode) -> bool => _boundNodes.IsNonReporting(node)
+
     internal func GetIncrementalSemanticQueryBinderForTesting(node: SyntaxNode) -> Binder {
         EnsureDeclarations()
         EnsureMemberSignaturesDeclared()
