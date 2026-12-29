@@ -9,6 +9,7 @@ using Raven.CodeAnalysis.Tests;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
+[Trait("Target", "DotNet")]
 public sealed class MetadataExtensionMethodSemanticTests : CompilationTestBase
 {
     protected override MetadataReference[] GetMetadataReferences()

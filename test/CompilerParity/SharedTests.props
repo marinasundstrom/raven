@@ -9,6 +9,20 @@
     <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/Raven.Core/Raven.Core.rvnproj"
                       Aliases="RavenCoreFixture"
                       AdditionalProperties="RavenGenerateDocumentation=false;GenerateDocumentationFile=false;GenerateMarkdownDocumentationFile=false" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../MetadataFixtures/ExtensionMethodsFixture/ExtensionMethodsFixture.csproj" />
+    <None Include="$(MSBuildThisFileDirectory)../MetadataFixtures/CoreDocumentation/Raven.Core.docs/**/*"
+          Link="Raven.Core.docs/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataReferences.cs" Link="TestMetadataReferences.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionExistingBehaviorTests.cs" Link="Completion/CompletionExistingBehaviorTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/FormattableInterpolationTests.cs" Link="CodeGen/FormattableInterpolationTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/InterpolationHandlerTests.cs" Link="CodeGen/InterpolationHandlerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/NullableExtensionReceiverExecutionTests.cs" Link="CodeGen/NullableExtensionReceiverExecutionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Metadata/NullableFlowAttributeMetadataTests.cs" Link="Semantics/Metadata/NullableFlowAttributeMetadataTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PESymbolRegressionTests.cs" Link="Symbols/PESymbolRegressionTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Types/NullableMetadataBindingTests.cs" Link="Semantics/Types/NullableMetadataBindingTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Invocation/GenericMethodTests.cs" Link="Semantics/Functions/Invocation/GenericMethodTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Extensions/MetadataExtensionMethodSemanticTests.cs" Link="Semantics/Extensions/MetadataExtensionMethodSemanticTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Extensions/MetadataStaticExtensionMemberSemanticTests.cs" Link="Semantics/Extensions/MetadataStaticExtensionMemberSemanticTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataReferences.RavenCore.cs" Link="TestMetadataReferences.RavenCore.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CarrierConditionalAccessTests.cs" Link="CodeGen/CarrierConditionalAccessTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CarrierUnwrapTests.cs" Link="CodeGen/CarrierUnwrapTests.cs" />

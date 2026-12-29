@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exercise imported extension methods and external documentation (2026-12-29)
+
+Shared ten original test files and the existing .NET extension fixture.
+The initial Raven run passed 287 of 301 cases. Four external documentation
+lookups and ten TryParse projection checks failed because the parity output
+lacked the Raven.Core Markdown sidecar. Supplying the original sidecar
+restored all 32 cases in that class without compiler changes.
+
+The parity projects now copy a fixture with the manifest and 14 referenced
+symbol entries. All 301 cases matched by name in the original suite, C#
+parity and a clean Raven harness on .NET 11. Both parity outputs contained
+identical documentation and extension fixture binaries. The Raven run
+used the earlier library plus the separately compiled Raven extension
+properties. The results cover reading documentation, not generating it.
+
 ## Run diagnostic verification and inference tests against both compilers (2026-12-29)
 
 Shared the C# diagnostic verifier, matcher, base class and verifier tests

@@ -11,6 +11,7 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
+[Trait("Target", "DotNet")]
 public sealed class MetadataStaticExtensionMemberSemanticTests : CompilationTestBase
 {
     [Fact]

@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 using Xunit;
 
