@@ -10,6 +10,25 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 
 public class CompletionServiceAttributeTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("Pu|ff", "Pure")]
+    [InlineData("System.Obs|cure", "Obsolete")]
+    public void AttributeNameFiltersAtCaretAndReplacesWholeIdentifier(string markedName, string expected)
+    {
+        var marked = $"class PureAttribute : System.Attribute {{}}\n[{markedName}]\nfunc Test() {{}}";
+        var position = marked.IndexOf('|');
+        var tree = SyntaxTree.ParseText(marked.Replace("|", ""));
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default);
+
+        var items = new CompletionService().GetCompletions(compilation, tree, position);
+        var item = Assert.Single(items.Where(item => item.DisplayText == expected));
+        Assert.Equal(expected, item.InsertionText);
+        Assert.Equal(markedName.Split('.')[^1].Replace("|", ""), tree.GetText().ToString(item.ReplacementSpan));
+    }
+
     [Fact]
     public void GetCompletions_InAttributeName_ReturnsAttributeTypesWithoutSuffix()
     {

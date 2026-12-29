@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Attribute completion now filters up to the caret when editing an existing
+  name and replaces the whole identifier, preserving any namespace qualifier.
+
 - Member completion now uses the semantic model's constructor and lambda
   types. Conditional access completion checks the available type arguments
   before selecting an `Optional` or `Result` payload.

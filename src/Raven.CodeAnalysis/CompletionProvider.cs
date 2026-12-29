@@ -1001,69 +1001,6 @@ public static class CompletionProvider
             ));
         }
 
-        void AddAttributeCompletionItem(NamedTypeSymbol type, string prefix, TextSpan replacementSpan)
-        {
-            if (!IsAccessible(type) || !IsAttributeType(type) || !AttributeNameMatchesPrefix(type, prefix))
-                return;
-
-            var name = GetAttributeCompletionName(type);
-            var escapedName = CompletionText.EscapeIdentifierForInsertion(name, model.SyntaxTree.Options.EnableCharKeyword);
-            var dedupKey = type.ToFullyQualifiedMetadataName() ?? type.Name;
-
-            if (!seen.Add(dedupKey))
-                return;
-
-            completions.Add(new CompletionItem(
-                DisplayText: escapedName,
-                InsertionText: escapedName,
-                ReplacementSpan: replacementSpan,
-                CursorOffset: escapedName.Length,
-                Description: SafeToDisplayString(type),
-                Symbol: type));
-        }
-
-        void AddAttributeTypeCompletions(string prefix, TextSpan replacementSpan)
-        {
-            foreach (var symbol in binder.LookupAvailableSymbols())
-            {
-                if (symbol is NamedTypeSymbol type)
-                    AddAttributeCompletionItem(type, prefix, replacementSpan);
-            }
-        }
-
-        void AddNamespaceCompletionItem(NamespaceSymbol namespaceSymbol, string prefix, TextSpan replacementSpan)
-        {
-            if (!NameMatchesPrefix(namespaceSymbol.Name, prefix))
-                return;
-
-            var (displayText, insertText, dedupKey) = CreateCompletionParts(namespaceSymbol);
-
-            if (!seen.Add(dedupKey))
-                return;
-
-            completions.Add(new CompletionItem(
-                DisplayText: displayText,
-                InsertionText: insertText,
-                ReplacementSpan: replacementSpan,
-                Description: SafeToDisplayString(namespaceSymbol),
-                Symbol: namespaceSymbol));
-        }
-
-        void AddQualifiedAttributeNameCompletions(NamespaceOrTypeSymbol nsOrType, string prefix, TextSpan replacementSpan)
-        {
-            var members = nsOrType is NamespaceSymbol attributeNamespace
-                ? GetNamespaceCompletionMembers(attributeNamespace)
-                : nsOrType.GetMembers().Where(IsAccessible);
-
-            foreach (var member in members)
-            {
-                if (member is NamespaceSymbol namespaceSymbol)
-                    AddNamespaceCompletionItem(namespaceSymbol, prefix, replacementSpan);
-                else if (member is NamedTypeSymbol type)
-                    AddAttributeCompletionItem(type, prefix, replacementSpan);
-            }
-        }
-
         NamespaceOrTypeSymbol? TryResolveAttributeCompletionReceiver(NameSyntax name)
         {
             var metadataName = name.ToString();
@@ -1516,7 +1453,7 @@ public static class CompletionProvider
         {
             if (attribute.Name is NameSyntax name &&
                 TryResolveNamespaceOrType(name) is NamedTypeSymbol namedType &&
-                IsAttributeType(namedType))
+                AttributeCompletion.IsAttributeType(namedType))
             {
                 return namedType;
             }
@@ -1527,35 +1464,6 @@ public static class CompletionProvider
 
             return binder.LookupType(attributeName) as NamedTypeSymbol
                 ?? model.Compilation.GetTypeByMetadataName(attributeName) as NamedTypeSymbol;
-        }
-
-        static bool IsAttributeType(NamedTypeSymbol type)
-            => type.Name.EndsWith("Attribute", StringComparison.Ordinal) ||
-               type.BaseType?.ToFullyQualifiedMetadataName() == "System.Attribute";
-
-        static string GetAttributeCompletionName(NamedTypeSymbol type)
-        {
-            const string suffix = "Attribute";
-            return type.Name.EndsWith(suffix, StringComparison.Ordinal) &&
-                   type.Name.Length > suffix.Length
-                ? type.Name[..^suffix.Length]
-                : type.Name;
-        }
-
-        static bool AttributeNameMatchesPrefix(NamedTypeSymbol type, string prefix)
-            => NameMatchesPrefix(GetAttributeCompletionName(type), prefix) ||
-               NameMatchesPrefix(type.Name, prefix);
-
-        static bool IsAttributeNameCompletionPosition(AttributeSyntax attribute, int position)
-        {
-            if (position < attribute.Name.Span.Start)
-                return false;
-
-            if (attribute.ArgumentList is not null &&
-                position >= attribute.ArgumentList.Span.Start)
-                return false;
-
-            return position <= Math.Max(attribute.Name.Span.End, attribute.Name.Span.Start);
         }
 
         static TypeSymbol? TryGetAttributeConstructorParameterType(
@@ -2208,39 +2116,19 @@ public static class CompletionProvider
             }
         }
 
-        var attributeNameContext = token.GetAncestor<AttributeSyntax>();
-        if (attributeNameContext is not null &&
-            IsAttributeNameCompletionPosition(attributeNameContext, position))
+        if (token.GetAncestor<AttributeSyntax>() is { } attribute &&
+            AttributeCompletion.Create(attribute, position, tokenValueText, replacementSpan) is { } site)
         {
-            if (attributeNameContext.Name is QualifiedNameSyntax attributeQualifiedName &&
-                attributeQualifiedName.Right is SimpleNameSyntax attributeSimpleName &&
-                position >= attributeQualifiedName.DotToken.Span.End)
-            {
-                var receiver = TryResolveAttributeCompletionReceiver(attributeQualifiedName.Left);
-                if (receiver is NamespaceOrTypeSymbol nsOrType)
+            IEnumerable<Symbol> candidates = site.Receiver is null
+                ? binder.LookupAvailableSymbols().OfType<NamedTypeSymbol>().Where(IsAccessible)
+                : TryResolveAttributeCompletionReceiver(site.Receiver) switch
                 {
-                    var attributePrefix = attributeSimpleName.Identifier.IsMissing
-                        ? string.Empty
-                        : attributeSimpleName.Identifier.ValueText;
-                    var attributeNameSpan = attributeSimpleName.Identifier.IsMissing
-                        ? new TextSpan(position, 0)
-                        : attributeSimpleName.Identifier.Span;
-                    AddQualifiedAttributeNameCompletions(nsOrType, attributePrefix, attributeNameSpan);
-                }
+                    NamespaceSymbol ns => GetNamespaceCompletionMembers(ns),
+                    { } receiver => receiver.GetMembers().Where(IsAccessible),
+                    null => []
+                };
 
-                return completions;
-            }
-
-            var unqualifiedAttributePrefix = tokenValueText;
-            var unqualifiedAttributeSpan = replacementSpan;
-            if (attributeNameContext.Name is SimpleNameSyntax unqualifiedAttributeSimple &&
-                !unqualifiedAttributeSimple.Identifier.IsMissing)
-            {
-                unqualifiedAttributePrefix = unqualifiedAttributeSimple.Identifier.ValueText;
-                unqualifiedAttributeSpan = unqualifiedAttributeSimple.Identifier.Span;
-            }
-
-            AddAttributeTypeCompletions(unqualifiedAttributePrefix, unqualifiedAttributeSpan);
+            site.AddItems(candidates, model.SyntaxTree.Options.EnableCharKeyword, seen, completions);
             return completions;
         }
 

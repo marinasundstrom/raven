@@ -18,6 +18,12 @@ generic arities remain separate completion entries. Type insertion uses the bare
 identifier; method insertion retains the existing call parentheses. Overloads with
 the same name and generic arity remain grouped.
 
+Attribute name completion filters on the text before the caret and replaces
+the entire identifier under it. For example, accepting `Obsolete` at
+`[System.Obs|cure]` produces `[System.Obsolete]`. The qualifier stays intact.
+Typing part of the `Attribute` suffix still matches the full type name.
+Inside the argument list, ordinary argument completion takes over.
+
 Import and ordinary symbol completions escape names using the parse options of
 the file being edited. For example, a type named `char` is inserted as `@char`
 when `EnableCharKeyword` is on and as `char` when it is off. The declaring

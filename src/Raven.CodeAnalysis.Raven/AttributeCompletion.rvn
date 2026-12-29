@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct AttributeCompletion(Receiver: NameSyntax?, Prefix: string, ReplacementSpan: TextSpan) {
+    static func Create(attribute: AttributeSyntax, position: int, fallbackPrefix: string,
+        fallbackSpan: TextSpan) -> AttributeCompletion? {
+        let name = attribute.Name
+        if position < name.Span.Start || position > name.Span.End ||
+            attribute.ArgumentList is { } arguments && position >= arguments.Span.Start {
+            return null
+        }
+
+        if name is QualifiedNameSyntax qualified && qualified.Right is SimpleNameSyntax right &&
+            position >= qualified.DotToken.Span.End {
+            return FromIdentifier(qualified.Left, right.Identifier, position)
+        }
+
+        return if let simple: SimpleNameSyntax = name {
+            FromIdentifier(null, simple.Identifier, position)
+        } else {
+            AttributeCompletion(null, fallbackPrefix, fallbackSpan)
+        }
+    }
+
+    private static func FromIdentifier(receiver: NameSyntax?, identifier: SyntaxToken, position: int) -> AttributeCompletion {
+        return if identifier.IsMissing {
+            AttributeCompletion(receiver, string.Empty, TextSpan(position, 0))
+        } else {
+            AttributeCompletion(receiver, CompletionText.GetPrefix(identifier, position), identifier.Span)
+        }
+    }
+
+    static func IsAttributeType(type: NamedTypeSymbol) -> bool =>
+        type.Name.EndsWith("Attribute", StringComparison.Ordinal) ||
+        type.BaseType?.ToFullyQualifiedMetadataName() == "System.Attribute"
+
+    func AddItems(accessibleSymbols: IEnumerable<Symbol>, enableCharKeyword: bool, seen: HashSet<string>,
+        items: List<CompletionItem>) -> () {
+        let suffix = "Attribute"
+        for symbol in accessibleSymbols {
+            if !CompletionText.NameMatchesPrefix(symbol.Name, Prefix) {
+                continue
+            }
+
+            if symbol is NamespaceSymbol ns && Receiver is not null {
+                let (display, insertion, key) = CompletionText.CreateParts(ns, enableCharKeyword, false)
+                if seen.Add(key) {
+                    items.Add(CompletionItem(display, insertion, ReplacementSpan,
+                        Description: CompletionText.SafeToDisplayString(ns), Symbol: ns))
+                }
+                continue
+            }
+
+            let type: NamedTypeSymbol = symbol else {
+                continue
+            }
+            if !IsAttributeType(type) || !seen.Add(type.ToFullyQualifiedMetadataName() ?? type.Name) {
+                continue
+            }
+
+            var name = type.Name
+            if name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.Ordinal) {
+                name = name.Substring(0, name.Length - suffix.Length)
+            }
+
+            let escaped = CompletionText.EscapeIdentifierForInsertion(name, enableCharKeyword)
+            items.Add(CompletionItem(escaped, escaped, ReplacementSpan, escaped.Length,
+                CompletionText.SafeToDisplayString(type), type))
+        }
+    }
+}

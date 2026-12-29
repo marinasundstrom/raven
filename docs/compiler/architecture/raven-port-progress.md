@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port attribute name completion (2026-12-29)
+
+The provider resolves receivers and filters accessibility. The C# and Raven
+`AttributeCompletion` components select the prefix and replacement span,
+trim the suffix, escape insertion text and deduplicate by metadata name.
+Both `[Pu|ff]` and `[System.Obs|cure]` returned no matching item before
+the fix. They now offer `Pure` and `Obsolete` and replace the whole identifier.
+
+On .NET 11, all 132 shared cases matched by name in C# and the Raven
+component. ILVerify passed for all 34 Raven inputs compiled against the
+hybrid library. The C# integration run retained the 404 baseline cases and
+passed seven additions, including both service regressions. This run covers
+the component alone on the Raven side. Whole-library rebuilding and native
+neoCLR execution were outside this check.
+
 ## Port completion member selection (2026-12-29)
 
 CompletionMembers walks base classes and interfaces lazily with one set for
