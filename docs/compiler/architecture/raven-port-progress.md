@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port analyzer symbol enumeration (2026-12-29)
+
+The Raven iterator filters declaration syntax by requested symbol kind
+before asking the semantic model for a symbol. It returns underlying
+symbols in source order, skips unavailable declarations and propagates
+cancellation. A separate helper keeps exception handling outside the
+iterator state machine.
+
+On .NET 11 the C# build and the hybrid with Raven symbol enumeration
+passed two new shared tests for declaration order, kind filtering and
+cancellation between yields, plus the same 64 analyzer and 7,724 parity
+cases. The emitted iterator passed IL verification.
+Direct binding against the Raven library sources passed without a seed reference.
+
 ## Avoid joining PE module identity strings (2026-12-29)
 
 Repeated .NET bootstrap stack samples reached reflection through
