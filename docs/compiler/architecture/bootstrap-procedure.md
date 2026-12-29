@@ -4,8 +4,8 @@
 
 One Raven compiler source tree should build and run on .NET and neoCLR.
 Write the shared compiler against neoCLR library conventions. On .NET, a
-compatibility package and compiler rewriter provide those contracts over the
-.NET libraries. The compiler host and the target of programs it compiles remain
+compatibility package provides those contracts over .NET libraries, with
+compiler rewrites where the mapping experiments justify them. The compiler host and the target of programs it compiles remain
 independent. .NET stays the default output target.
 
 The five stages below reflect the author’s 2026-12-20 direction. We are in
@@ -17,10 +17,10 @@ across stages.
    against both, repair shared defects in both and qualify a reproducible
    Raven self-rebuild before changing the compiler’s library model.
 2. **Build the neoCLR compatibility package for .NET, then lock C#.**
-   Implement the .NET rewriter in the C# compiler. Port it to the Raven
-   compiler and prove the same programs work through both compilers. Verify
-   the Raven compiler can rebuild itself with the compatibility package.
-   Only then freeze the C# source and artifacts as the trusted bootstrap seed.
+   Keep both implementations active while evaluating the migration strategy.
+   Implement any required rewrites in both compilers. Verify the Raven
+   compiler can rebuild itself with the selected compatibility surface.
+   Decide explicitly when to freeze C# as the trusted bootstrap seed.
 3. **Make the Raven compiler idiomatic for neoCLR.** Migrate shared code to
    the neoCLR-style APIs, native Raven features and explicit outcomes without
    exceptions. Implement missing platform APIs in neoCLR alongside their
@@ -839,10 +839,61 @@ for each selected mapping, verify .NET consumer interoperability and repeat the 
 self-rebuild with the package and mapping revisions recorded. Verify the
 seed can build the Raven compiler without depending on its own output.
 
-After these checks, freeze the C# codebase as the trusted reference and
-bootstrap seed. Normal compiler development then continues in the
-Raven codebase. Keep the C# source, artifacts and tests available for reproduction
-and historical comparison; freezing does not mean deleting them.
+### Decide when to lock the C# seed
+
+Continue tandem development on main after the merge. For each shared defect
+or language change, start with a common test, change both implementations,
+run the same cases against each and record any deliberate difference. Keep
+the compiler source readable by the current bootstrap compiler. Decide on a
+freeze in a separate reviewed change after the integration and self-rebuild
+gates pass. A successful merge alone leaves both implementations active.
+
+Choose the migration order using the same representative parser and binder
+workload. An idiomatic Raven cleanup can proceed against existing .NET APIs
+where it preserves behavior and avoids a second rewrite. For code whose data
+structures or error handling will change, first try writing against the
+neoCLR contracts on .NET. Compare allocations, diagnostics, readability and
+how much of each translation survives the move. Keep language refactoring
+and library substitution in separate commits so a regression has one cause.
+The choice determines which syntax, libraries, generators and backend
+rewrites the last C# compiler must support.
+
+At freeze, preserve the C# revision and binaries, the last Raven source
+revision it builds directly, reference libraries, generators, dependency
+manifests, test results and exact build commands. Demonstrate a clean rebuild
+from that archive. Keep both source trees and the C# tests available.
+Record the first accepted self-hosted Raven compiler as the starting point
+for subsequent changes. Normal development then continues in Raven.
+
+### Validate each Raven compiler change after the freeze
+
+1. Start from the last accepted Raven compiler and its pinned inputs. Record
+   the intended behavior change or the invariant being preserved. Add a
+   regression or differential fixture before changing behavior.
+2. Build the candidate with that compiler. Use the candidate to compile the
+   same sources again in a separate directory. Verify the loaded assembly
+   identities and exclude accidental fallback to the C# library.
+3. Run the shared C# harness against both generations. Compare diagnostics,
+   public API, metadata and program results with the previous accepted build,
+   accounting for intended changes. Exercise both output targets for shared
+   changes and run the applicable target suites for backend changes. Repeat
+   the full matrix before promoting a new bootstrap compiler.
+4. For a library migration, update the [API inventory](neoclr-host-api-inventory.md)
+   and run the same contract tests on the .NET mapping and native API when
+   available. Record untested native behavior explicitly. For a pure idiom
+   change, require unchanged behavior and check hot-path costs.
+5. Record the candidate revision, predecessor, input and output hashes,
+   fixtures and results. Advance the accepted compiler only on success.
+   On failure keep the predecessor usable, reduce the discrepancy and fix
+   it before advancing.
+
+When the compiler needs a feature its predecessor cannot compile, first
+implement and test that feature using the old source language. Qualify this
+intermediate compiler before adopting the feature in compiler sources or
+generated output. Keep the intermediate source revision and build recipe
+as a replayable step from the frozen seed. Apply the same sequence to an
+incompatible library or generator change. Periodically replay the entire
+chain from the original C# archive and before promoting a release seed.
 
 Progressively adopt idiomatic Raven patterns, one validated change at a time.
 Use [feature meaning](../../lang/feature-meaning.md) and the
