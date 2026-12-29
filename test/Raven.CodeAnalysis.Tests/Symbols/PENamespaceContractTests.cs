@@ -10,6 +10,30 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class PENamespaceContractTests
 {
     [Fact]
+    public void NamedLookupObservesLateRegistrationsAndCurrentSelectionInOrder()
+    {
+        var fixture = new Fixture();
+        var scope = fixture.Namespace;
+        Assert.Empty(scope.GetMembers("Later"));
+        var first = MetadataSymbolFixture.Named("First", "Later");
+        var second = MetadataSymbolFixture.Named("Second", "Later");
+
+        scope.AddMember(first);
+        Assert.Same(first, Assert.Single(scope.GetMembers("Later")));
+        scope.AddMember(second);
+        Assert.Collection(scope.GetMembers("Later"),
+            member => Assert.Same(first, member),
+            member => Assert.Same(second, member));
+
+        fixture.Provider.Excluded = first;
+        Assert.Same(second, Assert.Single(scope.GetMembers("Later")));
+        Assert.True(scope.IsMemberDefined("Later", out var selected));
+        Assert.Same(second, selected);
+        Assert.Equal(1, fixture.NamedReads);
+        Assert.Equal(0, fixture.AllReads);
+    }
+
+    [Fact]
     public void NamedLookupLoadsOnceWithoutEnumeratingWholeNamespace()
     {
         var fixture = new Fixture();

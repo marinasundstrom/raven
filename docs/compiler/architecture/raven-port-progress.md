@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reduce metadata namespace lookup allocations (2026-12-29)
+
+Sampling the whole-project diagnostic pass showed repeated metadata
+namespace lookups during import and type resolution. Both implementations
+now scan under the existing lock without a captured predicate for misses,
+single matches, namespace lookup and membership tests. Multiple same-name
+entries still use the ordered filter, revisiting the prefix before the
+second match. Selection remains dynamic and a miss never hides subsequent
+registration. A shared regression covers those transitions.
+
+A .NET 11 probe measured thread allocations over 10,000 calls after 1,000
+warmups per name on the imported System namespace. GetMembers fell from
+160 to 0 bytes per miss and 192 to 32 bytes per single String match on
+both revised builds. The 17 Action matches remained at 320 bytes. This
+measures allocations only. The C# and hybrid builds passed matching sets
+of 246 focused and 7,709 parity tests. The original C# host passed the
+focused set. All three builds passed 14 namespace contracts. The hybrid
+ran the three changed lookup methods in Raven with C# metadata loading.
+The extracted methods passed IL verification.
+Direct semantic checks of PENamespaceSymbol.rvn also passed.
+
 ## Connect macro signature help (2026-12-29)
 
 Raven exposes macro signature help through Compilation and SemanticModel.

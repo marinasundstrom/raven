@@ -98,15 +98,39 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
     func GetMembers(name: string) -> ImmutableArray<Symbol> {
         EnsureMemberWithNameLoaded(name)
         lock _membersGate {
-            return _members.Where(func(m) => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray()
+            // Most probes miss or resolve one declaration. Keep the selection
+            // policy live even after the metadata name has been loaded.
+            var first: Symbol? = null
+            for member in _members {
+                if member.Name != name {
+                    continue
+                }
+                if first is not null {
+                    return GetOverloads(name)
+                }
+                first = member
+            }
+
+            if first is {} candidate && IsSelectedDeclaration(candidate) {
+                return [candidate]
+            }
+            return []
         }
     }
+
+    private func GetOverloads(name: string) -> ImmutableArray<Symbol> =>
+        _members.Where(func(m) => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray()
 
     func LookupNamespace(name: string) -> NamespaceSymbol? {
         EnsureMemberWithNameLoaded(name)
         lock _membersGate {
-            return _members.OfType<NamespaceSymbol>().FirstOrDefault(func(ns) => ns.Name == name)
+            for member in _members {
+                if member is NamespaceSymbol ns && ns.Name == name {
+                    return ns
+                }
+            }
         }
+        return null
     }
 
     func LookupType(name: string) -> TypeSymbol? {
@@ -155,9 +179,15 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
     func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
         EnsureMemberWithNameLoaded(name)
         lock _membersGate {
-            symbol = _members.FirstOrDefault(func(m) => m.Name == name && IsSelectedDeclaration(m))
+            for member in _members {
+                if member.Name == name && IsSelectedDeclaration(member) {
+                    symbol = member
+                    return true
+                }
+            }
         }
-        return symbol is not null
+        symbol = null
+        return false
     }
 
     func GetExtensionMethodContainers(methodName: string) -> ImmutableArray<NamedTypeSymbol> {

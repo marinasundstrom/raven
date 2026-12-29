@@ -82,14 +82,39 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     {
         EnsureMemberWithNameLoaded(name);
         lock (_membersGate)
-            return _members.Where(m => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray();
+        {
+            // Most probes miss or resolve one declaration. Keep the selection
+            // policy live even after the metadata name has been loaded.
+            Symbol? first = null;
+            foreach (var member in _members)
+            {
+                if (member.Name != name)
+                    continue;
+                if (first is not null)
+                    return GetOverloads(name);
+                first = member;
+            }
+
+            return first is not null && IsSelectedDeclaration(first) ? [first] : [];
+        }
     }
+
+    private ImmutableArray<Symbol> GetOverloads(string name)
+        => _members.Where(m => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray();
 
     public NamespaceSymbol? LookupNamespace(string name)
     {
         EnsureMemberWithNameLoaded(name);
         lock (_membersGate)
-            return _members.OfType<NamespaceSymbol>().FirstOrDefault(ns => ns.Name == name);
+        {
+            foreach (var member in _members)
+            {
+                if (member is NamespaceSymbol ns && ns.Name == name)
+                    return ns;
+            }
+        }
+
+        return null;
     }
 
     public TypeSymbol? LookupType(string name)
@@ -125,8 +150,19 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     {
         EnsureMemberWithNameLoaded(name);
         lock (_membersGate)
-            symbol = _members.FirstOrDefault(m => m.Name == name && IsSelectedDeclaration(m));
-        return symbol is not null;
+        {
+            foreach (var member in _members)
+            {
+                if (member.Name == name && IsSelectedDeclaration(member))
+                {
+                    symbol = member;
+                    return true;
+                }
+            }
+        }
+
+        symbol = null;
+        return false;
     }
 
     public ImmutableArray<NamedTypeSymbol> GetExtensionMethodContainers(string methodName)
