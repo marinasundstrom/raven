@@ -668,6 +668,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/DiagnosticVerifier.cs" Link="Testing/DiagnosticVerifier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/DiagnosticVerifierTest.cs" Link="Testing/DiagnosticVerifierTest.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/TestTargetFramework.cs" Link="TestTargetFramework.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.cs" Link="Workspaces/ProjectFileNuGetReferenceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.Assets.cs" Link="ProjectFileNuGetReferenceTests.Assets.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.Cache.cs" Link="ProjectFileNuGetReferenceTests.Cache.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NuGetFrameworkPackResolverTests.cs" Link="NuGetFrameworkPackResolverTests.cs" />

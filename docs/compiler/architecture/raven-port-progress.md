@@ -20,6 +20,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exercise project package resolution across both libraries (2026-12-29)
+
+Linked the original ProjectFileNuGetReferenceTests source alongside its assets
+and cache partials. All 53 cases passed with identical test names in the
+original C# suite, C# parity project and standalone Raven library built from
+6e8be086a on .NET 11. Coverage includes package and framework resolution,
+macro discovery and semantic queries after edits. Framework-name checks
+exercise resolution logic on the .NET host only.
+
 ## Run optional analyzers against each compiler assembly (2026-12-29)
 
 Shared the remaining document, workspace and analyzer infrastructure test
