@@ -1,6 +1,12 @@
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
+if (args is ["--workspace-syntax"])
+{
+    WorkspaceSyntaxProbe.Run();
+    return;
+}
+
 var source = SourceText.From(string.Concat(Enumerable.Repeat("let identifier = 123456789\n", 2048)));
 var change = new TextChange(new TextSpan(source.Length / 2, 1), "x");
 var identifiers = string.Concat(Enumerable.Range(0, 256).Select(i => $"let identifier{i} = true\n"));

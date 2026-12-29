@@ -215,6 +215,67 @@ forms with matching and nonmatching indentation. Compiler builds passed for
 net10.0 and net11.0; tests and allocation measurements ran on .NET 11. These
 results do not establish execution on neoCLR, .NET Framework or NanoFramework.
 
+## Workspace syntax diagnostics
+
+On 2026-12-29, the first syntax query for a valid file in a 32-file project
+allocated **99% less** in C# after the workspace stopped building the project
+compilation for that query. The first implementation increased allocations
+on repeated queries for a malformed file from 512 to 1,128 bytes. Reusing
+default options and tree-local pragma information and skipping sorting for
+a single diagnostic brought that down to **64 bytes**. The same fix reduced
+the Raven component's allocations from **1,232 to 88 bytes**. A cached valid
+query still allocated 24 bytes in Raven. Its cause has yet to be isolated.
+
+Each cell gives median **bytes per query** followed by median **microseconds**
+in parentheses. Compare revisions within one implementation. The first row
+predates the syntax-only path introduced in `44787a967`. Raven had no equivalent
+workspace query at that baseline. [Raw measurements](workspace-syntax-measurements.csv)
+include all rounds.
+
+| Implementation and revision | First valid | First malformed | Cached valid | Cached malformed |
+| --- | ---: | ---: | ---: | ---: |
+| C# `281dd5325` | 1,470,220 (2,720.787) | 1,494,060 (2,798.042) | 272 (0.956) | 512 (1.375) |
+| C# `e4183b7f6` | 14,504 (37.079) | 27,240 (61.700) | 0 (0.323) | 1,128 (1.328) |
+| C# `44103d102` | 14,504 (38.938) | 26,176 (60.587) | 0 (0.327) | 64 (0.495) |
+| Raven `e4183b7f6` | 11,520 (16.067) | 24,144 (28.371) | 24 (0.142) | 1,232 (0.861) |
+| Raven `44103d102` | 11,520 (15.825) | 23,000 (27.337) | 24 (0.143) | 88 (0.239) |
+
+### Repeating the measurement
+
+Build each compiler separately. From the checkout containing the probe, point
+`CompilerPath` at the chosen C# Debug/net11.0 assembly.
+
+```sh
+dotnet build tools/CompilerTextAllocationProbe -c Release -p:WarningLevel=0 \
+  -p:CompilerPath="$PWD/src/Raven.CodeAnalysis/bin/Debug/net11.0/Raven.CodeAnalysis.dll"
+DOTNET_PROCESSOR_COUNT=2 DOTNET_gcServer=0 DOTNET_TieredCompilation=0 \
+  dotnet tools/CompilerTextAllocationProbe/bin/Release/net11.0/CompilerTextAllocationProbe.dll --workspace-syntax
+```
+
+The recorded run used an Apple M1, arm64, .NET SDK 11.0.100 and runtime
+11.0.0. Each implementation used the same Release probe source across
+revisions. For Raven, the probe referenced the 45-source workspace component
+and the self-built library from `0b8c9fe37`. As in the parity tests, duplicate
+workspace definitions were excluded from the compile-time reference and the
+unmodified library was loaded at runtime. This measures a component, not a
+fresh self-build of the complete library.
+
+- Prebuild an open project with 31 unrelated classes and one valid or malformed
+  document. Check that `GetDocumentSyntaxDiagnostics` returns diagnostics only
+  for the malformed input. Project setup and forced collections are outside
+  the measured interval.
+- Warm each input with 10 fresh workspaces and 250 queries on a reused workspace.
+  Each of seven rounds measures 12 first queries on distinct workspaces and
+  2,000 queries on the reused workspace. A first query has a warm process.
+- Run all five configurations in table order, then reverse order in fresh
+  processes. Take the median of 14 batch averages per cell. The probe divides
+  current-thread allocated bytes by batch size using integer division.
+  Timings use `Stopwatch` and are indicative under concurrent machine load.
+
+All 8,337 shared cases passed on both implementations on .NET 11. These
+measurements do not establish end-to-end compile times or native neoCLR
+performance.
+
 ## Instrumentation during compiler porting
 
 PerformanceInstrumentation is maintained in C# and Raven, with separate Raven

@@ -438,6 +438,13 @@ observable behavior. Include frequently executed small computations in this
 review, and record unproven opportunities with their validation needs in the
 [follow-up list](post-port-raven-idioms.md#performance-candidates-to-profile).
 
+After each benchmark, record the results in the
+[compiler performance notes](../api/performance.md). Include the workload,
+revisions, host and target, build configuration, reproduction command, warmup
+and sample counts, units, and parity checks. Keep regressions and neutral
+results alongside gains. Distinguish measured allocation changes from timing
+changes and component runs from whole-compiler runs.
+
 Fix confirmed issues before translating the affected component, rather than
 copying them into the port and scheduling a second repair. Add a regression test
 against the corrected C# implementation, then reuse it against Raven when that
