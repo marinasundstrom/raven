@@ -148,9 +148,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Scripting/ScriptExecutionTests.cs" Link="CodeGen/Scripting/ScriptExecutionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Scripting/SubmissionRuntimeContractTests.cs" Link="CodeGen/Scripting/SubmissionRuntimeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/TargetFrameworkResolverTests.cs" Link="Utilities/Framework/TargetFrameworkResolverTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/TypeParameterListContractTests.cs" Link="Syntax/TypeParameterListContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ObjectInitializerParserTests.cs" Link="Syntax/Parser/ObjectInitializerParserTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/MatchArmPredefinedTypeContractTests.cs" Link="Syntax/Parser/MatchArmPredefinedTypeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ConstructorDefaultMetadataParityTests.cs" Link="CodeGen/ConstructorDefaultMetadataParityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ParameterDefaultMetadataTests.cs" Link="CodeGen/ParameterDefaultMetadataTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CallablePlanContractTests.cs" Link="CodeGen/CallablePlanContractTests.cs" />
@@ -196,7 +193,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/PortableSignatureContractTests.cs" Link="CodeGen/PortableSignatureContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmissionValueContractTests.cs" Link="CodeGen/EmissionValueContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/EmissionValueEqualityContractTests.cs" Link="CodeGen/EmissionValueEqualityContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/BoundaryTokenContractTests.cs" Link="Syntax/BoundaryTokenContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Async/AsyncCancellationProtocolContractTests.cs" Link="CodeGen/Async/AsyncCancellationProtocolContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ILBuilderContractTests.cs" Link="CodeGen/ILBuilderContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/FieldInitializationPlanContractTests.cs" Link="CodeGen/FieldInitializationPlanContractTests.cs" />
@@ -285,7 +281,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ConstantValueEvaluatorContractTests.cs" Link="Symbols/ConstantValueEvaluatorContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SourceMethodPortContractTests.cs" Link="SourceMethodPortContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/StateMachinePortContractTests.cs" Link="StateMachinePortContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/TupleTypeRecoveryTests.cs" Link="TupleTypeRecoveryTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/LoweringTraceContractTests.cs" Link="LoweringTraceContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundTreeOptimizerContractTests.cs" Link="BoundTreeOptimizerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BranchOptimizerContractTests.cs" Link="BranchOptimizerContractTests.cs" />
@@ -406,9 +401,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundIfExpressionContractTests.cs" Link="BoundIfExpressionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/TypeNormalizationContractTests.cs" Link="TypeNormalizationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/UnionProjectionContractTests.cs" Link="UnionProjectionContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/TypeParameterRecoveryContractTests.cs" Link="TypeParameterRecoveryContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/UnionDiscoveryContractTests.cs" Link="UnionDiscoveryContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/OperatorFactsContractTests.cs" Link="OperatorFactsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundBinaryRepresentationTests.cs" Link="BoundBinaryRepresentationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundOperatorExpressionContractTests.cs" Link="BoundOperatorExpressionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/NullableFoundationContractTests.cs" Link="NullableFoundationContractTests.cs" />
@@ -484,10 +477,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/InheritanceConstraintContractTests.cs" Link="InheritanceConstraintContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SymbolMetadataIdentityContractTests.cs" Link="SymbolMetadataIdentityContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ParameterPatternFactsContractTests.cs" Link="ParameterPatternFactsContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/PatternLogicalBoundaryTests.cs" Link="PatternLogicalBoundaryTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/PatternHeaderBodyBoundaryTests.cs" Link="PatternHeaderBodyBoundaryTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/PatternHeaderClauseContractTests.cs" Link="PatternHeaderClauseContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/GeneratedPatternUpdateTests.cs" Link="GeneratedPatternUpdateTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Conversions/ConversionValueTests.cs" Link="ConversionValueTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SymbolInfoValueTests.cs" Link="SymbolInfoValueTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Types/TypeInfoValueTests.cs" Link="TypeInfoValueTests.cs" />
@@ -502,7 +491,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/TypedConstantValueTests.cs" Link="TypedConstantValueTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SymbolDataContainerTests.cs" Link="SymbolDataContainerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Documentation/DocumentationCommentValueTests.cs" Link="DocumentationCommentValueTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/DocumentationCommentTriviaTests.cs" Link="DocumentationCommentTriviaTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SymbolDisplayFormatValueTests.cs" Link="SymbolDisplayFormatValueTests.cs" />
     <!-- Runtime tests invoke async entry points and share process-wide console state. -->
     <None Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/xunit.runner.json" Link="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
@@ -513,6 +501,7 @@
     <Using Include="Xunit" />
     <Using Include="Xunit.Abstractions" />
     <Using Include="Shouldly" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/**/*.cs" Link="Syntax/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LocationTests.cs" Link="Text/LocationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundTreePrinterTests.cs" Link="BoundTree/BoundTreePrinterTests.cs" />
@@ -527,7 +516,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/SourceGeneration/JavaScriptInteropGeneratorTests.cs" Link="SourceGeneration/JavaScriptInteropGeneratorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionServiceMacroTests.cs" Link="Completion/CompletionServiceMacroTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionServiceMemberAccessTests.cs" Link="Completion/CompletionServiceMemberAccessTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/TextSpanTests.cs" Link="TextSpanTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LinePositionTests.cs" Link="LinePositionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/TextCoordinateContractTests.cs" Link="TextCoordinateContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)TextBootstrapTests.cs" Link="TextBootstrapTests.cs" />
@@ -541,57 +529,9 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/SourceTextTests.cs" Link="SourceTextTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/SourceTextIOTests.cs" Link="SourceTextIOTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/AnsiExtensionsTests.cs" Link="AnsiExtensionsTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/SeekableTextSourceTests.cs" Link="SeekableTextSourceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/TokenValueTests.cs" Link="TokenValueTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/DiagnosticPrimitiveTests.cs" Link="DiagnosticPrimitiveTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/LocalizableStringTests.cs" Link="LocalizableStringTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/CompilerDiagnosticCatalogTests.cs" Link="CompilerDiagnosticCatalogTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/StringLiteralDecodingTests.cs" Link="StringLiteralDecodingTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxFactsTests.cs" Link="SyntaxFactsTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ConditionalDirectiveParserTests.cs" Link="ConditionalDirectiveParserTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxAnnotationContractTests.cs" Link="SyntaxAnnotationContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/LexerTests.cs" Link="LexerTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/CarriageReturnTriviaTests.cs" Link="CarriageReturnTriviaTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxFactoryStatementTests.cs" Link="SyntaxFactoryStatementTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxFactoryDeclarationTests.cs" Link="SyntaxFactoryDeclarationTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/ParseOptionsContractTests.cs" Link="ParseOptionsContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxTokenMissingStateTests.cs" Link="SyntaxTokenMissingStateTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/PrettyGreenTreePrinterContractTests.cs" Link="PrettyGreenTreePrinterContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/GreenNodeAnnotationTests.cs" Link="GreenNodeAnnotationTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxFactoryParsingContractTests.cs" Link="SyntaxFactoryParsingContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxTreeContractTests.cs" Link="SyntaxTreeContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxListContractTests.cs" Link="SyntaxListContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SubmissionCompletenessTests.cs" Link="SubmissionCompletenessTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/IncrementalSyntaxTreeUpdatesTest.cs" Link="IncrementalSyntaxTreeUpdatesTest.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/NameParserContractTests.cs" Link="NameParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/DirectiveParserContractTests.cs" Link="DirectiveParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ConstraintParserContractTests.cs" Link="ConstraintParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/DeclarationClauseParserContractTests.cs" Link="DeclarationClauseParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/EnumParserContractTests.cs" Link="EnumParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/MacroDeclarationParserContractTests.cs" Link="MacroDeclarationParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/MacroInvocationParserContractTests.cs" Link="MacroInvocationParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/UnionParserContractTests.cs" Link="UnionParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/NamespaceParserContractTests.cs" Link="NamespaceParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/CompilationUnitParserContractTests.cs" Link="CompilationUnitParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ExtensionParserContractTests.cs" Link="ExtensionParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/PatternParserContractTests.cs" Link="PatternParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/StatementParserContractTests.cs" Link="StatementParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/TypeParserContractTests.cs" Link="TypeParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/StringInterpolationParserContractTests.cs" Link="StringInterpolationParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ExpressionParserContractTests.cs" Link="ExpressionParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ReturnExpressionParserTests.cs" Link="ReturnExpressionParserTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ThrowExpressionParserTests.cs" Link="ThrowExpressionParserTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/AwaitExpressionTests.cs" Link="AwaitExpressionTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/LanguageParserContractTests.cs" Link="LanguageParserContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ParserContextContractTests.cs" Link="ParserContextContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/PrettySyntaxTreePrinterTests.cs" Link="PrettySyntaxTreePrinterTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/BaseParseContextStateTests.cs" Link="BaseParseContextStateTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/ParseContextStateTests.cs" Link="ParseContextStateTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/SyntaxParserTokenContractTests.cs" Link="SyntaxParserTokenContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxNodeExtensionsContractTests.cs" Link="SyntaxNodeExtensionsContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxNodeReflectionContractTests.cs" Link="SyntaxNodeReflectionContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxSpanContractTests.cs" Link="SyntaxSpanContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/RavenQuoterTests.cs" Link="RavenQuoterTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)MacroRuntimeIdentityTests.cs" Link="MacroRuntimeIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)SyntaxRuntimeIdentityTests.cs" Link="SyntaxRuntimeIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PEReflectionTypeIdentityTests.cs" Link="PEReflectionTypeIdentityTests.cs" />
@@ -791,8 +731,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/AttributeDataFactoryContractTests.cs" Link="Symbols/AttributeDataFactoryContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PEAttributeDataFactoryContractTests.cs" Link="Symbols/PEAttributeDataFactoryContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ConditionalAttributeFactsContractTests.cs" Link="Symbols/ConditionalAttributeFactsContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/LetElseWholePatternParserTests.cs" Link="Syntax/Parser/LetElseWholePatternParserTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/MatchArmContinuationParserTests.cs" Link="Syntax/Parser/MatchArmContinuationParserTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/CallerInfoAttributeFactsContractTests.cs" Link="Symbols/CallerInfoAttributeFactsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/AttributeUsageHelperContractTests.cs" Link="Symbols/AttributeUsageHelperContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SourceAttributeDeclarationFactsTests.cs" Link="Symbols/SourceAttributeDeclarationFactsTests.cs" />
@@ -814,7 +752,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SourceTypeParameterSymbolTests.cs" Link="Symbols/SourceTypeParameterSymbolTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SourceMemberSymbolTests.cs" Link="Symbols/SourceMemberSymbolTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SourceValueSymbolTests.cs" Link="Symbols/SourceValueSymbolTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxNormalizerBoundaryTests.cs" Link="Syntax/SyntaxNormalizerBoundaryTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SourceUnionPortContractTests.cs" Link="Symbols/SourceUnionPortContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/NamespaceTraversalContractTests.cs" Link="Symbols/NamespaceTraversalContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ClosureFrameContractTests.cs" Link="Symbols/ClosureFrameContractTests.cs" />

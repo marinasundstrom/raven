@@ -22,6 +22,15 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Run the complete syntax test directory on both implementations (2026-12-30)
+
+Replaced 64 explicit file links with a recursive include. Both evaluated
+parity projects include all 158 tracked syntax files exactly once. The 94
+newly linked files contributed 861 active cases. The original C# suite,
+C# parity project and standalone Raven library at 6e8be086a passed the
+same 1,965 syntax cases by name and multiplicity on .NET 11. The historical
+TokenizerTest class is commented out and supplied no active cases.
+
 ## Verify the Raven self-rebuild at 6e8be086a (2026-12-30)
 
 The C#-seeded Raven library rebuilt all 3,034 frozen Raven sources with
