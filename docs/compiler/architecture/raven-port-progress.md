@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share target-sensitive semantic regression tests (2026-12-29)
+
+Linked six original C# test files into both parity projects. The 100 cases
+cover entry points (33), function constraints (24), structural constraints
+(18), runtime failure contracts (12), parameter identity (8) and legacy
+neoCLR fault containers (5). Added target traits to distinguish target
+policy from shared syntax and symbol queries. No expectations changed.
+
+All 100 matched by name in the original suite, C# parity project and Raven
+component harness on .NET 11 with the linked Never changes. Tests selecting
+neoCLR exercised the compiler's target policies on the .NET host. This
+does not qualify execution on the native runtime.
+
 ## Exercise carrier operations and embedded metadata together (2026-12-29)
 
 Added the original tests for carrier conditional access and unwrap, return

@@ -126,6 +126,7 @@ public class EntryPointDiagnosticsTests
 
     [Theory]
     [MemberData(nameof(LegalMainSignatures))]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_AllLegalMainReturnAndParameterShapes_AreAccepted(
         string modifier,
         string returnType,
@@ -161,6 +162,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void SynthesizedEntryPointArguments_UseCompilationStringArrayType()
     {
         var compilation = Compilation.Create(
@@ -179,6 +181,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ConsoleApp_WithoutMain_ProducesDiagnostic()
     {
         var tree = SyntaxTree.ParseText("");
@@ -188,6 +191,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ConsoleApp_WithMultipleMainMethods_ProducesAmbiguousDiagnostic()
     {
         var code = """
@@ -213,6 +217,7 @@ class Helper {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void TopLevelStatements_WithUserDefinedMain_ProducesAmbiguousDiagnostic()
     {
         var topLevel = SyntaxTree.ParseText("let x = 0");
@@ -232,6 +237,7 @@ class App {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_WithValueTaskMain_ProducesInvalidSignatureDiagnostic()
     {
         var code = """
@@ -261,6 +267,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_WithResultOfStringMain_ProducesInvalidSignatureDiagnostic()
     {
         var code = """
@@ -290,6 +297,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void ConsoleApp_WithTaskMain_SynthesizesBridge()
     {
         var code = """
@@ -340,6 +348,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void WindowsApp_WithTaskOfIntMain_SynthesizesBridge()
     {
         var code = """
@@ -381,6 +390,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ClassLibrary_SynthesizesTopLevelProgramWithoutEntryPointDiagnostic()
     {
         var tree = SyntaxTree.ParseText("");
@@ -401,6 +411,7 @@ class Program {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void TopLevelStatements_SynthesizeImplicitEntryPoint()
     {
         var tree = SyntaxTree.ParseText("let x = 0");

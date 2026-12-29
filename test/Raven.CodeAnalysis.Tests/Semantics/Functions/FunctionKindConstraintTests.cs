@@ -15,6 +15,7 @@ public sealed class FunctionKindConstraintTests
             .Concat(compilation.SyntaxTrees.Single().GetDiagnostics());
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void NamedMethodInfersStructuralFunctionConstraint()
     {
         var compilation = Create("""
@@ -36,6 +37,7 @@ public sealed class FunctionKindConstraintTests
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void SyntaxExposesFunctionConstraintKeyword()
     {
         var tree = SyntaxTree.ParseText("class Slot<T> where T: func {}");
@@ -50,6 +52,7 @@ public sealed class FunctionKindConstraintTests
     [InlineData("System.Func<int, int>", false)]
     [InlineData("System.Action", false)]
     [InlineData("Invokable", false)]
+    [Trait("Target", "NeoCLR")]
     public void FunctionCategoryIsStructural(string argument, bool valid)
     {
         var compilation = Create($$"""
@@ -63,6 +66,7 @@ public sealed class FunctionKindConstraintTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void SymbolicArgumentsMustCarryFunctionConstraint()
     {
         var valid = Create("class Signal<T> where T: func {}\nfunc Accept<F>(value: Signal<F>) where F: func {}");
@@ -72,6 +76,7 @@ public sealed class FunctionKindConstraintTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void OrdinaryTargetDoesNotEraseFunctionConstraint()
     {
         var compilation = Create("class Signal<T> where T: func {}", TargetPlatform.DotNet);
@@ -89,6 +94,7 @@ public sealed class FunctionKindConstraintTests
     [InlineData("struct")]
     [InlineData("new()")]
     [InlineData("System.Object")]
+    [Trait("Target", "NeoCLR")]
     public void FunctionCategoryCannotCombineWithOtherBounds(string bound)
     {
         var compilation = Create($"class Signal<T> where T: func, {bound} {{}}");
@@ -96,6 +102,7 @@ public sealed class FunctionKindConstraintTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void DotNetMethodConstraintsCannotBeErased()
     {
         var compilation = Create("func Keep<F>(callback: F) -> F where F: func => callback", TargetPlatform.DotNet);
@@ -103,6 +110,7 @@ public sealed class FunctionKindConstraintTests
     }
 
     [Fact]
+    [Trait("Target", "NeoCLR")]
     public void GenericFunctionKindDoesNotInventAnInvocationSignature()
     {
         var compilation = Create("func Call<F>(callback: F) where F: func { callback(42) }");

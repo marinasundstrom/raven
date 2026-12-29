@@ -538,6 +538,12 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TypeResolutionContractTests.cs" Link="TypeResolutionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TypeParameterScopeTests.cs" Link="TypeParameterScopeTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TypeSyntaxLookupTests.cs" Link="TypeSyntaxLookupTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Flow/RuntimeFailureContractTests.cs" Link="Semantics/Flow/RuntimeFailureContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Flow/NeoClrLegacyFaultContainerTests.cs" Link="Semantics/Flow/NeoClrLegacyFaultContainerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Types/StructuralConstraintTests.cs" Link="Semantics/Types/StructuralConstraintTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SymbolLookup/ConstructorParameterIdentityTests.cs" Link="Semantics/SymbolLookup/ConstructorParameterIdentityTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/FunctionKindConstraintTests.cs" Link="Semantics/Functions/FunctionKindConstraintTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/EntryPointDiagnosticsTests.cs" Link="Semantics/Diagnostics/EntryPointDiagnosticsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SpecialTypeLookupTests.cs" Link="SpecialTypeLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/MetadataTypeLookupTests.cs" Link="MetadataTypeLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/ReferenceTypeLookupTests.cs" Link="ReferenceTypeLookupTests.cs" />

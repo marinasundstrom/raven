@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "NeoCLR")]
 public sealed class StructuralConstraintTests
 {
     private const string Types = """
