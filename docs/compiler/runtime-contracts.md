@@ -8791,6 +8791,14 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### Struct receivers in .NET closures
+
+Both shared method closures and individual delegate closures store a struct
+receiver by value. The incoming managed pointer is valid only for the call.
+When an escaping lambda accesses a field through `self`, take the address
+of the captured struct inside the closure. The lambda's own receiver is the
+closure object. Reference receivers continue to preserve object identity.
+
 ### Generic null results in .NET emission
 
 When a built-in conversion takes a null expression to a reference-constrained

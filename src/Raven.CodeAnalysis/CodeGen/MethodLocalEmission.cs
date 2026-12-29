@@ -124,8 +124,11 @@ internal static class MethodLocalEmission
                     case ParameterSymbol parameter:
                         il.Emit(OpCodes.Ldarg, host.GetParameterPosition(parameter));
                         break;
-                    case TypeSymbol:
-                        il.Emit(method.IsStatic ? OpCodes.Ldnull : OpCodes.Ldarg_0);
+                    case TypeSymbol receiver:
+                        if (method.IsStatic)
+                            il.Emit(OpCodes.Ldnull);
+                        else
+                            VariableAccessEmission.EmitReceiverValue(host, receiver);
                         break;
                 }
             }

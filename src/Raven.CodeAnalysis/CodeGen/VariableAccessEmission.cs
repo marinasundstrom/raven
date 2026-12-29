@@ -39,9 +39,15 @@ internal static class VariableAccessEmission
         if (method.MethodKind != MethodKind.Constructor && TryLoadCapture(host, expression.Symbol ?? expression.Type))
             return;
 
+        EmitReceiverValue(host.MethodBodyGenerator, expression.Type!);
+    }
+
+    internal static void EmitReceiverValue(MethodBodyGenerator host, TypeSymbol type)
+    {
+        var method = host.MethodSymbol;
         host.ILGenerator.Emit(OpCodes.Ldarg_0);
         if (!method.IsStatic && method.ContainingType?.IsValueType == true)
-            host.ILGenerator.Emit(OpCodes.Ldobj, Generator.InstantiateType(host.ResolveClrType(expression.Type!)));
+            host.ILGenerator.Emit(OpCodes.Ldobj, Generator.InstantiateType(host.ResolveClrType(type)));
     }
 
     internal static EmitInfo EmitParameter(Generator host, ParameterSymbol parameter)
@@ -119,10 +125,10 @@ internal static class VariableAccessEmission
                 else
                     il.Emit(host.MethodSymbol.IsStatic ? OpCodes.Ldnull : OpCodes.Ldarg_0);
                 break;
-            case TypeSymbol:
+            case TypeSymbol receiver:
                 if (host.MethodSymbol.IsStatic)
                     throw new InvalidOperationException("Cannot capture 'self' in a static context.");
-                il.Emit(OpCodes.Ldarg_0);
+                EmitReceiverValue(host.MethodBodyGenerator, receiver);
                 break;
             default:
                 throw new NotSupportedException($"Capturing symbol '{symbol}' is not supported.");

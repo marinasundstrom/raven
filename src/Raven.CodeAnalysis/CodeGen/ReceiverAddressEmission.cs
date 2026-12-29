@@ -60,6 +60,9 @@ internal static class ReceiverAddressEmission
         switch (receiver)
         {
             case null or BoundSelfExpression or BoundBaseExpression:
+                if (receiver is BoundSelfExpression instance && host.MethodBodyGenerator.LambdaClosure is not null &&
+                    VariableAccessEmission.TryLoadCapture(host, instance.Symbol ?? instance.Type, address: true))
+                    return true;
                 if (host.MethodSymbol.IsStatic)
                     return false;
                 host.ILGenerator.Emit(OpCodes.Ldarg_0);

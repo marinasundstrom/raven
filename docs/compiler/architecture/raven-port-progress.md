@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Struct receiver capture on .NET (2026-12-29)
+
+Both SyntaxTriviaList.Remove overloads exposed an address stored into a
+struct field in a closure. An escaping lambda reproduced the invalid store
+and a second error when reading self.Value. Both emitters now copy struct
+receivers and use the captured storage for field access. The portable
+receiver path already loads value types indirectly.
+
+Debug and Release failed verification before the fix and passed afterward.
+On .NET 11 the seed and the hybrid using all three changed Raven helpers
+each passed 42 adjacent tests and the same 7,724 parity cases. A separate
+fixture with generic receivers and an implicit Equals call verified on
+both paths. All three Raven files bound cleanly among 2,869 inputs.
+The whole-image run started earlier and excludes this change.
+
 ## Generic null results in .NET emission (2026-12-29)
 
 The first whole-library image exposed incorrect generic stack types. A small

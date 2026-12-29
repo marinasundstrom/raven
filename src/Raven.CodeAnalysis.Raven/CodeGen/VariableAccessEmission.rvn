@@ -42,9 +42,14 @@ internal static class VariableAccessEmission {
             return
         }
 
+        EmitReceiverValue(host.MethodBodyGenerator, expression.Type!)
+    }
+
+    internal static func EmitReceiverValue(host: MethodBodyGenerator, type: TypeSymbol) {
+        let method = host.MethodSymbol
         host.ILGenerator.Emit(OpCodes.Ldarg_0)
         if !method.IsStatic && method.ContainingType is { IsValueType: true } {
-            host.ILGenerator.Emit(OpCodes.Ldobj, Generator.InstantiateType(host.ResolveClrType(expression.Type!)))
+            host.ILGenerator.Emit(OpCodes.Ldobj, Generator.InstantiateType(host.ResolveClrType(type)))
         }
     }
 
@@ -125,11 +130,11 @@ internal static class VariableAccessEmission {
                     il.Emit(if host.MethodSymbol.IsStatic then OpCodes.Ldnull else OpCodes.Ldarg_0)
                 }
             }
-            TypeSymbol => {
+            TypeSymbol receiver => {
                 if host.MethodSymbol.IsStatic {
                     throw InvalidOperationException("Cannot capture 'self' in a static context.")
                 }
-                il.Emit(OpCodes.Ldarg_0)
+                EmitReceiverValue(host.MethodBodyGenerator, receiver)
             }
             _ => throw NotSupportedException("Capturing symbol '${symbol}' is not supported.")
         }

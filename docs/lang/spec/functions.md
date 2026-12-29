@@ -622,6 +622,8 @@ function is declared later or reaches those variables through another call.
 In an instance member, local functions capture the enclosing instance for both
 explicit `self` access and unqualified instance fields, properties and method
 calls. Declaring a local function after its call does not change that capture.
+For a struct, capturing `self` copies the receiver into the closure. Later
+changes to the caller's struct do not change that copy.
 References inside object-constructor arguments, initializer entries and union-case
 payload expressions participate in capture analysis just like ordinary invocation
 arguments, including nested calls and conversions.

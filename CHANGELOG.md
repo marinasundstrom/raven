@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET IL when a lambda captures a struct receiver and reads
+  its fields after the enclosing call returns.
+
 - Fixed invalid .NET IL when returning `null!` or a null-valued conditional
   block as a reference-constrained generic result.
 
