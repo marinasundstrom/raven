@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Document analysis now respects `ConcurrentAnalysis = false` and propagates
+  cancellation even when no analyzers are registered.
+
 - Fixed `ProjectInfo` updates dropping the default namespace and rebuilding
   unchanged parse options. `ProjectReference` now uses value equality by
   project ID, including in sets and dictionary keys.

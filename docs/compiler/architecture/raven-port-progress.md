@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port document analyzer execution (2026-12-29)
+
+The document driver takes the immutable ProjectInfo snapshot. The C# Workspace
+passes it through Project.Info. Port the small Run(Project, ...) convenience
+wrapper with Project. The Raven driver implements RunWithResult and all six
+phases. Both drivers check cancellation before discovery, honor disabled
+concurrency, reuse the analyzer order across traversals, skip unused event
+details and avoid per-kind sorting. Symbol and operation callbacks run after
+releasing the semantic gate.
+
+Twelve shared cases exercise failure isolation, origin, cancellation, analyzer
+opt-out, deduplication and scheduling. All 78 adjacent workspace cases passed.
+The .NET 11 component passed ILVerify and all 8,227 C# cases matched the
+Raven run with 64 extra cases.
+
 ## Port analyzer ID policy and workspace event contracts (2026-12-29)
 
 Ported reserved analyzer ID validation, the event sink, workspace events

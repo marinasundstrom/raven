@@ -675,7 +675,7 @@ public class Workspace
                     continue;
 
                 var treeResult = DocumentAnalyzerDriver.RunWithResult(
-                    project, tree, compilation, analyzerOptions, Services.WorkspaceEventSink, cancellationToken,
+                    project.Info, tree, compilation, analyzerOptions, Services.WorkspaceEventSink, cancellationToken,
                     allowBusySkip: allowBusySkip);
                 succeeded &= treeResult.Succeeded;
                 AddDiagnostics(diagnostics, treeResult.Diagnostics, cancellationToken);
@@ -1107,7 +1107,7 @@ public class Workspace
         {
             cancellationToken.ThrowIfCancellationRequested();
             var result = DocumentAnalyzerDriver.RunWithResult(
-                project, syntaxTree, compilation, analyzerOptions, Services.WorkspaceEventSink,
+                project.Info, syntaxTree, compilation, analyzerOptions, Services.WorkspaceEventSink,
                 cancellationToken, allowBusySkip, semanticAccessAlreadyHeld && syntaxTrees.Length == 1);
             succeeded &= result.Succeeded;
             AddDiagnostics(diagnostics, result.Diagnostics, cancellationToken);

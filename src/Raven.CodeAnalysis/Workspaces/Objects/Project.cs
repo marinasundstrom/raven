@@ -26,6 +26,8 @@ public sealed class Project
         _documentInfos = info.Documents.ToImmutableDictionary(d => d.Id);
     }
 
+    internal ProjectInfo Info => _info;
+
     /// <summary>The solution that contains this project.</summary>
     public Solution Solution => _solution;
 

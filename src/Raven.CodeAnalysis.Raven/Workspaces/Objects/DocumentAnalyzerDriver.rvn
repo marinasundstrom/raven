@@ -1,0 +1,894 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+import Raven.CodeAnalysis.Diagnostics.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class DocumentAnalyzerDriver {
+    private readonly field _project: ProjectInfo
+
+    private readonly field _syntaxTree: SyntaxTree
+
+    private readonly field _compilation: Compilation
+
+    private readonly field _analyzerOptions: CompilationWithAnalyzersOptions?
+
+    private readonly field _eventSink: IWorkspaceEventSink?
+
+    private readonly field _cancellationToken: CancellationToken
+
+    private readonly field _allowBusySkip: bool
+
+    private readonly field _semanticAccessAlreadyHeld: bool
+
+    private readonly field _includeCompilationActions: bool
+
+    private readonly field _diagnostics: List<Diagnostic> = []
+
+    private readonly field _diagnosticSet: HashSet<Diagnostic> = []
+
+    private field _syntaxTraversalTicks: long
+
+    private field _syntaxTraversalNodeVisits: int
+
+    private field _syntaxTraversalActionInvocations: int
+
+    private field _syntaxTraversalKindCount: int
+
+    private field _symbolEnumerationTicks: long
+
+    private field _symbolEnumerationCount: int
+
+    private field _operationTraversalTicks: long
+
+    private field _operationTraversalCount: int
+
+    private field _operationActionInvocations: int
+
+    private field _operationKindCount: int
+
+    private init(
+        project: ProjectInfo,
+        syntaxTree: SyntaxTree,
+        compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?,
+        eventSink: IWorkspaceEventSink?,
+        allowBusySkip: bool,
+        semanticAccessAlreadyHeld: bool,
+        includeCompilationActions: bool,
+        cancellationToken: CancellationToken) {
+        _project = project
+        _syntaxTree = syntaxTree
+        _compilation = compilation
+        _analyzerOptions = analyzerOptions
+        _eventSink = eventSink
+        _allowBusySkip = allowBusySkip
+        _semanticAccessAlreadyHeld = semanticAccessAlreadyHeld
+        _includeCompilationActions = includeCompilationActions
+        _cancellationToken = cancellationToken
+    }
+
+    static func RunWithResult(
+        project: ProjectInfo,
+        syntaxTree: SyntaxTree,
+        compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?,
+        eventSink: IWorkspaceEventSink?,
+        cancellationToken: CancellationToken,
+        allowBusySkip: bool = false,
+        semanticAccessAlreadyHeld: bool = false,
+        includeCompilationActions: bool = false) -> AnalyzerDiagnosticsResult {
+        let driver = DocumentAnalyzerDriver(
+            project,
+            syntaxTree,
+            compilation,
+            analyzerOptions,
+            eventSink,
+            allowBusySkip,
+            semanticAccessAlreadyHeld,
+            includeCompilationActions,
+            cancellationToken)
+
+        return driver.RunCore()
+    }
+
+    private func RunCore() -> AnalyzerDiagnosticsResult {
+        let totalTimestamp = Stopwatch.GetTimestamp()
+
+        try {
+            _cancellationToken.ThrowIfCancellationRequested()
+            let executions = CollectAnalyzerExecutions()
+            if _eventSink is not null {
+                ReportActionPlan(executions)
+            }
+            let ordered = executions.OrderBy(static func(execution) => execution.Stats.AnalyzerName, StringComparer.Ordinal).ToArray()
+            RunAnalyzerExecutions(executions, ordered)
+            MergeDiagnostics(ordered)
+            let failureCount = executions.Sum(static func(execution) => execution.Stats.Failures)
+            if _eventSink is not null {
+                ReportSyntaxTraversalStats()
+                ReportOperationTraversalStats()
+                ReportSymbolEnumerationStats()
+                ReportAnalyzerStats(executions)
+                let outcome = if failureCount == 0 { "completed" } else { "completedWithFailures" }
+                ReportWorkspaceEvent(
+                    "documentAnalyzer.total",
+                    Stopwatch.GetElapsedTime(totalTimestamp).TotalMilliseconds,
+                    "analyzers=${executions.Count}, diagnostics=${_diagnostics.Count}, failures=${failureCount}, outcome=${outcome}")
+            }
+
+            return AnalyzerDiagnosticsResult(
+                _diagnostics.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray(),
+                Succeeded: failureCount == 0)
+        } catch (OperationCanceledException) {
+            ReportWorkspaceEvent(
+                "documentAnalyzer.total",
+                Stopwatch.GetElapsedTime(totalTimestamp).TotalMilliseconds,
+                "diagnostics=${_diagnostics.Count}, outcome=canceled")
+            throw
+        }
+    }
+
+    private func CollectAnalyzerExecutions() -> List<AnalyzerExecution> {
+        let executions = List<AnalyzerExecution>()
+
+        for analyzer in GetEnabledAnalyzers() {
+            _cancellationToken.ThrowIfCancellationRequested()
+            executions.Add(CreateAnalyzerExecution(analyzer))
+        }
+
+        return executions
+    }
+
+    private func CreateAnalyzerExecution(analyzer: DiagnosticAnalyzer) -> AnalyzerExecution {
+        let analyzerType = analyzer.GetType()
+        let stats = DocumentAnalyzerStats(analyzerType.FullName ?? analyzerType.Name)
+        let execution = AnalyzerExecution(analyzer, stats)
+        let isInternalAnalyzer = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer)
+        let initializationTimestamp = Stopwatch.GetTimestamp()
+        if !analyzer.TryEnsureInitialized(out var initializationException) {
+            stats.InitializationTicks += Stopwatch.GetTimestamp() - initializationTimestamp
+            RecordAnalyzerFailure(stats, "Initialize", initializationException!)
+            return execution
+        }
+
+        stats.InitializationTicks += Stopwatch.GetTimestamp() - initializationTimestamp
+        stats.ConcurrentExecutionEnabled = analyzer.ConcurrentExecutionEnabled
+
+        func ReportDiagnostic(diagnostic: Diagnostic) {
+            if !analyzer.ShouldReportDiagnostic(diagnostic, _compilation) {
+                return
+            }
+            AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternalAnalyzer)
+
+            let mapped = _compilation.ApplyCompilationOptions(
+                AnalyzerDiagnosticProperties.WithAnalyzerOrigin(diagnostic, analyzer),
+                _analyzerOptions?.ReportSuppressedDiagnostics ?? false)
+            if let mappedDiagnostic: Diagnostic = mapped {
+                if execution.DiagnosticSet.Add(mappedDiagnostic) {
+                    execution.Diagnostics.Add(mappedDiagnostic)
+                    stats.Diagnostics += 1
+                }
+            }
+        }
+
+        CollectCompilationActions(analyzer, execution, ReportDiagnostic, stats)
+        if !analyzer.ShouldAnalyzeTree(_syntaxTree, _compilation) {
+            return execution
+        }
+
+        CollectSyntaxTreeActions(analyzer, execution, ReportDiagnostic, stats)
+        CollectSymbolActions(analyzer, execution, ReportDiagnostic, stats)
+        CollectSyntaxNodeActions(analyzer, execution, ReportDiagnostic, stats)
+        CollectOperationActions(analyzer, execution, ReportDiagnostic, stats)
+
+        return execution
+    }
+
+    private func CollectCompilationActions(
+        analyzer: DiagnosticAnalyzer,
+        execution: AnalyzerExecution,
+        reportDiagnostic: (Diagnostic) -> unit,
+        stats: DocumentAnalyzerStats) {
+        for action in analyzer.CompilationActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+            execution.CompilationActions.Add(DocumentCompilationAnalyzerAction(action, reportDiagnostic, stats))
+        }
+    }
+
+    private func RunCompilationActions(execution: AnalyzerExecution) {
+        if execution.CompilationActions.Count == 0 {
+            return
+        }
+
+        let semanticModel = _compilation.GetSemanticModel(_syntaxTree)
+        for action in execution.CompilationActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            let context = CompilationAnalysisContext(
+                _compilation,
+                _syntaxTree,
+                action.ReportDiagnostic,
+                _cancellationToken)
+
+            try {
+                let actionTimestamp = Stopwatch.GetTimestamp()
+                let gate = EnterAnalyzerSemanticAccess(semanticModel)
+                try {
+                    action.Action(context)
+                } finally {
+                    gate?.Dispose()
+                }
+
+                action.Stats.CompilationActionTicks += Stopwatch.GetTimestamp() - actionTimestamp
+                action.Stats.CompilationActionCount += 1
+            } catch (OperationCanceledException) {
+                throw
+            } catch (Exception exception) {
+                // Analyzer failures should not stop normal compilation diagnostics.
+                action.Stats.CompilationActionCount += 1
+                RecordAnalyzerFailure(action.Stats, "Compilation", exception)
+            }
+        }
+    }
+
+    private func CollectSyntaxTreeActions(
+        analyzer: DiagnosticAnalyzer,
+        execution: AnalyzerExecution,
+        reportDiagnostic: (Diagnostic) -> unit,
+        stats: DocumentAnalyzerStats) {
+        for action in analyzer.SyntaxTreeActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+            execution.SyntaxTreeActions.Add(DocumentSyntaxTreeAnalyzerAction(action, reportDiagnostic, stats))
+        }
+    }
+
+    private func CollectSymbolActions(
+        analyzer: DiagnosticAnalyzer,
+        execution: AnalyzerExecution,
+        reportDiagnostic: (Diagnostic) -> unit,
+        stats: DocumentAnalyzerStats) {
+        for registration in analyzer.SymbolActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            let action = DocumentSymbolAnalyzerAction(analyzer, registration.Action, reportDiagnostic, stats)
+            for kind in registration.Kinds {
+                if !execution.SymbolActionsByKind.TryGetValue(kind, out var actions) {
+                    actions = []
+                    execution.SymbolActionsByKind[kind] = actions
+                }
+
+                actions.Add(action)
+            }
+        }
+    }
+
+    private func RunSyntaxTreeActions(execution: AnalyzerExecution) {
+        if execution.SyntaxTreeActions.Count == 0 {
+            return
+        }
+
+        let semanticModel = _compilation.GetSemanticModel(_syntaxTree)
+        for action in execution.SyntaxTreeActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            let syntaxTreeContext = SyntaxTreeAnalysisContext(
+                _syntaxTree,
+                _compilation,
+                action.ReportDiagnostic,
+                _cancellationToken)
+
+            try {
+                let actionTimestamp = Stopwatch.GetTimestamp()
+                let gate = EnterAnalyzerSemanticAccess(semanticModel)
+                try {
+                    action.Action(syntaxTreeContext)
+                } finally {
+                    gate?.Dispose()
+                }
+
+                action.Stats.SyntaxTreeActionTicks += Stopwatch.GetTimestamp() - actionTimestamp
+                action.Stats.SyntaxTreeActionCount += 1
+            } catch (OperationCanceledException) {
+                throw
+            } catch (Exception exception) {
+                // Analyzer failures should not stop normal compilation diagnostics.
+                action.Stats.SyntaxTreeActionCount += 1
+                RecordAnalyzerFailure(action.Stats, "SyntaxTree", exception)
+            }
+        }
+    }
+
+    private func CollectSyntaxNodeActions(
+        analyzer: DiagnosticAnalyzer,
+        execution: AnalyzerExecution,
+        reportDiagnostic: (Diagnostic) -> unit,
+        stats: DocumentAnalyzerStats) {
+        for registration in analyzer.SyntaxNodeActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            let action = DocumentSyntaxNodeAnalyzerAction(analyzer, registration.Action, registration.Scope, reportDiagnostic, stats)
+            for kind in registration.Kinds {
+                if !execution.SyntaxNodeActionsByKind.TryGetValue(kind, out var actions) {
+                    actions = []
+                    execution.SyntaxNodeActionsByKind[kind] = actions
+                }
+
+                actions.Add(action)
+            }
+        }
+    }
+
+    private func CollectOperationActions(
+        analyzer: DiagnosticAnalyzer,
+        execution: AnalyzerExecution,
+        reportDiagnostic: (Diagnostic) -> unit,
+        stats: DocumentAnalyzerStats) {
+        for registration in analyzer.OperationActions {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            let action = DocumentOperationAnalyzerAction(analyzer, registration.Action, reportDiagnostic, stats)
+            for kind in registration.Kinds {
+                if !execution.OperationActionsByKind.TryGetValue(kind, out var actions) {
+                    actions = []
+                    execution.OperationActionsByKind[kind] = actions
+                }
+
+                actions.Add(action)
+            }
+        }
+    }
+
+    private func RunAnalyzerExecutions(executions: IReadOnlyList<AnalyzerExecution>, ordered: IReadOnlyList<AnalyzerExecution>) {
+        if executions.Count == 0 {
+            return
+        }
+
+        if _allowBusySkip || _analyzerOptions?.ConcurrentAnalysis == false {
+            let plan = if _allowBusySkip { ordered } else { executions }
+            for execution in plan {
+                _cancellationToken.ThrowIfCancellationRequested()
+                RunAnalyzerExecutionWithoutSyntaxNodeActions(execution)
+            }
+
+            RunSyntaxNodeActions(ordered)
+            RunOperationActions(ordered)
+            RunSymbolActions(ordered)
+            return
+        }
+
+        let sequentialExecutions = executions
+            .Where(static func(execution) => !execution.Analyzer.ConcurrentExecutionEnabled)
+            .ToArray()
+        let concurrentExecutions = executions
+            .Where(static func(execution) => execution.Analyzer.ConcurrentExecutionEnabled)
+            .ToArray()
+
+        for execution in sequentialExecutions {
+            _cancellationToken.ThrowIfCancellationRequested()
+            RunAnalyzerExecutionWithoutSyntaxNodeActions(execution)
+        }
+
+        if concurrentExecutions.Length == 1 {
+            _cancellationToken.ThrowIfCancellationRequested()
+            RunAnalyzerExecutionWithoutSyntaxNodeActions(concurrentExecutions[0])
+        } else if concurrentExecutions.Length > 1 {
+            let parallelOptions = ParallelOptions() {
+                CancellationToken = _cancellationToken,
+                MaxDegreeOfParallelism = GetAnalyzerMaxDegreeOfParallelism(concurrentExecutions.Length)
+            }
+
+            Parallel.ForEach(concurrentExecutions, parallelOptions, RunAnalyzerExecutionWithoutSyntaxNodeActions)
+        }
+
+        RunSyntaxNodeActions(ordered)
+        RunOperationActions(ordered)
+        RunSymbolActions(ordered)
+    }
+
+    private func RunAnalyzerExecutionWithoutSyntaxNodeActions(execution: AnalyzerExecution) {
+        if _includeCompilationActions {
+            RunCompilationActions(execution)
+        }
+
+        RunSyntaxTreeActions(execution)
+    }
+
+    private func RunSyntaxNodeActions(executions: IReadOnlyList<AnalyzerExecution>) {
+        let actionsByKind = CollectSyntaxNodeActionsByKind(executions)
+        if actionsByKind.Count == 0 {
+            return
+        }
+
+        let traversalTimestamp = Stopwatch.GetTimestamp()
+        var nodeVisits = 0
+        var actionInvocations = 0
+        let root = _syntaxTree.GetRoot(_cancellationToken)
+        let semanticModel = _compilation.GetSemanticModel(_syntaxTree)
+
+        for node in root.DescendantNodesAndSelf() {
+            _cancellationToken.ThrowIfCancellationRequested()
+            nodeVisits += 1
+
+            if !actionsByKind.TryGetValue(node.Kind, out var actions) {
+                continue
+            }
+
+            for action in actions {
+                _cancellationToken.ThrowIfCancellationRequested()
+                if !action.Analyzer.ShouldAnalyzeNode(node, semanticModel) {
+                    continue
+                }
+                actionInvocations += 1
+                RunSyntaxNodeAction(node, semanticModel, action)
+            }
+        }
+
+        _syntaxTraversalTicks += Stopwatch.GetTimestamp() - traversalTimestamp
+        _syntaxTraversalNodeVisits += nodeVisits
+        _syntaxTraversalActionInvocations += actionInvocations
+        _syntaxTraversalKindCount = actionsByKind.Count
+    }
+
+    private func RunSymbolActions(executions: IReadOnlyList<AnalyzerExecution>) {
+        let actionsByKind = CollectSymbolActionsByKind(executions)
+        if actionsByKind.Count == 0 {
+            return
+        }
+
+        let semanticModel = _compilation.GetSemanticModel(_syntaxTree)
+        let enumerationTimestamp = Stopwatch.GetTimestamp()
+        var symbols: ImmutableArray<Symbol> = ImmutableArray<Symbol>.Empty
+        let gate = EnterAnalyzerSemanticAccess(semanticModel)
+        try {
+            symbols = AnalyzerSymbolEnumerator.EnumerateSymbols(
+                    _syntaxTree,
+                    semanticModel,
+                    actionsByKind.Keys.ToImmutableHashSet(),
+                    _cancellationToken)
+                .ToImmutableArray()
+        } finally {
+            gate?.Dispose()
+        }
+
+        _symbolEnumerationTicks += Stopwatch.GetTimestamp() - enumerationTimestamp
+        _symbolEnumerationCount += symbols.Length
+
+        for symbol in symbols {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            if !actionsByKind.TryGetValue(symbol.Kind, out var actions) {
+                continue
+            }
+
+            for action in actions {
+                _cancellationToken.ThrowIfCancellationRequested()
+                if !action.Analyzer.ShouldAnalyzeSymbol(symbol) {
+                    continue
+                }
+                RunSymbolAction(symbol, action)
+            }
+        }
+    }
+
+    private func RunOperationActions(executions: IReadOnlyList<AnalyzerExecution>) {
+        let actionsByKind = CollectOperationActionsByKind(executions)
+        if actionsByKind.Count == 0 {
+            return
+        }
+
+        let semanticModel = _compilation.GetSemanticModel(_syntaxTree)
+        let traversalTimestamp = Stopwatch.GetTimestamp()
+        var operations: ImmutableArray<Operation> = ImmutableArray<Operation>.Empty
+        let gate = EnterAnalyzerSemanticAccess(semanticModel)
+        try {
+            operations = AnalyzerOperationEnumerator.EnumerateOperations(
+                    _syntaxTree,
+                    semanticModel,
+                    actionsByKind.Keys.ToImmutableHashSet(),
+                    _cancellationToken)
+                .ToImmutableArray()
+        } finally {
+            gate?.Dispose()
+        }
+
+        _operationTraversalTicks += Stopwatch.GetTimestamp() - traversalTimestamp
+        _operationTraversalCount += operations.Length
+        _operationKindCount = actionsByKind.Count
+
+        for operation in operations {
+            _cancellationToken.ThrowIfCancellationRequested()
+
+            if !actionsByKind.TryGetValue(operation.Kind, out var actions) {
+                continue
+            }
+
+            for action in actions {
+                _cancellationToken.ThrowIfCancellationRequested()
+                if !action.Analyzer.ShouldAnalyzeNode(operation.Syntax, semanticModel) {
+                    continue
+                }
+                _operationActionInvocations += 1
+                RunOperationAction(operation, semanticModel, action)
+            }
+        }
+    }
+
+    private static func CollectSymbolActionsByKind(
+        executions: IReadOnlyList<AnalyzerExecution>) -> Dictionary<SymbolKind, List<DocumentSymbolAnalyzerAction>> {
+        let actionsByKind = Dictionary<SymbolKind, List<DocumentSymbolAnalyzerAction>>()
+        for execution in executions {
+            for pair in execution.SymbolActionsByKind {
+                let kind = pair.Key
+                let actions = pair.Value
+                if !actionsByKind.TryGetValue(kind, out var mergedActions) {
+                    mergedActions = []
+                    actionsByKind[kind] = mergedActions
+                }
+
+                mergedActions.AddRange(actions)
+            }
+        }
+
+        return actionsByKind
+    }
+
+    private static func CollectSyntaxNodeActionsByKind(
+        executions: IReadOnlyList<AnalyzerExecution>) -> Dictionary<SyntaxKind, List<DocumentSyntaxNodeAnalyzerAction>> {
+        let actionsByKind = Dictionary<SyntaxKind, List<DocumentSyntaxNodeAnalyzerAction>>()
+        for execution in executions {
+            for pair in execution.SyntaxNodeActionsByKind {
+                let kind = pair.Key
+                let actions = pair.Value
+                if !actionsByKind.TryGetValue(kind, out var mergedActions) {
+                    mergedActions = []
+                    actionsByKind[kind] = mergedActions
+                }
+
+                mergedActions.AddRange(actions)
+            }
+        }
+
+        return actionsByKind
+    }
+
+    private static func CollectOperationActionsByKind(
+        executions: IReadOnlyList<AnalyzerExecution>) -> Dictionary<OperationKind, List<DocumentOperationAnalyzerAction>> {
+        let actionsByKind = Dictionary<OperationKind, List<DocumentOperationAnalyzerAction>>()
+        for execution in executions {
+            for pair in execution.OperationActionsByKind {
+                let kind = pair.Key
+                let actions = pair.Value
+                if !actionsByKind.TryGetValue(kind, out var mergedActions) {
+                    mergedActions = []
+                    actionsByKind[kind] = mergedActions
+                }
+
+                mergedActions.AddRange(actions)
+            }
+        }
+
+        return actionsByKind
+    }
+
+    private func MergeDiagnostics(executions: IReadOnlyList<AnalyzerExecution>) {
+        for execution in executions {
+            for diagnostic in execution.Diagnostics.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance) {
+                if _diagnosticSet.Add(diagnostic) {
+                    _diagnostics.Add(diagnostic)
+                }
+            }
+        }
+    }
+
+    private func ReportSyntaxTraversalStats() {
+        if _syntaxTraversalTicks == 0 {
+            return
+        }
+
+        ReportWorkspaceEvent(
+            "documentAnalyzer.syntaxTraversal",
+            TicksToMilliseconds(_syntaxTraversalTicks),
+            "nodes=${_syntaxTraversalNodeVisits}, actionInvocations=${_syntaxTraversalActionInvocations}, kinds=${_syntaxTraversalKindCount}")
+    }
+
+    private func ReportSymbolEnumerationStats() {
+        if _symbolEnumerationTicks == 0 {
+            return
+        }
+
+        ReportWorkspaceEvent(
+            "documentAnalyzer.symbolEnumeration",
+            TicksToMilliseconds(_symbolEnumerationTicks),
+            "symbols=${_symbolEnumerationCount}")
+    }
+
+    private func ReportOperationTraversalStats() {
+        if _operationTraversalTicks == 0 {
+            return
+        }
+
+        ReportWorkspaceEvent(
+            "documentAnalyzer.operationTraversal",
+            TicksToMilliseconds(_operationTraversalTicks),
+            "operations=${_operationTraversalCount}, actionInvocations=${_operationActionInvocations}, kinds=${_operationKindCount}")
+    }
+
+    private func EnterAnalyzerSemanticAccess(semanticModel: SemanticModel) -> IDisposable? {
+        if _semanticAccessAlreadyHeld {
+            return null
+        }
+
+        if !_allowBusySkip {
+            return semanticModel.EnterSemanticAccess(_cancellationToken)
+        }
+
+        let gate: IDisposable = semanticModel.TryEnterSemanticAccess(_cancellationToken) else {
+            throw OperationCanceledException("Analyzer semantic access skipped because the semantic gate is busy.")
+        }
+        return gate
+    }
+
+    private static func GetAnalyzerMaxDegreeOfParallelism(analyzerCount: int) -> int
+        => Math.Clamp(Environment.ProcessorCount - 1, 1, Math.Max(1, analyzerCount))
+
+    private func ReportActionPlan(executions: IReadOnlyList<AnalyzerExecution>) {
+        let compilationActionCount = executions.Sum(static func(execution) => execution.CompilationActions.Count)
+        let syntaxTreeActionCount = executions.Sum(static func(execution) => execution.SyntaxTreeActions.Count)
+        let symbolActionCount = executions
+            .SelectMany(static func(execution) => execution.SymbolActionsByKind.Values)
+            .Sum(static func(actions) => actions.Count)
+        let symbolKindCount = executions
+            .SelectMany(static func(execution) => execution.SymbolActionsByKind.Keys)
+            .Distinct()
+            .Count()
+        let syntaxNodeActions = executions
+            .SelectMany(static func(execution) => execution.SyntaxNodeActionsByKind.Values)
+            .SelectMany(static func(actions) => actions)
+            .ToArray()
+        let syntaxNodeActionCount = syntaxNodeActions.Length
+        let documentScopedSyntaxNodeActionCount = syntaxNodeActions.Count(static func(action) => action.Scope == SyntaxNodeAnalysisScope.Document)
+        let nodeScopedSyntaxNodeActionCount = syntaxNodeActions.Count(static func(action) => action.Scope == SyntaxNodeAnalysisScope.Node)
+        let syntaxNodeKindCount = executions
+            .SelectMany(static func(execution) => execution.SyntaxNodeActionsByKind.Keys)
+            .Distinct()
+            .Count()
+        let operationActionCount = executions
+            .SelectMany(static func(execution) => execution.OperationActionsByKind.Values)
+            .Sum(static func(actions) => actions.Count)
+        let operationKindCount = executions
+            .SelectMany(static func(execution) => execution.OperationActionsByKind.Keys)
+            .Distinct()
+            .Count()
+        let concurrentAnalyzerCount = executions.Count(static func(execution) => execution.Analyzer.ConcurrentExecutionEnabled)
+
+        ReportWorkspaceEvent(
+            "documentAnalyzer.actionPlan",
+            0.0,
+            "analyzers=${executions.Count}, concurrentAnalyzers=${concurrentAnalyzerCount}, compilationActions=${compilationActionCount}, syntaxTreeActions=${syntaxTreeActionCount}, symbolActions=${symbolActionCount}, symbolKinds=${symbolKindCount}, syntaxNodeActions=${syntaxNodeActionCount}, documentScopedSyntaxNodeActions=${documentScopedSyntaxNodeActionCount}, nodeScopedSyntaxNodeActions=${nodeScopedSyntaxNodeActionCount}, syntaxNodeKinds=${syntaxNodeKindCount}, operationActions=${operationActionCount}, operationKinds=${operationKindCount}, maxDegreeOfParallelism=${GetAnalyzerMaxDegreeOfParallelism(concurrentAnalyzerCount)}")
+    }
+
+    private func RunSyntaxNodeAction(
+        node: SyntaxNode,
+        semanticModel: SemanticModel,
+        action: DocumentSyntaxNodeAnalyzerAction) {
+        let context = SyntaxNodeAnalysisContext(
+            node,
+            semanticModel,
+            _compilation,
+            action.ReportDiagnostic,
+            _cancellationToken)
+
+        try {
+            let actionTimestamp = Stopwatch.GetTimestamp()
+            let gate = EnterAnalyzerSemanticAccess(semanticModel)
+            try {
+                action.Action(context)
+            } finally {
+                gate?.Dispose()
+            }
+
+            action.Stats.SyntaxNodeActionTicks += Stopwatch.GetTimestamp() - actionTimestamp
+            action.Stats.SyntaxNodeActionCount += 1
+        } catch (OperationCanceledException) {
+            throw
+        } catch (Exception exception) {
+            // Analyzer failures should not stop normal compilation diagnostics.
+            action.Stats.SyntaxNodeActionCount += 1
+            RecordAnalyzerFailure(action.Stats, "SyntaxNode", exception)
+        }
+    }
+
+    private func RunSymbolAction(
+        symbol: Symbol,
+        action: DocumentSymbolAnalyzerAction) {
+        let context = SymbolAnalysisContext(
+            symbol,
+            _compilation,
+            action.ReportDiagnostic,
+            _cancellationToken)
+
+        try {
+            let actionTimestamp = Stopwatch.GetTimestamp()
+            action.Action(context)
+            action.Stats.SymbolActionTicks += Stopwatch.GetTimestamp() - actionTimestamp
+            action.Stats.SymbolActionCount += 1
+        } catch (OperationCanceledException) {
+            throw
+        } catch (Exception exception) {
+            // Analyzer failures should not stop normal compilation diagnostics.
+            action.Stats.SymbolActionCount += 1
+            RecordAnalyzerFailure(action.Stats, "Symbol", exception)
+        }
+    }
+
+    private func RunOperationAction(
+        operation: Operation,
+        semanticModel: SemanticModel,
+        action: DocumentOperationAnalyzerAction) {
+        let context = OperationAnalysisContext(
+            operation,
+            semanticModel,
+            _compilation,
+            action.ReportDiagnostic,
+            _cancellationToken)
+
+        try {
+            let actionTimestamp = Stopwatch.GetTimestamp()
+            action.Action(context)
+            action.Stats.OperationActionTicks += Stopwatch.GetTimestamp() - actionTimestamp
+            action.Stats.OperationActionCount += 1
+        } catch (OperationCanceledException) {
+            throw
+        } catch (Exception exception) {
+            // Analyzer failures should not stop normal compilation diagnostics.
+            action.Stats.OperationActionCount += 1
+            RecordAnalyzerFailure(action.Stats, "Operation", exception)
+        }
+    }
+
+    private func RecordAnalyzerFailure(stats: DocumentAnalyzerStats, phase: string, exception: Exception) {
+        stats.Failures += 1
+        // A failing node callback may throw thousands of times. Keep one detailed
+        // event per phase and analyzer, while retaining the total failure count.
+        if _eventSink is not null && stats.ReportedFailurePhases.Add(phase) {
+            ReportWorkspaceEvent("documentAnalyzer.failure", 0.0, "${stats.AnalyzerName}: phase=${phase}, exception=${exception}")
+        }
+    }
+
+    private func ReportAnalyzerStats(executions: IReadOnlyList<AnalyzerExecution>) {
+        for stats in executions.Select(static func(execution) => execution.Stats) {
+            ReportWorkspaceEvent(
+                "documentAnalyzer.analyzer",
+                stats.TotalMilliseconds,
+                "${stats.AnalyzerName}: concurrent=${stats.ConcurrentExecutionEnabled}, initMs=${TicksToMilliseconds(stats.InitializationTicks).ToString("F1")}, compilationActions=${stats.CompilationActionCount}, compilationMs=${TicksToMilliseconds(stats.CompilationActionTicks).ToString("F1")}, syntaxTreeActions=${stats.SyntaxTreeActionCount}, syntaxTreeMs=${TicksToMilliseconds(stats.SyntaxTreeActionTicks).ToString("F1")}, symbolActions=${stats.SymbolActionCount}, symbolMs=${TicksToMilliseconds(stats.SymbolActionTicks).ToString("F1")}, syntaxNodeActions=${stats.SyntaxNodeActionCount}, syntaxNodeMs=${TicksToMilliseconds(stats.SyntaxNodeActionTicks).ToString("F1")}, operationActions=${stats.OperationActionCount}, operationMs=${TicksToMilliseconds(stats.OperationActionTicks).ToString("F1")}, diagnostics=${stats.Diagnostics}, failures=${stats.Failures}")
+        }
+    }
+
+    private func ReportWorkspaceEvent(
+        operation: string,
+        elapsedMilliseconds: double,
+        detail: string)
+        => _eventSink?.Report(WorkspaceEvent(
+            operation,
+            _project.Name,
+            _syntaxTree.FilePath,
+            elapsedMilliseconds,
+            detail))
+
+    private static func ShouldRunAnalyzer(
+        analyzer: DiagnosticAnalyzer,
+        options: CompilationOptions) -> bool {
+        return !AnalyzerOptionUtilities.IsAnalyzerDisabled(analyzer.GetType(), options.DisabledAnalyzers) &&
+            (analyzer is not ICompilationOptionsAwareAnalyzer awareAnalyzer ||
+             awareAnalyzer.ShouldAnalyze(options))
+    }
+
+    private func GetEnabledAnalyzers() -> IEnumerable<DiagnosticAnalyzer> {
+        let options = _project.CompilationOptions ?? CompilationOptions()
+        return _project.AnalyzerReferences
+            .SelectMany(static func(reference) => reference.GetAnalyzers())
+            .Where(func(analyzer) => ShouldRunAnalyzer(analyzer, options))
+    }
+
+    private static func TicksToMilliseconds(ticks: long) -> double
+        => ticks * 1000.0 / Stopwatch.Frequency
+
+    private class AnalyzerExecution(val Analyzer: DiagnosticAnalyzer, val Stats: DocumentAnalyzerStats) {
+        val Diagnostics: List<Diagnostic> { get; } = List<Diagnostic>()
+
+        val DiagnosticSet: HashSet<Diagnostic> { get; } = HashSet<Diagnostic>()
+
+        val CompilationActions: List<DocumentCompilationAnalyzerAction> { get; } = List<DocumentCompilationAnalyzerAction>()
+
+        val SyntaxTreeActions: List<DocumentSyntaxTreeAnalyzerAction> { get; } = List<DocumentSyntaxTreeAnalyzerAction>()
+
+        val SymbolActionsByKind: Dictionary<SymbolKind, List<DocumentSymbolAnalyzerAction>> { get; } = Dictionary<SymbolKind, List<DocumentSymbolAnalyzerAction>>()
+
+        val SyntaxNodeActionsByKind: Dictionary<SyntaxKind, List<DocumentSyntaxNodeAnalyzerAction>> { get; } = Dictionary<SyntaxKind, List<DocumentSyntaxNodeAnalyzerAction>>()
+
+        val OperationActionsByKind: Dictionary<OperationKind, List<DocumentOperationAnalyzerAction>> { get; } = Dictionary<OperationKind, List<DocumentOperationAnalyzerAction>>()
+    }
+
+    private readonly record struct DocumentCompilationAnalyzerAction(
+        val Action: (CompilationAnalysisContext) -> unit,
+        val ReportDiagnostic: (Diagnostic) -> unit,
+        val Stats: DocumentAnalyzerStats
+    )
+
+    private readonly record struct DocumentSyntaxTreeAnalyzerAction(
+        val Action: (SyntaxTreeAnalysisContext) -> unit,
+        val ReportDiagnostic: (Diagnostic) -> unit,
+        val Stats: DocumentAnalyzerStats
+    )
+
+    private readonly record struct DocumentSymbolAnalyzerAction(
+        val Analyzer: DiagnosticAnalyzer,
+        val Action: (SymbolAnalysisContext) -> unit,
+        val ReportDiagnostic: (Diagnostic) -> unit,
+        val Stats: DocumentAnalyzerStats
+    )
+
+    private readonly record struct DocumentSyntaxNodeAnalyzerAction(
+        val Analyzer: DiagnosticAnalyzer,
+        val Action: (SyntaxNodeAnalysisContext) -> unit,
+        val Scope: SyntaxNodeAnalysisScope,
+        val ReportDiagnostic: (Diagnostic) -> unit,
+        val Stats: DocumentAnalyzerStats
+    )
+
+    private readonly record struct DocumentOperationAnalyzerAction(
+        val Analyzer: DiagnosticAnalyzer,
+        val Action: (OperationAnalysisContext) -> unit,
+        val ReportDiagnostic: (Diagnostic) -> unit,
+        val Stats: DocumentAnalyzerStats
+    )
+
+    private class DocumentAnalyzerStats(val AnalyzerName: string) {
+        field InitializationTicks: long
+
+        field CompilationActionTicks: long
+
+        field SyntaxTreeActionTicks: long
+
+        field SymbolActionTicks: long
+
+        field SyntaxNodeActionTicks: long
+
+        field OperationActionTicks: long
+
+        field CompilationActionCount: int
+
+        field SyntaxTreeActionCount: int
+
+        field SymbolActionCount: int
+
+        field SyntaxNodeActionCount: int
+
+        field OperationActionCount: int
+
+        field Diagnostics: int
+
+        field Failures: int
+
+        val ReportedFailurePhases: HashSet<string> { get; } = HashSet<string>()
+
+        field ConcurrentExecutionEnabled: bool
+
+        val TotalMilliseconds: double => TicksToMilliseconds(
+            InitializationTicks +
+            CompilationActionTicks +
+            SyntaxTreeActionTicks +
+            SymbolActionTicks +
+            SyntaxNodeActionTicks +
+            OperationActionTicks)
+    }
+}
