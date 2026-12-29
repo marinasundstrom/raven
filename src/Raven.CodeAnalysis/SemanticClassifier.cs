@@ -15,8 +15,14 @@ public static class SemanticClassifier
     {
         var tokenMap = new Dictionary<SyntaxToken, SemanticClassification>();
         var triviaMap = new Dictionary<SyntaxTrivia, SemanticClassification>();
-        var declaredTypeNames = allowBinding ? null : CollectDeclaredTypeNames(node);
-        var declaredValueNames = allowBinding ? null : CollectDeclaredValueNames(node);
+        HashSet<string>? declaredTypeNames = null;
+        Dictionary<string, SemanticClassification>? declaredValueNames = null;
+        if (!allowBinding)
+        {
+            declaredTypeNames = new(StringComparer.Ordinal);
+            declaredValueNames = new(StringComparer.Ordinal);
+            CollectDeclaredNames(node, declaredTypeNames, declaredValueNames);
+        }
 
         foreach (var descendant in node.DescendantTokens(descendIntoTrivia: true))
         {
@@ -105,32 +111,35 @@ public static class SemanticClassifier
                 }
             }
 
-            // Comments from trivia
-            foreach (var trivia in descendant.LeadingTrivia.Concat(descendant.TrailingTrivia))
-            {
-                if (trivia.Kind == SyntaxKind.SingleLineCommentTrivia ||
-                    trivia.Kind == SyntaxKind.MultiLineCommentTrivia ||
-                    trivia.Kind == SyntaxKind.DirectiveTrivia ||
-                    trivia.Kind == SyntaxKind.DocumentationCommentTrivia)
-                {
-                    triviaMap[trivia] = SemanticClassification.Comment;
-                }
-                else if (trivia.Kind == SyntaxKind.DisabledTextTrivia)
-                {
-                    triviaMap[trivia] = SemanticClassification.InactiveCode;
-                }
-            }
+            ClassifyTrivia(descendant.LeadingTrivia, triviaMap);
+            ClassifyTrivia(descendant.TrailingTrivia, triviaMap);
         }
 
         return new SemanticClassificationResult(tokenMap, triviaMap);
     }
 
+    private static void ClassifyTrivia(SyntaxTriviaList list, Dictionary<SyntaxTrivia, SemanticClassification> triviaMap)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            var trivia = list[i];
+            if (trivia.Kind is SyntaxKind.SingleLineCommentTrivia or SyntaxKind.MultiLineCommentTrivia
+                or SyntaxKind.DirectiveTrivia or SyntaxKind.DocumentationCommentTrivia)
+                triviaMap[trivia] = SemanticClassification.Comment;
+            else if (trivia.Kind == SyntaxKind.DisabledTextTrivia)
+                triviaMap[trivia] = SemanticClassification.InactiveCode;
+        }
+    }
+
     private static bool IsMacroAlias(SyntaxToken token, SemanticModel model)
     {
-        var carrier = token.Parent?.AncestorsAndSelf().FirstOrDefault(static node =>
-            node is FreestandingMacroExpressionSyntax or
-                FreestandingMacroMemberDeclarationSyntax or
-                FreestandingMacroDeclarationSyntax or MacroClauseSyntax);
+        var carrier = token.Parent;
+        while (carrier is not null and not (FreestandingMacroExpressionSyntax or
+            FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax or MacroClauseSyntax))
+        {
+            carrier = carrier.Parent;
+        }
+
         if (carrier is MacroClauseSyntax clause)
         {
             return clause.Name.Span.Contains(token.Span) && clause.TryGetMacroName(out var clauseName) &&
@@ -272,20 +281,12 @@ public static class SemanticClassifier
         IReadOnlySet<string>? declaredTypeNames,
         IReadOnlyDictionary<string, SemanticClassification>? declaredValueNames)
     {
-        if (!allowBinding &&
-            TryGetReferenceName(node, out var referenceName) &&
-            declaredValueNames is not null &&
-            declaredValueNames.TryGetValue(referenceName, out var valueClassification))
+        if (!allowBinding && TryGetReferenceName(node, out var referenceName))
         {
-            return valueClassification;
-        }
-
-        if (!allowBinding &&
-            declaredTypeNames is not null &&
-            TryGetReferenceName(node, out referenceName) &&
-            declaredTypeNames.Contains(referenceName))
-        {
-            return SemanticClassification.Type;
+            if (declaredValueNames is not null && declaredValueNames.TryGetValue(referenceName, out var valueClassification))
+                return valueClassification;
+            if (declaredTypeNames?.Contains(referenceName) == true)
+                return SemanticClassification.Type;
         }
 
         var bySyntax = ClassifyBySyntax(node);
@@ -320,56 +321,42 @@ public static class SemanticClassifier
         return SemanticClassification.Default;
     }
 
-    private static IReadOnlySet<string> CollectDeclaredTypeNames(SyntaxNode root)
+    private static void CollectDeclaredNames(SyntaxNode root, HashSet<string> types,
+        Dictionary<string, SemanticClassification> values)
     {
-        var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in root.DescendantNodesAndSelf())
         {
             switch (declaration)
             {
                 case TypeDeclarationSyntax typeDeclaration:
-                    names.Add(typeDeclaration.Identifier.Text);
+                    types.Add(typeDeclaration.Identifier.Text);
                     break;
 
                 case UnionDeclarationSyntax unionDeclaration:
-                    names.Add(unionDeclaration.Identifier.Text);
+                    types.Add(unionDeclaration.Identifier.Text);
                     break;
 
                 case CaseDeclarationSyntax caseDeclaration:
-                    names.Add(caseDeclaration.Identifier.Text);
+                    types.Add(caseDeclaration.Identifier.Text);
                     break;
 
                 case DelegateDeclarationSyntax delegateDeclaration:
-                    names.Add(delegateDeclaration.Identifier.Text);
+                    types.Add(delegateDeclaration.Identifier.Text);
                     break;
-            }
-        }
 
-        return names;
-    }
-
-    private static IReadOnlyDictionary<string, SemanticClassification> CollectDeclaredValueNames(SyntaxNode root)
-    {
-        var names = new Dictionary<string, SemanticClassification>(StringComparer.Ordinal);
-        foreach (var declaration in root.DescendantNodesAndSelf())
-        {
-            switch (declaration)
-            {
                 case ParameterSyntax parameter:
-                    names[parameter.Identifier.Text] = SemanticClassification.Parameter;
+                    values[parameter.Identifier.Text] = SemanticClassification.Parameter;
                     break;
 
                 case VariableDeclaratorSyntax variable:
-                    names[variable.Identifier.Text] = SemanticClassification.Local;
+                    values[variable.Identifier.Text] = SemanticClassification.Local;
                     break;
 
                 case SingleVariableDesignationSyntax designation:
-                    names[designation.Identifier.Text] = SemanticClassification.Local;
+                    values[designation.Identifier.Text] = SemanticClassification.Local;
                     break;
             }
         }
-
-        return names;
     }
 
     private static bool TryGetReferenceName(SyntaxNode node, out string name)

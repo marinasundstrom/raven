@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port semantic classification (2026-12-29)
+
+Raven now classifies tokens and trivia with or without a semantic model,
+including macro aliases, contextual keywords and union case patterns.
+Both implementations collect declared types and values in one traversal
+when binding is disabled. They resolve a reference name once, check values
+before types, walk parents directly for macro aliases and index leading
+and trailing trivia separately to avoid per-token concatenation.
+
+On .NET 11 the C# build and a hybrid routing both Classify overloads to
+Raven passed matching sets of 152 focused cases, 91 adjacent cases and
+7,709 parity cases. The original C# build passed the focused set. Four
+new cases covering reference precedence, comments, directives and
+inactive text passed on both C# builds and the hybrid. They also passed
+against a separately named Raven classifier using its own result record
+and enum. Both variants passed IL verification and used the C# host for
+syntax and semantic model services.
+
+All 2,856 Raven project inputs parsed. Direct semantic checks of
+SemanticClassifier.rvn and SemanticModel.MacroFragments.rvn passed.
+All ten previous fragment classification errors cleared, including the
+assignment diagnostic.
+
 ## Port macro snapshot and projection queries (2026-12-29)
 
 The Raven compilation and semantic model now expose token, region,
