@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- NuGet framework references now search the user's `~/.dotnet` installation
+  after the configured .NET roots. When the target supplies no version,
+  the project loader selects the latest installed pack and skips malformed
+  version directories.
+
 - The .NET project loader resolves a referenced project's relative
   `TargetPath` from that project's directory, including when the compiler
   runs from a different working directory.

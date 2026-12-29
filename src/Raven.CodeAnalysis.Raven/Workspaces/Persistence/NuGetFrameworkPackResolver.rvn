@@ -1,0 +1,211 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Text.Json.*
+
+internal static class NuGetFrameworkPackResolver {
+    private readonly record struct Pack(PackId: string, SharedFrameworkName: string, Version: string?)
+
+    internal static func Resolve(
+        root: JsonElement, targetFramework: string, dotnetRoots: IEnumerable<string>) -> ImmutableArray<string> {
+        if !root.TryGetProperty("project", out var project) || project.ValueKind != JsonValueKind.Object {
+            return ImmutableArray<string>.Empty
+        }
+
+        if !project.TryGetProperty("frameworks", out var frameworks) || frameworks.ValueKind != JsonValueKind.Object {
+            return ImmutableArray<string>.Empty
+        }
+
+        let frameworkKey: string = frameworks.EnumerateObject()
+            .Select(static func(item) => item.Name)
+            .FirstOrDefault(func(name) => string.Equals(name, targetFramework, StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith(targetFramework + "/", StringComparison.OrdinalIgnoreCase)) else {
+            return ImmutableArray<string>.Empty
+        }
+
+        let frameworkNode = frameworks.GetProperty(frameworkKey)
+        let requested = List<Pack>()
+        let resolved = ImmutableArray.CreateBuilder<string>()
+
+        if frameworkNode.TryGetProperty("downloadDependencies", out var dependencies) &&
+            dependencies.ValueKind == JsonValueKind.Array {
+            for dep in dependencies.EnumerateArray() {
+                if !dep.TryGetProperty("name", out var nameElement) || !dep.TryGetProperty("version", out var versionElement) {
+                    continue
+                }
+
+                let name: string = nameElement.GetString() else {
+                    continue
+                }
+
+                let versionRange: string = versionElement.GetString() else {
+                    continue
+                }
+
+                if !name.EndsWith(".Ref", StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+
+                let version = NormalizeVersionRange(versionRange)
+                if string.IsNullOrWhiteSpace(version) {
+                    continue
+                }
+
+                let sharedName = name.Substring(0, name.Length - 4)
+                if string.Equals(sharedName, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+
+                requested.Add(Pack(name, sharedName, version))
+            }
+        }
+
+        // Newer SDKs may omit downloadDependencies for framework references.
+        if frameworkNode.TryGetProperty("frameworkReferences", out var references) &&
+            references.ValueKind == JsonValueKind.Object {
+            for reference in references.EnumerateObject() {
+                let sharedName = reference.Name
+                if string.Equals(sharedName, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+
+                let packId = sharedName + ".Ref"
+                if requested.Any(func(item) => string.Equals(item.PackId, packId, StringComparison.OrdinalIgnoreCase)) {
+                    continue
+                }
+
+                requested.Add(Pack(packId, sharedName, null))
+            }
+        }
+
+        if requested.Count == 0 {
+            return ImmutableArray<string>.Empty
+        }
+
+        let roots = dotnetRoots.Distinct(StringComparer.Ordinal).ToArray()
+        var requestedVersion = ""
+        if TargetFrameworkMoniker.TryParse(targetFramework, out let moniker) {
+            if let tfm: TargetFrameworkMoniker = moniker {
+                requestedVersion = "${tfm.Version.Major}.${tfm.Version.Minor}.0"
+            }
+        }
+
+        for pack in requested {
+            let version = pack.Version ?? requestedVersion
+            for dotnetRoot in roots {
+                if !string.IsNullOrWhiteSpace(version) {
+                    let runtimeRefs = ResolveSharedFrameworkRuntimeAssemblies(dotnetRoot, pack.SharedFrameworkName, version)
+                    if !runtimeRefs.IsDefaultOrEmpty {
+                        resolved.AddRange(runtimeRefs)
+                        break
+                    }
+                }
+
+                let packRoot = Path.Combine(dotnetRoot, "packs", pack.PackId)
+                if !Directory.Exists(packRoot) {
+                    continue
+                }
+
+                let selectedVersion = SelectInstalledPackVersion(packRoot, version)
+                if string.IsNullOrWhiteSpace(selectedVersion) {
+                    continue
+                }
+
+                let refDir = Path.Combine(packRoot, selectedVersion, "ref")
+                if !Directory.Exists(refDir) {
+                    continue
+                }
+
+                var tfmDir = Path.Combine(refDir, targetFramework)
+                if !Directory.Exists(tfmDir) {
+                    tfmDir = Directory.EnumerateDirectories(refDir)
+                        .FirstOrDefault(func(path) => string.Equals(Path.GetFileName(path), targetFramework, StringComparison.OrdinalIgnoreCase)) ?? ""
+                }
+
+                if !Directory.Exists(tfmDir) {
+                    continue
+                }
+
+                resolved.AddRange(Directory.EnumerateFiles(tfmDir, "*.dll", SearchOption.TopDirectoryOnly))
+                break
+            }
+        }
+
+        return resolved.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray()
+    }
+
+    private static func ResolveSharedFrameworkRuntimeAssemblies(
+        dotnetRoot: string, sharedFrameworkName: string, requestedVersion: string) -> ImmutableArray<string> {
+        let sharedRoot = Path.Combine(dotnetRoot, "shared", sharedFrameworkName)
+        if !Directory.Exists(sharedRoot) {
+            return ImmutableArray<string>.Empty
+        }
+
+        let selected = SelectInstalledPackVersion(sharedRoot, requestedVersion)
+        if string.IsNullOrWhiteSpace(selected) {
+            return ImmutableArray<string>.Empty
+        }
+
+        let runtimeDir = Path.Combine(sharedRoot, selected)
+        if !Directory.Exists(runtimeDir) {
+            return ImmutableArray<string>.Empty
+        }
+
+        return Directory.EnumerateFiles(runtimeDir, "*.dll", SearchOption.TopDirectoryOnly).ToImmutableArray()
+    }
+
+    private static func SelectInstalledPackVersion(packRoot: string, requestedVersion: string) -> string {
+        if requestedVersion.Length > 0 && Directory.Exists(Path.Combine(packRoot, requestedVersion)) {
+            return requestedVersion
+        }
+
+        let requested = ParseVersionLoose(requestedVersion)
+        var latest: Version? = null
+        var compatible: Version? = null
+        var latestName = ""
+        var compatibleName = ""
+        for directory in Directory.EnumerateDirectories(packRoot) {
+            let name: string = Path.GetFileName(directory) else {
+                continue
+            }
+
+            let version: Version = ParseVersionLoose(name) else {
+                continue
+            }
+
+            if version.CompareTo(latest) > 0 {
+                latest = version
+                latestName = name
+            }
+
+            if let target: Version = requested {
+                if version.Major == target.Major && version.Minor == target.Minor && version.CompareTo(compatible) > 0 {
+                    compatible = version
+                    compatibleName = name
+                }
+            }
+        }
+
+        return if compatible is null { latestName } else { compatibleName }
+    }
+
+    private static func ParseVersionLoose(value: string) -> Version? {
+        let separator = value.IndexOf('-')
+        let core = if separator < 0 { value.AsSpan() } else { value.AsSpan(0, separator) }
+        return if Version.TryParse(core, out let parsed) { parsed } else { null }
+    }
+
+    internal static func NormalizeVersionRange(versionRange: string) -> string {
+        let trimmed = versionRange.Trim()
+        if !trimmed.StartsWith("[", StringComparison.Ordinal) && !trimmed.StartsWith("(", StringComparison.Ordinal) {
+            return trimmed
+        }
+
+        let body = trimmed.Trim('[', ']', '(', ')')
+        return body.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? ""
+    }
+}

@@ -20,6 +20,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port NuGet framework pack selection (2026-12-29)
+
+Separated [framework pack lookup](../workspace-snapshots.md#nuget-framework-references-on-the-net-host)
+from package asset parsing. The C# loader now uses the compiler's existing
+.NET root discovery, including the user installation. Both resolvers skip
+unparseable version directories during fallback and handle a missing version
+without treating the pack root as an exact match. A single scan retains the
+best compatible and latest versions. No benchmark was run for this change.
+
+Six shared .NET tests use temporary installation trees. They cover download
+ranges, explicit references, unknown target versions, prerelease suffixes,
+malformed folders, runtime precedence and fallback to reference assemblies.
+The nine C# NuGet integration cases passed before and after extraction.
+The C# project service also resolved an installed ASP.NET Core framework.
+All 8,409 C# parity cases matched by name in the Raven run, which passed
+64 additional cases. The 56-source Raven component passed IL verification
+against the previous self-built library on .NET 11. The remaining NuGet
+asset parser, cache and restore path still need porting. No native neoCLR
+execution or new whole-library self-build was performed.
+
 ## Port the MSBuild evaluation cache (2026-12-29)
 
 Extracted the per-service evaluation cache from the C# project service and

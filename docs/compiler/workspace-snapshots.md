@@ -159,3 +159,20 @@ including imports, project files, sources and embedded resources. Comparing
 SHA-256 bytes directly preserves detection of same-length edits with unchanged
 timestamps and avoids allocating hexadecimal strings. This check still reads
 the files. It cannot discover new files matched by a glob until reevaluation.
+
+### NuGet framework references on the .NET host
+
+The project loader reads reference pack requests from the selected framework
+in `project.assets.json`. Explicit framework references also work when the
+SDK omits download dependencies. The compiler resolves Microsoft.NETCore.App
+separately. For other frameworks the loader checks configured .NET roots,
+the user's `.dotnet` directory and platform defaults in that order. Within a
+root it prefers shared runtime assemblies when a version is known, then
+the pack's `ref/<target framework>` assemblies.
+
+Version selection tries an exact directory, then the highest installed
+version with the requested major and minor, then the highest installed
+version. An unspecified version uses the last fallback. The fallback scans
+directories once, ignoring unparseable names and comparing numeric versions
+without prerelease suffixes. This preserves the loader's existing fallback
+across major versions, which does not guarantee API compatibility.
