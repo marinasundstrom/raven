@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port inclusive syntax ancestor lookup (2026-12-29)
+
+Port both root-namespace GetAncestor overloads needed by SequencePointSource.
+A node can match itself. A token starts at its parent. Detached tokens
+and absent nodes return null. Raven binds each non-null candidate with
+while let because the nullable loop variable remains mutable.
+
+Both .NET 11 builds passed two shared ancestor cases, the same 110 syntax
+tests and 7,709 parity tests. The hybrid dispatched both generic overloads
+to IL-verified Raven methods using the C# syntax infrastructure.
+The direct check parsed 2,865 inputs and reported no binding errors in
+SyntaxNodeExtensions.rvn or SequencePointSource.rvn.
+
+The earlier 2,861-document scan at d5a17090d reported nine errors. Scoped
+rechecks cover the three token-list errors and both missing ancestor
+lookups. Four diagnostics remain to investigate in two areas. The generated
+Raven TypeParameterSyntax.Constraints getter is nullable where the C#
+analyzer expects a list. RuntimeTypeParameterResolver passes a nullable
+MethodInfo after a successful TryGetRuntimeMethod with NotNullWhen(true).
+Recheck both before claiming a clean source scan.
+
 ## Port bound-tree child discovery (2026-12-29)
 
 Both printers collect children in traversal order with one append routine.

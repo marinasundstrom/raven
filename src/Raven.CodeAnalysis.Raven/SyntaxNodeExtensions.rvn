@@ -1,0 +1,25 @@
+namespace Raven.CodeAnalysis
+
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Syntax.*
+
+public static class SyntaxNodeExtensions {
+    [Extension]
+    static func GetAncestor<T>(token: SyntaxToken) -> T? where T: SyntaxNode {
+        return GetAncestor<T>(token.Parent)
+    }
+
+    [Extension]
+    static func GetAncestor<T>(node: SyntaxNode?) -> T? where T: SyntaxNode {
+        var current = node
+        while let candidate: SyntaxNode = current {
+            if let ancestor: T = candidate {
+                return ancestor
+            }
+
+            current = candidate.Parent
+        }
+
+        return null
+    }
+}
