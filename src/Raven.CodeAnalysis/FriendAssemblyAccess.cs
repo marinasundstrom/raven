@@ -20,7 +20,7 @@ internal static class FriendAssemblyAccess
 
     internal static bool IsGranted(AssemblySymbol declaring, AssemblySymbol requesting)
     {
-        var decisions = Decisions.GetValue(declaring, static _ => new());
+        var decisions = Decisions.GetOrCreateValue(declaring);
         return decisions.TryGetValue(requesting, out var decision)
             ? decision.Value
             : GetOrCreateDecision(decisions, declaring, requesting).Value;

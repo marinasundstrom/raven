@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Removed a per-call allocation when the Raven-written compiler checks
+  cached friend assembly access on .NET. Both grants and denials now reuse
+  the cached decision without allocating a lookup callback.
+
 - Fixed duplicate macro contract references when building the standard macros
   for the Raven-written compiler on .NET. Mixing the host and target contracts
   could break generic constraint checks or produce an unloadable plugin.

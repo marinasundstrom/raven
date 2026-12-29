@@ -352,18 +352,9 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/DotNetMetadataResolutionTests.cs" Link="DotNetMetadataResolutionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/DotNetMetadataSessionContractTests.cs" Link="DotNetMetadataSessionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Metadata/InterfaceMetadataContractTests.cs" Link="InterfaceMetadataContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/SuppressionMapContractTests.cs" Link="SuppressionMapContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/CompilationDiagnosticPolicyTests.cs" Link="CompilationDiagnosticPolicyTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/CompilationDiagnosticCollectionTests.cs" Link="CompilationDiagnosticCollectionTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/DocumentDiagnosticContractTests.cs" Link="DocumentDiagnosticContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/EmissionDispatchTests.cs" Link="EmissionDispatchTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/EmissionPreparationTests.cs" Link="EmissionPreparationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/EmitResultContractTests.cs" Link="EmitResultContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/BoundDiagnosticTests.cs" Link="BoundDiagnosticTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/DiagnosticComparerContractTests.cs" Link="DiagnosticComparerContractTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/DiagnosticBagAmbiguityTests.cs" Link="DiagnosticBagAmbiguityTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/DiagnosticBagBehaviorTests.cs" Link="DiagnosticBagBehaviorTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/DiagnosticBagConcurrencyTests.cs" Link="DiagnosticBagConcurrencyTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Patterns/NumericIntervalTests.cs" Link="NumericIntervalTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Patterns/NumericMatchCoverageTests.cs" Link="NumericMatchCoverageTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Patterns/NumericPatternCoverageContractTests.cs" Link="NumericPatternCoverageContractTests.cs" />
@@ -394,6 +385,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/**/*.cs" Link="Symbols/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Flow/**/*.cs" Link="Semantics/Flow/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Conversions/**/*.cs" Link="Semantics/Conversions/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/**/*.cs" Link="Semantics/Diagnostics/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LocationTests.cs" Link="Text/LocationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundTreePrinterTests.cs" Link="BoundTree/BoundTreePrinterTests.cs" />
@@ -472,10 +464,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Types/StructuralConstraintTests.cs" Link="Semantics/Types/StructuralConstraintTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SymbolLookup/ConstructorParameterIdentityTests.cs" Link="Semantics/SymbolLookup/ConstructorParameterIdentityTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/FunctionKindConstraintTests.cs" Link="Semantics/Functions/FunctionKindConstraintTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/EntryPointDiagnosticsTests.cs" Link="Semantics/Diagnostics/EntryPointDiagnosticsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Binding/SignatureSkeletonBindingTests.cs" Link="Semantics/Binding/SignatureSkeletonBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Caching/CallbackOverloadInferenceTests.cs" Link="Semantics/Caching/CallbackOverloadInferenceTests.cs" />
-    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/NullableSuppressionDiagnosticsTests.cs" Link="Semantics/Diagnostics/NullableSuppressionDiagnosticsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Invocation/MethodOverloadTests.cs" Link="Semantics/Functions/Invocation/MethodOverloadTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Invocation/OptionalParameterSemanticTests.cs" Link="Semantics/Functions/Invocation/OptionalParameterSemanticTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Lambdas/ForEachDictionaryTypeInferenceTests.cs" Link="Semantics/Functions/Lambdas/ForEachDictionaryTypeInferenceTests.cs" />

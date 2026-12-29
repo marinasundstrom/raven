@@ -15,7 +15,7 @@ internal static class FriendAssemblyAccess {
     private static readonly field Decisions: ConditionalWeakTable<AssemblySymbol, ConditionalWeakTable<AssemblySymbol, Lazy<bool>>> = ConditionalWeakTable<AssemblySymbol, ConditionalWeakTable<AssemblySymbol, Lazy<bool>>>()
 
     internal static func IsGranted(declaring: AssemblySymbol, requesting: AssemblySymbol) -> bool {
-        let decisions = Decisions.GetValue(declaring, func(_) => ConditionalWeakTable<AssemblySymbol, Lazy<bool>>())
+        let decisions = Decisions.GetOrCreateValue(declaring)
         return if decisions.TryGetValue(requesting, out let decision) {
             decision.Value
         } else {

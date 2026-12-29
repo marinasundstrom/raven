@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share semantic diagnostics and remove friend lookup allocations (2026-12-30)
+
+Both parity projects resolve all 86 Semantics/Diagnostics files exactly once, adding 75 files. The original C# suite and C# parity host matched on 790 cases from 92 classes on .NET 11. The standalone Raven library at `6e8be086a` passed 788. Two warm friend-access allocation tests measured 80 bytes per call in Raven, including denied requests.
+
+Both implementations now use GetOrCreateValue for the outer weak table. The other 761 cases matched by name and multiplicity. For the 29 friend-access cases, a temporary extern alias routed direct FriendAssemblyAccess calls to the separately compiled Raven component against the same standalone library. This reproduced both failures before the edit and passed all 29 afterwards, matching the rebuilt C# compiler. See [measurements](../api/performance.md#cached-friend-assembly-access).
+
+The full rebuild pinned at `b7d9263d9` predates the fix. Repeat the diagnostics suite on an updated whole library to verify all internal callers.
+
 ## Share control flow and conversion coverage (2026-12-30)
 
 Both parity projects include all 58 files in Semantics/Flow and Semantics/Conversions exactly once, adding 40 files. Moved unresolved-call diagnostics and emit rejection to the shared flow fixture. The neoCLR fixture checks recognition of the runtime Panic function and excludes lookalikes.

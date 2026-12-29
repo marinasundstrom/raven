@@ -382,3 +382,30 @@ dotnet test test/CompilerParity/CSharp/Raven.CompilerParity.CSharp.Tests.csproj 
 dotnet test test/CompilerParity/Raven/Raven.CompilerParity.Raven.Tests.csproj -p:WarningLevel=0 \
   --filter FullyQualifiedName~AddBuiltInAnalyzers_EnumeratesEachExistingReferenceOnce
 ```
+
+## Cached friend assembly access
+
+`FriendAssemblyAccess.IsGranted` first finds the declaring assembly's weak
+table, then looks up a lazy decision keyed by the requesting assembly.
+Use `GetOrCreateValue` for the outer lookup. Its value has a parameterless
+constructor. Supplying a factory lambda on every lookup allocated even on
+cache hits in the Raven implementation. The inner factory still runs on
+the miss path, where it needs both assembly identities.
+
+[FriendAssemblyAccessTests](../../../test/Raven.CodeAnalysis.Tests/Semantics/Diagnostics/FriendAssemblyAccessTests.cs)
+warms the cache, then measures current-thread allocated bytes across 100,000
+calls per case. It also checks concurrent reads and distinct compilation
+snapshots with the same assembly name.
+
+| .NET 11 implementation | Granted | Denied |
+| --- | ---: | ---: |
+| C# before and after | 0 B | 0 B |
+| Raven at `6e8be086a` | 8,000,000 B | 8,000,000 B |
+| Updated Raven component | 0 B | 0 B |
+
+The isolated Raven component reproduced the original allocations when
+compiled against the standalone library, then passed the same assertions
+after the change. The measurement covers warm lookups only. It establishes
+no end-to-end speedup or native neoCLR result. Repeat the two
+`RepeatedFriendDecisionsDoNotAllocateOrChangeAcrossThreads` cases on the
+next full compiler build.
