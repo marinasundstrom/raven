@@ -20,6 +20,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port pipe target completion (2026-12-29)
+
+The C# and Raven components recognize a bare stage or a call's callee by
+its immediate syntax, avoiding a search through enclosing expressions.
+Before the fix, editing `Wrong` after `Wr` hid `Wrap` with and without
+parentheses. The provider now preserves the existing argument list and
+replaces the full name. Ordinary functions read parameters once. Writable
+properties use the same nullable input contract as assignment, and a call
+cannot suggest a property assignment. Extension lookup stays receiver-based.
+
+On .NET 11, 185 shared tests matched by name in C# and Raven. The wider C# run
+passed 541 cases, retaining all 479 earlier cases. The 38-input Raven
+component passed ILVerify against the hybrid library. Full Raven
+provider integration and native execution were outside this check.
+
+The port exposed a separate inference bug. An initializer such as
+`let input = if flag { "a" } else { return false }` incorrectly reports
+RAV1503 in a boolean function. Both compiler implementations reproduced
+the failure. Keep the inference change separate from completion.
+
 ## Port value completion and fix fixed-length array suggestions (2026-12-29)
 
 In both an initializer and a later assignment, the original provider

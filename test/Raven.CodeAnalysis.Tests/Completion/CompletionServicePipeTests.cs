@@ -10,6 +10,23 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 
 public class CompletionServicePipeTests
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("Wrong", "Wrap()")]
+    [InlineData("Wrong()", "Wrap")]
+    public void EditingPipeTargetUsesCaretPrefixAndPreservesArguments(string target, string insertion)
+    {
+        var code = "public func Wrap(value: int) -> int => value\nfunc Main() { let x = 1 |> " + target + " }";
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("test", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var position = code.LastIndexOf("Wr", StringComparison.Ordinal) + 2;
+        var items = new CompletionService().GetCompletions(compilation, tree, position);
+        var item = Assert.Single(items.Where(item => item.DisplayText == "Wrap"));
+        Assert.Equal(insertion, item.InsertionText);
+        Assert.Equal("Wrong", tree.GetText().ToString(item.ReplacementSpan));
+    }
+
     [Fact]
     public void GetCompletions_AfterPipeIdentifier_ReturnsApplicableInScopeFunctions()
     {

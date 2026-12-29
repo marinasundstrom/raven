@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Pipe completion filters stage names up to the caret and preserves existing
+  argument lists. Property suggestions respect setter nullability and are
+  limited to stages without a call argument list.
+
 - Completion after an initializer or assignment operator now offers visible
   values and preserves the operator. Fixed array lengths no longer replace
   the suggestion list with a single number. Local functions in the implicit

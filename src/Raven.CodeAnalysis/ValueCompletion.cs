@@ -80,9 +80,12 @@ internal readonly record struct ValueCompletion(string Prefix, TextSpan Replacem
 
     internal void AddSymbol(Symbol symbol, HashSet<string> seen, List<CompletionItem> items)
     {
-        if (!CompletionText.NameMatchesPrefix(symbol.Name, Prefix))
-            return;
+        if (CompletionText.NameMatchesPrefix(symbol.Name, Prefix))
+            AddMatchedSymbol(symbol, seen, items);
+    }
 
+    internal void AddMatchedSymbol(Symbol symbol, HashSet<string> seen, List<CompletionItem> items)
+    {
         var (display, insertion, key) = CompletionText.CreateParts(symbol, EnableCharKeyword, HasArgumentList);
         if (seen.Add(key))
             items.Add(new CompletionItem(display, insertion, ReplacementSpan, CompletionMembers.GetDefaultCursorOffset(symbol, insertion),

@@ -78,10 +78,12 @@ internal readonly record struct ValueCompletion(Prefix: string, ReplacementSpan:
             or MethodSymbol { IsConstructor: false } or NamespaceSymbol || allowTypes && symbol is TypeSymbol
 
     func AddSymbol(symbol: Symbol, seen: HashSet<string>, items: List<CompletionItem>) -> () {
-        if !CompletionText.NameMatchesPrefix(symbol.Name, Prefix) {
-            return
+        if CompletionText.NameMatchesPrefix(symbol.Name, Prefix) {
+            AddMatchedSymbol(symbol, seen, items)
         }
+    }
 
+    func AddMatchedSymbol(symbol: Symbol, seen: HashSet<string>, items: List<CompletionItem>) -> () {
         let (display, insertion, key) = CompletionText.CreateParts(symbol, EnableCharKeyword, HasArgumentList)
         if seen.Add(key) {
             items.Add(CompletionItem(display, insertion, ReplacementSpan,

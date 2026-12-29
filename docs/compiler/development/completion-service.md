@@ -54,6 +54,19 @@ names, including a declaration literally named `__import_wildcard`.
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 
+## Pipe targets
+
+Editing the stage name in `source |> Wr|ong()` uses the prefix `Wr`
+and replaces only `Wrong`. The caret marker here is the second vertical
+bar. Existing arguments stay intact. Identifiers inside arguments retain
+their ordinary completion context.
+
+A function must accept the receiver as its first argument. Generic targets
+remain candidates until binding can infer their type arguments. Extension
+methods use receiver lookup. A writable property can be a bare stage and
+uses its setter input nullability, as in assignment. Calling a stage with
+parentheses excludes a property assignment.
+
 ## Receiver and member lookup
 
 Completion uses the semantic model's symbol type rules. Constructors
