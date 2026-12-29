@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Property pattern and target-typed completion (2026-12-29)
+
+Ported property path lookup, literal targets, assignment annotations and
+enum member completion for initializers, assignments and attributes.
+Dotted paths no longer need a temporary array. The [stabilization notes](syntactic-and-semantic-stabilization.md#property-patterns-and-target-typed-completion)
+cover nested receivers, getter accessibility, cross-file annotations and
+the caret regression reproduced in the C# completion service.
+
+On .NET 11, 492 shared cases matched by name. The wider C# suite retained
+all 607 baseline cases and passed 621. The 74-input Raven component passed
+IL verification and ran against the existing hybrid library. No whole-library
+rebuild or native neoCLR execution was part of this check.
+
 ## Directive and qualified-name completion (2026-12-29)
 
 Ported contextual imports, aliases and qualified names. The import fast

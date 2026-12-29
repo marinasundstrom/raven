@@ -6,7 +6,6 @@ using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.CompletionMembers;
 using static Raven.CodeAnalysis.CompletionText;
-using static Raven.CodeAnalysis.SymbolTypeFacts;
 
 namespace Raven.CodeAnalysis;
 
@@ -117,7 +116,7 @@ public static class CompletionProvider
         }
 
         var names = new CompletionNameLookup(receivers);
-        var tokenValueText = forceInsertionAtCaret ? string.Empty : GetCompletionPrefix(token);
+        var tokenValueText = forceInsertionAtCaret ? string.Empty : GetPrefix(token, position);
         var hasExistingArgumentList = token.Parent?.AncestorsAndSelf()
             .OfType<InvocationExpressionSyntax>()
             .Any(invocation => invocation.Expression.Span.End == token.Span.End &&
@@ -171,34 +170,11 @@ public static class CompletionProvider
             return new TextSpan(position, 0);
         }
 
-        string GetCompletionPrefix(SyntaxToken identifier) => GetPrefix(identifier, position);
-
         (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
             => CompletionText.CreateParts(symbol, model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
 
         IEnumerable<Symbol> GetNamespaceCompletionMembers(NamespaceSymbol scope)
             => MemberAccessCompletion.NamespaceMembers(model.Compilation, binder, scope);
-
-        void AddCompletionItem(Symbol symbol, TextSpan replacementSpan)
-        {
-            if (symbol is MethodSymbol method && IsSuppressedCompletionMethod(method))
-                return;
-
-            var (displayText, insertText, dedupKey) = CreateCompletionParts(symbol);
-            var cursorOffset = GetDefaultCursorOffset(symbol, insertText);
-
-            if (!seen.Add(dedupKey))
-                return;
-
-            completions.Add(new CompletionItem(
-                DisplayText: displayText,
-                InsertionText: insertText,
-                ReplacementSpan: replacementSpan,
-                CursorOffset: cursorOffset,
-                Description: SafeToDisplayString(symbol),
-                Symbol: symbol
-            ));
-        }
 
         void AddExtensionMemberCompletions(
             TypeSymbol receiverType,
@@ -255,224 +231,9 @@ public static class CompletionProvider
                 ExtensionMemberKinds.InstanceMethods);
         }
 
-        TypeSymbol? GetAnnotatedTarget(TypeSyntax annotation)
-        {
-            if (ValueCompletion.HasNullAlternative(annotation))
-                return model.Compilation.NullTypeSymbol;
-
-            return model.GetTypeInfo(annotation).Type ?? receivers.PreferredSymbol(annotation)?.UnderlyingSymbol as TypeSymbol;
-        }
-
-        TypeSymbol? TryGetValueTargetType(SyntaxToken currentToken)
-        {
-            if (currentToken.GetAncestor<EqualsValueClauseSyntax>() is { } clause)
-            {
-                if (position < clause.EqualsToken.Span.End || clause.Parent is not { } declaration)
-                    return null;
-
-                if (ValueCompletion.GetAnnotation(declaration) is { } annotation)
-                    return GetAnnotatedTarget(annotation);
-
-                return declaration is VariableDeclaratorSyntax or PropertyDeclarationSyntax or EventDeclarationSyntax
-                    or IndexerDeclarationSyntax or ParameterSyntax or EnumMemberDeclarationSyntax
-                    ? GetTypeFromSymbol(model.GetDeclaredSymbol(declaration))
-                    : null;
-            }
-
-            if (ValueCompletion.GetAssignmentLeft(currentToken, position) is not { } left)
-                return null;
-
-            var symbol = receivers.PreferredSymbol(left)?.UnderlyingSymbol;
-            if (symbol is null && left is IdentifierNameSyntax identifier)
-                symbol = receivers.LookupValue(identifier);
-            if (symbol is not null)
-            {
-                foreach (var reference in symbol.DeclaringSyntaxReferences)
-                {
-                    if (ValueCompletion.GetAnnotation(reference.GetSyntax()) is { } typeSyntax &&
-                        GetAnnotatedTarget(typeSyntax) is { } target)
-                        return target;
-                }
-            }
-
-            return GetTypeFromSymbol(symbol) ?? receivers.ContextualType(left);
-        }
-
-        TypeSymbol? TryGetAttributeArgumentTargetType(MemberBindingExpressionSyntax memberBinding)
-        {
-            var argument = memberBinding.GetAncestor<ArgumentSyntax>();
-            var attribute = argument?.GetAncestor<AttributeSyntax>();
-            if (argument is null || attribute is null)
-                return null;
-
-            var position = AttributeArgumentTargets.GetPosition(attribute, argument);
-            if (position < 0 || TryResolveAttributeType(attribute) is not { } attributeType)
-                return null;
-
-            var targets = AttributeArgumentTargets.Resolve(attributeType, position);
-            return targets.Target ?? targets.EnumTarget;
-        }
-
-        NamedTypeSymbol? TryResolveAttributeType(AttributeSyntax attribute)
-        {
-            if (attribute.Name is NameSyntax name &&
-                names.Resolve(name) is NamedTypeSymbol namedType &&
-                AttributeCompletion.IsAttributeType(namedType))
-            {
-                return namedType;
-            }
-
-            var attributeName = attribute.Name.ToString();
-            if (!attributeName.EndsWith("Attribute", StringComparison.Ordinal))
-                attributeName += "Attribute";
-
-            return binder.LookupType(attributeName) as NamedTypeSymbol
-                ?? model.Compilation.GetTypeByMetadataName(attributeName) as NamedTypeSymbol;
-        }
-
-        bool TryAddPropertyPatternMemberCompletions()
-        {
-            var propertyPattern = token.GetAncestor<PropertyPatternSyntax>();
-            if (propertyPattern is null ||
-                position < propertyPattern.PropertyPatternClause.OpenBraceToken.Span.End ||
-                position > propertyPattern.PropertyPatternClause.CloseBraceToken.Span.Start)
-            {
-                return false;
-            }
-
-            TypeSymbol? receiverType = propertyPattern.Type is not null
-                ? model.GetTypeInfo(propertyPattern.Type).Type
-                : TryGetPropertyPatternInputType(propertyPattern);
-            if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-                return false;
-
-            var activeSubpattern = propertyPattern.PropertyPatternClause.Properties
-                .FirstOrDefault(property =>
-                    position >= property.Span.Start &&
-                    position <= Math.Max(property.Pattern.Span.Start, property.NameColon.ColonToken.Span.End));
-
-            var prefix = string.Empty;
-            var targetSpan = new TextSpan(position, 0);
-
-            if (activeSubpattern is not null)
-            {
-                var segments = activeSubpattern.MemberPath
-                    .Concat([activeSubpattern.NameColon.Name])
-                    .ToImmutableArray();
-                var activeSegmentIndex = segments.Length - 1;
-
-                for (var i = 0; i < segments.Length; i++)
-                {
-                    var identifier = segments[i].Identifier;
-                    if (identifier.IsMissing || position <= identifier.Span.End)
-                    {
-                        activeSegmentIndex = i;
-                        break;
-                    }
-                }
-
-                for (var i = 0; i < activeSegmentIndex; i++)
-                {
-                    var segmentName = segments[i].Identifier.ValueText;
-                    var member = GetReadablePropertyPatternMembers(receiverType)
-                        .FirstOrDefault(candidate => string.Equals(candidate.Name, segmentName, StringComparison.Ordinal));
-                    receiverType = member switch
-                    {
-                        PropertySymbol property => property.Type,
-                        FieldSymbol field => field.Type,
-                        _ => null
-                    };
-
-                    if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-                        return true;
-                }
-
-                var activeIdentifier = segments[activeSegmentIndex].Identifier;
-                if (!activeIdentifier.IsMissing)
-                {
-                    prefix = activeIdentifier.ValueText;
-                    targetSpan = activeIdentifier.Span;
-                }
-            }
-
-            foreach (var member in GetReadablePropertyPatternMembers(receiverType))
-            {
-                if (!NameMatchesPrefix(member.Name, prefix))
-                    continue;
-
-                AddCompletionItem(member, targetSpan);
-            }
-
-            return true;
-        }
-
-        TypeSymbol? TryGetPropertyPatternInputType(PropertyPatternSyntax propertyPattern)
-        {
-            ExpressionSyntax? expression = propertyPattern.GetAncestor<IsPatternExpressionSyntax>()?.Expression
-                ?? propertyPattern.GetAncestor<IfPatternStatementSyntax>()?.Expression
-                ?? propertyPattern.GetAncestor<IfPatternExpressionSyntax>()?.Value
-                ?? propertyPattern.GetAncestor<WhilePatternStatementSyntax>()?.Expression
-                ?? propertyPattern.GetAncestor<MatchExpressionSyntax>()?.Expression
-                ?? propertyPattern.GetAncestor<PostfixMatchExpressionSyntax>()?.Expression
-                ?? propertyPattern.GetAncestor<MatchStatementSyntax>()?.Expression;
-
-            return expression is null ? null : model.GetTypeInfo(expression).Type;
-        }
-
-        IEnumerable<Symbol> GetReadablePropertyPatternMembers(TypeSymbol type)
-            => GetInstanceMembersIncludingBase(UnwrapAliases(type).GetNonNullableType(), forPattern: true)
-                .Where(IsAccessible);
-
-        if (TryAddPropertyPatternMemberCompletions())
+        var targets = new TargetCompletion(names, position, hasExistingArgumentList);
+        if (targets.TryAdd(token, forceInsertionAtCaret, seen, completions))
             return completions;
-
-        var tokenTarget = TryGetValueTargetType(token);
-        var valueTarget = tokenTarget;
-        if (valueTarget is null && token.SyntaxTree is { } valueTree && token.Span.Start > 0)
-        {
-            var previousToken = valueTree.GetRoot().FindToken(token.Span.Start - 1);
-            if (previousToken != token)
-                valueTarget = TryGetValueTargetType(previousToken);
-        }
-
-        if (ValueCompletion.GetLiteralItem(valueTarget, position) is { } literalItem && seen.Add(literalItem.DisplayText))
-        {
-            completions.Add(literalItem);
-            return completions;
-        }
-
-        TypeSymbol? TryGetTargetTypedMemberCompletionType(MemberBindingExpressionSyntax memberBinding)
-        {
-            var identifier = memberBinding.Name.Identifier;
-            var target = identifier == token ? tokenTarget : TryGetValueTargetType(identifier);
-            return target ?? TryGetAttributeArgumentTargetType(memberBinding);
-        }
-
-        var targetTypedMemberBinding = token.GetAncestor<MemberBindingExpressionSyntax>();
-        if (targetTypedMemberBinding is not null &&
-            (!forceInsertionAtCaret || targetTypedMemberBinding.Name.Identifier.IsMissing) &&
-            targetTypedMemberBinding.Parent is not ConditionalAccessExpressionSyntax &&
-            position >= targetTypedMemberBinding.OperatorToken.Span.End &&
-            TryGetTargetTypedMemberCompletionType(targetTypedMemberBinding) is NamedTypeSymbol { TypeKind: TypeKind.Enum } targetEnum)
-        {
-            var hasNameAtCaret = !targetTypedMemberBinding.Name.Identifier.IsMissing &&
-                position > targetTypedMemberBinding.Name.Identifier.Span.Start;
-            var prefix = hasNameAtCaret
-                ? GetCompletionPrefix(targetTypedMemberBinding.Name.Identifier)
-                : string.Empty;
-            var nameSpan = hasNameAtCaret
-                ? targetTypedMemberBinding.Name.Identifier.Span
-                : new TextSpan(position, 0);
-
-            foreach (var field in targetEnum.GetMembers()
-                .OfType<FieldSymbol>()
-                .Where(field => field.IsConst && NameMatchesPrefix(field.Name, prefix)))
-            {
-                AddCompletionItem(field, nameSpan);
-            }
-
-            return completions;
-        }
 
         if (PipeCompletion.Create(token, position) is { } pipeSite)
         {

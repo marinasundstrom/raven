@@ -109,7 +109,16 @@ the enclosing declaration can supply the missing target type.
 
 Instance lookup visits the receiver and its base classes before interfaces.
 It keeps the first occurrence of each symbol across these paths. Property
-patterns consider fields and readable properties without parameters.
+patterns consider accessible fields and parameterless properties with
+accessible getters. Dotted and nested paths use the same receiver type.
+For example, `Item.Si|wrong: _` and `Item: { Si|wrong: _ }` both search
+the type of `Item` for names beginning with `Si`. Accepting a suggestion
+replaces `Siwrong`. A missing intermediate member stops the lookup.
+
+In an assignment to a property declared in another file, completion
+reads its type annotation using the declaring tree's semantic model.
+This keeps target-typed enum suggestions available across files.
+
 Extension methods on `object` or a bare type parameter require a typed
 prefix before they appear.
 

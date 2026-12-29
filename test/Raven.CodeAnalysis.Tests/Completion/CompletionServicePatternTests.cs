@@ -7,6 +7,25 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 public class CompletionServicePatternTests
 {
     [Fact]
+    [Trait("Target", "Shared")]
+    public void PropertyPatternUsesPrefixBeforeCaret()
+    {
+        const string code = """
+            record class Detail(Size: int)
+            record class Container(Item: Detail)
+
+            func Test(value: Container) -> bool {
+                return value is Container { Item.Siwrong: _ }
+            }
+            """;
+        var position = code.IndexOf("wrong", StringComparison.Ordinal);
+        var items = GetCompletions(code, position);
+        var size = Assert.Single(items, item => item.DisplayText == "Size");
+        Assert.Equal(position - 2, size.ReplacementSpan.Start);
+        Assert.Equal("Siwrong".Length, size.ReplacementSpan.Length);
+    }
+
+    [Fact]
     public void GetCompletions_InEmptyPropertyPattern_ReturnsReceiverMembers()
     {
         const string code = """

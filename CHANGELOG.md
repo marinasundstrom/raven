@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed property-pattern completion for nested members, inaccessible
+  getters, and edits inside a member name. Target-typed enum completion
+  now resolves property annotations from their declaring files.
+
 - Fixed qualified alias completion filtering out valid suggestions when
   editing inside an identifier. Matching stops at the caret and accepting
   the suggestion replaces the entire identifier.

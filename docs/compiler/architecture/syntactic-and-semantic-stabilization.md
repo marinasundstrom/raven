@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Property patterns and target-typed completion
+
+With the caret after `Si` in `Item.Siwrong: _`, the C# completion service
+omitted `Size`. Both implementations now use the prefix before the caret
+and replace the full active segment. They walk the existing path directly
+without copying it into an immutable array. An inferred nested pattern
+starts at the enclosing member's type, following the same getter access
+rules as the dotted form.
+
+Assignment targets can refer to a property in a different syntax tree.
+The declaring tree owns the annotation query. A shared two-file test
+checks that `value.Day = .Fr` offers `Friday` for a `System.DayOfWeek`
+property. Other tests cover enum initializers, attribute arguments and
+null literal suggestions.
+
 ## Qualified alias completion
 
 With the caret after `Ab` in `alias Area = System.Math.Abwrong`, the
