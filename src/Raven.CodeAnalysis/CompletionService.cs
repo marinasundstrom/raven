@@ -280,7 +280,7 @@ public class CompletionService
         bool forceInsertionAtCaret,
         CancellationToken cancellationToken)
     {
-        var hasMacroFragment = TryGetMacroFragmentToken(
+        var hasMacroFragment = MacroFragmentCompletion.TryGetToken(
             token,
             semanticModel,
             position,
@@ -318,115 +318,6 @@ public class CompletionService
             position,
             forceInsertionAtCaret: forceInsertionAtCaret);
     }
-
-    private static bool TryGetMacroFragmentToken(
-        SyntaxToken token,
-        SemanticModel semanticModel,
-        int position,
-        CancellationToken cancellationToken,
-        out SyntaxToken fragmentToken,
-        out SyntaxNode? invocation,
-        out SyntaxNode? resolutionContext,
-        out ImmutableArray<MacroFragmentLocal> fragmentLocals)
-    {
-        fragmentToken = default;
-        fragmentLocals = ImmutableArray<MacroFragmentLocal>.Empty;
-        resolutionContext = null;
-        invocation = token.Parent?.AncestorsAndSelf()
-            .FirstOrDefault(static node =>
-                node is FreestandingMacroExpressionSyntax { TokenTree: not null } or
-                    FreestandingMacroDeclarationSyntax { TokenTree: not null } or
-                    FreestandingMacroMemberDeclarationSyntax { TokenTree: not null });
-        if (invocation is null)
-            return false;
-        resolutionContext = invocation;
-
-        var region = semanticModel.GetMacroInputSnapshotCore(invocation, cancellationToken).FindFragmentRegion(position);
-        if (region is null)
-            return false;
-        fragmentLocals = region.Locals;
-
-        var context = invocation switch
-        {
-            FreestandingMacroExpressionSyntax expression => new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                expression,
-                cancellationToken),
-            FreestandingMacroDeclarationSyntax declaration => new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                declaration,
-                cancellationToken),
-            FreestandingMacroMemberDeclarationSyntax member => new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                member,
-                cancellationToken),
-            _ => throw new InvalidOperationException("Unsupported macro fragment carrier.")
-        };
-        SyntaxNode fragment = ParseMacroFragment(context, region);
-
-        for (var nestingDepth = 0; nestingDepth < 16; nestingDepth++)
-        {
-            var nestedSearchPosition = Math.Clamp(position - 1, fragment.FullSpan.Start, fragment.FullSpan.End);
-            var nestedToken = fragment.FindToken(nestedSearchPosition);
-            var nestedInvocation = nestedToken.Parent?.AncestorsAndSelf()
-                .OfType<FreestandingMacroExpressionSyntax>()
-                .FirstOrDefault(candidate => candidate.TokenTree?.Span.Contains(nestedSearchPosition) == true);
-            if (nestedInvocation is null)
-                break;
-
-            var nestedRegion = MacroFragmentRegionService.GetFragmentRegions(
-                    semanticModel,
-                    nestedInvocation,
-                    invocation,
-                    cancellationToken)
-                .Where(candidate => candidate.Span.Length == 0
-                    ? position == candidate.Span.Start
-                    : position >= candidate.Span.Start && position <= candidate.Span.End)
-                .OrderBy(static candidate => candidate.Span.Length)
-                .FirstOrDefault();
-            if (nestedRegion is null)
-            {
-                invocation = nestedInvocation;
-                return false;
-            }
-
-            fragmentLocals = fragmentLocals
-                .Concat(nestedRegion.Locals)
-                .GroupBy(static local => local.Name, StringComparer.Ordinal)
-                .Select(static group => group.Last())
-                .ToImmutableArray();
-            var nestedContext = new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
-                nestedInvocation,
-                cancellationToken);
-            fragment = ParseMacroFragment(nestedContext, nestedRegion);
-        }
-
-        var searchPosition = Math.Clamp(position - 1, fragment.FullSpan.Start, fragment.FullSpan.End);
-        fragmentToken = fragment.FindToken(searchPosition);
-        if (fragmentToken.Kind == SyntaxKind.None)
-            fragmentToken = fragment.GetFirstToken(includeZeroWidth: true);
-
-        return true;
-    }
-
-    private static SyntaxNode ParseMacroFragment(
-        TokenTreeMacroContext context,
-        MacroFragmentRegion region)
-        => region.Kind switch
-        {
-            MacroFragmentKind.Expression => context.ParseExpression(region.BodyRelativeSpan),
-            MacroFragmentKind.Statement => context.ParseStatement(region.BodyRelativeSpan),
-            MacroFragmentKind.Type => context.ParseType(region.BodyRelativeSpan),
-            MacroFragmentKind.Pattern => context.ParsePattern(region.BodyRelativeSpan),
-            MacroFragmentKind.MemberDeclaration => context.ParseMemberDeclaration(region.BodyRelativeSpan),
-            MacroFragmentKind.Block => context.ParseBlock(region.BodyRelativeSpan),
-            _ => throw new InvalidOperationException($"Unsupported macro fragment kind '{region.Kind}'.")
-        };
 
     internal static IEnumerable<CompletionItem> GetBasicKeywordCompletions(SyntaxToken token, int position)
     {

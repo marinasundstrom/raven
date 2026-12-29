@@ -20,6 +20,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro fragment completion (2026-12-29)
+
+Both implementations locate the originating invocation by walking parents
+and reuse the final fragment token. Nested lookup uses the same smallest
+containing region selection as the semantic model. Completion also parses
+type, pattern and member declaration regions. If a scope contributes no
+locals, keep the other scope's array. Otherwise the innermost matching name
+wins without changing its original position. A nested DSL can provide its
+own completions in the outer invocation's resolution context.
+
+The 12 new tests cover all six categories, authored coordinates, shadowing,
+empty scopes, nested fallback, non-macro input and cancellation. Together
+with the macro provider contract tests, 28 cases matched by name on both
+implementations. The .NET 11 completion suite passed 289 before and 301
+after. The Raven host compiled the 29-input component against the hybrid
+snapshot and IL verification passed. This did not exercise native neoCLR
+or rebuild the whole Raven library. No performance measurement was made.
+
 ## Port qualified import completion (2026-12-29)
 
 Extracted the import fast path from CompletionService and ported lookup,

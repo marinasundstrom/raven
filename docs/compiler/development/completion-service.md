@@ -33,6 +33,19 @@ names, including a declaration literally named `__import_wildcard`.
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 
+## Macro fragment completion
+
+Completion uses the smallest reported region containing the caret, including
+the end of the region. It parses the reported expression, statement, type,
+pattern, member declaration or block in authored source coordinates. At most
+16 nested expression macros are followed. An inner local replaces an outer
+local with the same case-sensitive name and retains its position in the
+list. Distinct inner names follow the outer names.
+
+When a nested macro owns the text at the caret and reports no Raven fragment,
+its completion provider receives the nested invocation. Name resolution
+still uses the outer invocation in the original syntax tree.
+
 ## Current coverage snapshots
 - Member and namespace access is driven by semantic lookup: after a dot the provider filters accessible static, instance, and extension members, while also supporting qualified names and `self` access when available.【F:src/Raven.CodeAnalysis/CompletionProvider.cs†L526-L663】
 - Pipe target completion is receiver-aware: after `|>` or in the following identifier, completion filters in-scope functions/static methods by first-parameter compatibility with the piped value and also includes applicable extension methods. The language server registers `>` as a trigger character so typing a pipe operator can open the completion list.
