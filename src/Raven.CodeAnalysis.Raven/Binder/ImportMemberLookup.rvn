@@ -170,38 +170,10 @@ internal static class ImportMemberLookup {
             return null
         }
 
-        let lookup = services.SymbolLookup
-        let suppressed = services.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-        let named = if suppressed {
-            lookup.GetTypeByMetadataNameMetadataOnly(name)
-        } else {
-            lookup.GetTypeByMetadataNameSourceFirst(name)
-        }
-        let resolved: TypeSymbol? = named ?? ResolveContainingType(lookup, name, suppressed)
+        let resolved = services.SymbolLookup.GetImportedNamespaceType(name)
         if resolved is UnionCompanionSymbol companion && companion.TryGetAssociatedUnion(out let associated) {
             return associated
         }
         return resolved
-    }
-
-    private static func ResolveContainingType(lookup: CompilationSymbolLookup, name: string, suppressed: bool) -> TypeSymbol? {
-        let lastDot = name.LastIndexOf('.')
-        if lastDot <= 0 || lastDot == name.Length - 1 {
-            return null
-        }
-
-        let ns = lookup.GetNamespace(name[..lastDot])
-        let typeName = name[(lastDot + 1)..]
-        if !suppressed && lookup.LookupTypeSourceFirst(ns, typeName) is TypeSymbol found {
-            return found
-        }
-        if let current: NamespaceSymbol = ns {
-            for member in current.GetMembers(typeName) {
-                if let item: TypeSymbol = member {
-                    return item
-                }
-            }
-        }
-        return null
     }
 }

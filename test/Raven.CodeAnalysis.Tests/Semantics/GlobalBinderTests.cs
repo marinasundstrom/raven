@@ -93,6 +93,7 @@ public sealed class GlobalBinderTests
         }));
         Set(runtime, "get_ReferencedAssemblySymbols", ImmutableArray<AssemblySymbol>.Empty);
         Set(runtime, "get_IsSourceNamespaceLookupDeclarationCompletionSuppressed", suppressed);
+        Set(runtime, "get_SourceDeclarationsDeclared", false);
         Set(runtime, "get_SymbolLookup", new CompilationSymbolLookup(runtime));
         return runtime;
     }

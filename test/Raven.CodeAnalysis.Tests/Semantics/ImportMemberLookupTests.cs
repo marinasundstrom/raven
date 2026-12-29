@@ -46,6 +46,31 @@ public sealed class ImportMemberLookupTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void RepeatedNamespaceReceiverLookupReusesOnlyDeclaredSourceResults(bool found)
+    {
+        var services = new Services();
+        var host = services.Host;
+        var scope = new SourceNamespaceSymbol("Item", host.SourceGlobalNamespace, host.SourceGlobalNamespace, [], []);
+        TypeSymbol? Resolve() => ImportMemberLookup.ResolveTypeFromNamespaceName(services, scope);
+
+        Assert.Null(Resolve());
+        host.Canonical = found ? Named("Source", "Item") : null;
+        host.SourceDeclarationsDeclared = true;
+        Assert.Same(host.Canonical, Resolve());
+        Assert.Same(host.Canonical, Resolve());
+        Assert.Equal(2, host.MetadataNameQueries);
+
+        host.IsSourceNamespaceLookupDeclarationCompletionSuppressed = true;
+        host.Imported = Named("Reference", "Item");
+        Assert.Same(host.Imported, Resolve());
+        host.IsSourceNamespaceLookupDeclarationCompletionSuppressed = false;
+        Assert.Same(host.Canonical, Resolve());
+        Assert.Equal(2, host.MetadataNameQueries);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void TypeScopeFiltersInstanceMembersAndConstructors(bool isStatic)
     {
         var field = Make<FieldSymbol>(SymbolKind.Field, "Item");

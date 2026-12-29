@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reduced repeated metadata searches for same-named types during namespace
+  import lookup after source declaration.
+
 - `PrintBoundTree` now prints `<no bound nodes>` for an empty view instead
   of silently returning.
 

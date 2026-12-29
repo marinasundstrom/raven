@@ -24,6 +24,7 @@ internal sealed partial class CompilationSymbolLookup(CompilationLookupServices 
 {
     private readonly CompilationLookupServices _compilation = compilation;
     private readonly ConcurrentDictionary<string, NamespaceSymbol?> _namespaceCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TypeSymbol?> _importedNamespaceTypes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<SimpleNamedTypeLookupKey, NamedTypeSymbol?> _simpleNamedTypeCache = new();
 
     public NamespaceSymbol? GetNamespace(string? metadataName)
@@ -252,6 +253,41 @@ internal sealed partial class CompilationSymbolLookup(CompilationLookupServices 
             return null;
 
         return _compilation.TryGetMetadataReferenceTypeByMetadataName(metadataName);
+    }
+
+    internal TypeSymbol? GetImportedNamespaceType(string name)
+    {
+        // A namespace import can also denote a static receiver. Early lookups
+        // can miss source declarations and suppressed lookups use metadata only.
+        var suppressed = _compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
+        var cacheable = !suppressed && _compilation.SourceDeclarationsDeclared;
+        if (cacheable && _importedNamespaceTypes.TryGetValue(name, out var cached))
+            return cached;
+
+        TypeSymbol? type = suppressed
+            ? GetTypeByMetadataNameMetadataOnly(name)
+            : GetTypeByMetadataNameSourceFirst(name);
+        type ??= ResolveContainingType(name, suppressed);
+        if (cacheable)
+            _importedNamespaceTypes.TryAdd(name, type);
+        return type;
+    }
+
+    private TypeSymbol? ResolveContainingType(string name, bool suppressed)
+    {
+        var lastDot = name.LastIndexOf('.');
+        if (lastDot <= 0 || lastDot == name.Length - 1)
+            return null;
+
+        var ns = GetNamespace(name[..lastDot]);
+        var typeName = name[(lastDot + 1)..];
+        if (!suppressed && LookupTypeSourceFirst(ns, typeName) is { } found)
+            return found;
+        if (ns is not null)
+            foreach (var member in ns.GetMembers(typeName))
+                if (member is TypeSymbol type)
+                    return type;
+        return null;
     }
 
     public NamedTypeSymbol? GetTypeBySimpleName(string name, int arity)

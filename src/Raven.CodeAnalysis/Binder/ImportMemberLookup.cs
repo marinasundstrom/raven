@@ -145,32 +145,9 @@ internal static class ImportMemberLookup
         if (string.IsNullOrEmpty(name))
             return null;
 
-        var lookup = services.SymbolLookup;
-        var suppressed = services.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
-        TypeSymbol? type = suppressed
-            ? lookup.GetTypeByMetadataNameMetadataOnly(name)
-            : lookup.GetTypeByMetadataNameSourceFirst(name);
-        type ??= ResolveContainingType(lookup, name, suppressed);
-
+        var type = services.SymbolLookup.GetImportedNamespaceType(name);
         return type is UnionCompanionSymbol companion && companion.TryGetAssociatedUnion(out var union)
             ? (TypeSymbol)union
             : type;
-    }
-
-    private static TypeSymbol? ResolveContainingType(CompilationSymbolLookup lookup, string name, bool suppressed)
-    {
-        var lastDot = name.LastIndexOf('.');
-        if (lastDot <= 0 || lastDot == name.Length - 1)
-            return null;
-
-        var ns = lookup.GetNamespace(name[..lastDot]);
-        var typeName = name[(lastDot + 1)..];
-        if (!suppressed && lookup.LookupTypeSourceFirst(ns, typeName) is { } found)
-            return found;
-        if (ns is not null)
-            foreach (var member in ns.GetMembers(typeName))
-                if (member is TypeSymbol type)
-                    return type;
-        return null;
     }
 }

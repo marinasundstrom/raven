@@ -335,11 +335,12 @@ public sealed class CompilationLookupContractTests
         public NamespaceSymbol GlobalNamespace => SourceGlobalNamespace;
         public ImmutableArray<AssemblySymbol> ReferencedAssemblySymbols { get; }
         public bool SourceDeclarationsDeclared { get; set; }
-        public bool IsSourceNamespaceLookupDeclarationCompletionSuppressed { get; init; }
+        public bool IsSourceNamespaceLookupDeclarationCompletionSuppressed { get; set; }
         public List<NamespaceSymbol?> Declarations { get; } = [];
         public NamedTypeSymbol? Imported { get; set; }
-        public NamedTypeSymbol? Canonical { get; init; }
+        public NamedTypeSymbol? Canonical { get; set; }
         public NamedTypeSymbol? Indexed { get; set; }
+        public int MetadataNameQueries { get; private set; }
         public int ImportQueries { get; private set; }
         public int Setups { get; private set; }
 
@@ -358,7 +359,13 @@ public sealed class CompilationLookupContractTests
         public void EnsureSetup() => Setups++;
         public void DeclareIndexedSourceNamespace(NamespaceSymbol? parent, string name) => Declarations.Add(parent);
         public NamedTypeSymbol? DeclareIndexedSourceType(NamespaceSymbol? parent, string name) => Indexed;
-        public NamedTypeSymbol? GetTypeByMetadataName(string metadataName) => Canonical;
+
+        public NamedTypeSymbol? GetTypeByMetadataName(string metadataName)
+        {
+            MetadataNameQueries++;
+            return Canonical;
+        }
+
         public NamedTypeSymbol? TryGetMetadataReferenceTypeByMetadataName(string metadataName) => Imported;
     }
 }

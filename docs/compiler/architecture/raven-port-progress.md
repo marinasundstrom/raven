@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reuse imported namespace receiver lookups (2026-12-29)
+
+Two stack samples during whole-library binding showed import lookup
+repeating the containing-type search through metadata assemblies.
+CompilationSymbolLookup now owns this search in both implementations.
+Cache hits and misses per compilation only after declaration and outside
+suppression. Resolve associated unions on each use. The metadata module
+remains free to handle forwarded types and newly registered symbols.
+
+The pre-change .NET 11 seed repeated the underlying query in both new
+cases. With both implementations, 50 warmup calls followed by 500 negative
+receiver lookups of System.Collections.Generic measured zero allocated
+bytes per lookup, down from 108,144 on the previous seed. This uses the
+.NET 11 reference assemblies and measures only that lookup path.
+
+Both changed Raven documents passed direct checks. After refreshing the
+global binder test double to supply declaration state and recompiling the
+C# fixtures, the same 173 focused and 7,724 parity tests passed on the C#
+seed and the hybrid with IL-verified Raven import and receiver lookup.
+The separate 35 lookup contracts also passed. The ongoing compilation
+probe uses the previous lookup code and cannot measure the overall gain.
+
 ## Port bound-tree root filtering, syntax recovery and union bodies (2026-12-29)
 
 BoundTreeRoots applies the block and error filters, propagates parent

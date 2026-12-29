@@ -63,6 +63,13 @@ can replace them. The semantic model caches the compilation-unit binder
 before binding member signatures. This lets a query that re-enters the
 same file reuse the scope while registration is in progress.
 
+A namespace import can also supply a type of the same name for static
+member lookup. Once source declarations are registered, the compilation
+reuses that receiver lookup by ordinal namespace name, including misses.
+Early lookups and lookups with declaration completion suppressed bypass
+the cache. The binder still checks for a union associated with the resolved
+type on each use.
+
 `ImportTargetResolver` shares lookup logic with `BinderFactory` for nested
 namespaces. The lookup scope records which rules apply.
 
