@@ -18,7 +18,19 @@ internal interface DocumentDiagnosticServices : DiagnosticSetupServices {
     func GetSemanticDiagnostics(tree: SyntaxTree, cancellationToken: CancellationToken) -> IImmutableList<Diagnostic>
 }
 
-public open partial class Compilation {
+public open partial class Compilation : DocumentDiagnosticServices {
+    func DiagnosticSetupServices.GetSetupDiagnostic() -> Diagnostic? =>
+        GetSetupDiagnostic(BootstrapCompilationServices.Instance)
+
+    val DiagnosticSetupServices.MacroPartitionDiagnostics: ImmutableArray<Diagnostic> => MacroPartitionDiagnostics
+
+    func DocumentDiagnosticServices.GetSemanticDiagnostics(tree: SyntaxTree, cancellationToken: CancellationToken) -> IImmutableList<Diagnostic> =>
+        GetSemanticModel(tree).GetDocumentDiagnostics(cancellationToken)
+
+    internal func GetDocumentDiagnostics(syntaxTree: SyntaxTree, analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> =>
+        CollectDocumentDiagnostics(self, syntaxTree, analyzerOptions, cancellationToken)
+
     internal func CollectDocumentDiagnostics(services: DocumentDiagnosticServices, syntaxTree: SyntaxTree,
         analyzerOptions: CompilationWithAnalyzersOptions? = null,
         cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {

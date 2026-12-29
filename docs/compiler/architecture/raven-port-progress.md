@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect bootstrap and document diagnostics (2026-12-29)
+
+Raven Compilation now implements the existing compilation, document and
+setup diagnostic contracts. Both public GetDiagnostics overloads and the
+internal document query call the corresponding Raven collectors. The
+async body query captures the non-null accessor before asking for its
+declared symbol, respecting Raven's default null rules. SemanticModel
+implements MacroLoweringServices through its existing GetDeclaredSymbol.
+
+On .NET 11 the C# build and a hybrid running the 13 Raven diagnostic
+entry points and service methods passed matching sets of 145 focused
+and 7,709 parity tests. The hybrid used C# collectors and the C# semantic
+model. The extracted Raven methods passed IL verification.
+
+Direct checks of Compilation.BootstrapServices, Compilation.Diagnostics
+and Compilation.DocumentDiagnostics passed in the Raven source project,
+including both bootstrap GetDiagnostics calls and the semantic model's
+conversion to MacroLoweringServices.
+
 ## Port Object.ToString lookup and prevent cyclic source roots (2026-12-29)
 
 Record and union synthesis in Raven now requests lazy method signatures

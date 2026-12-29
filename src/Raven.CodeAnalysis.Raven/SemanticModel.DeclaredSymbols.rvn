@@ -3,10 +3,11 @@ namespace Raven.CodeAnalysis
 import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
 import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-public open partial class SemanticModel {
+public open partial class SemanticModel : MacroLoweringServices {
     func GetDeclaredSymbol(node: SyntaxNode) -> Symbol? {
         ValidateSyntaxNode(node, nameof(node))
 

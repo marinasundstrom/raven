@@ -26,7 +26,45 @@ internal interface CompilationDiagnosticServices : DiagnosticSetupServices, Asyn
         out accessorReturnType: TypeSymbol?) -> BoundNode?
 }
 
-public open partial class Compilation {
+public open partial class Compilation : CompilationDiagnosticServices {
+    func CompilationDiagnosticServices.GetTargetDiagnostic() -> Diagnostic? => GetTargetCoreConfigurationDiagnostic()
+
+    val CompilationDiagnosticServices.RegistryDiagnostics: ImmutableArray<Diagnostic> => GetMacroRegistry().Diagnostics
+
+    func CompilationDiagnosticServices.GetEntryPointDiagnostics(cancellationToken: CancellationToken) -> ImmutableArray<Diagnostic> =>
+        GetEntryPointDiagnostics(cancellationToken)
+
+    func CompilationDiagnosticServices.HasEntryPoint(cancellationToken: CancellationToken) -> bool =>
+        GetEntryPoint(cancellationToken) is not null
+
+    func CompilationDiagnosticServices.GetModelDiagnostics(tree: SyntaxTree, cancellationToken: CancellationToken) -> IImmutableList<Diagnostic> =>
+        GetSemanticModel(tree).GetDiagnostics(cancellationToken)
+
+    func CompilationDiagnosticServices.GetBindableGlobalStatements(root: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax> =>
+        GetBindableGlobalStatements(root)
+
+    func CompilationDiagnosticServices.GetAsyncBody(tree: SyntaxTree, body: SyntaxNode,
+        accessor: AccessorDeclarationSyntax?, out accessorReturnType: TypeSymbol?) -> BoundNode? {
+        let model = GetSemanticModel(tree)
+        let bound = model.GetBoundNode(body)
+        accessorReturnType = if bound is BoundBlockStatement && accessor is {} declaration {
+            (model.GetDeclaredSymbol(declaration) as MethodSymbol)?.ReturnType
+        } else {
+            null
+        }
+        return bound
+    }
+
+    func GetDiagnostics(analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> =>
+        CollectCompilationDiagnostics(self, null, analyzerOptions, cancellationToken)
+
+    func GetDiagnostics(syntaxTree: SyntaxTree, analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return CollectCompilationDiagnostics(self, syntaxTree, analyzerOptions, cancellationToken)
+    }
+
     internal func CollectCompilationDiagnostics(services: CompilationDiagnosticServices, syntaxTree: SyntaxTree?,
         analyzerOptions: CompilationWithAnalyzersOptions? = null,
         cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
