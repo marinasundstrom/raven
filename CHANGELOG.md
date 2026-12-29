@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Removing an unused property preserves comments and line endings around
+  the declaration, including when it is the only member of a type.
+
 - The static member fix now separates `static` from explicit access
   modifiers. The private member fix handles `private protected` and skips
   edits that would discard a comment between modifiers.

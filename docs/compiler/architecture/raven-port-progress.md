@@ -20,6 +20,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port unused property removal (2026-12-29)
+
+The old fix removed comments or their preceding line break in three
+new C# cases. Both implementations now use the property's own span and
+the containing type's actual brace tokens. The fix preserves comments
+beside or around the property and removes an otherwise empty line.
+
+On .NET 11 the C# and Raven component runs passed the same 28 cases.
+All 30 prior adjacent cases and eight new cases passed in C#, including
+LF, CRLF and a brace in a comment. IL verification passed for the
+81-source Raven component against the previous self-build.
+
 ## Port member modifier fixes (2026-12-29)
 
 Five new cases failed on the C# reference. Inserting a static modifier

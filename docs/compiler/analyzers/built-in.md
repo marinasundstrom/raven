@@ -95,6 +95,9 @@ from all files in the compilation even when reporting on one file. A call
 through `Box<int>` counts as a use of the corresponding member on `Box<T>`.
 Interface implementations are exempt. If an interface declares `Run(x: int)`,
 a separate overload `Run<T>(x: int)` still needs its own use.
+The unused property action removes a whole line only when no other text
+shares it. Removing the last property collapses the type body to `{}`
+only when the rest of the body contains whitespace alone.
 
 ## Configure a rule
 
