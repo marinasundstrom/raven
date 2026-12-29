@@ -1796,11 +1796,9 @@ func Main() {
                 </Project>
                 """);
 
-            var outputPath = MsBuildProjectSystemService.GetCompilerPluginOutputPath(
-                projectPath,
-                configuration: "Debug",
-                targetFramework: "net11.0",
-                assemblyName: "ObservableMacros");
+            MsBuildLocatorRegistration.EnsureRegistered();
+            var evaluation = MsBuildProjectEvaluator.Evaluate(projectPath, RavenProjectConventions.Default, "net11.0", "Debug");
+            var outputPath = MsBuildCompilerPluginBuilder.GetOutputPath(projectPath, evaluation, "net11.0");
 
             Assert.Equal(
                 Path.Combine(macrosDirectory, "bin", "Debug", "net11.0", "ObservableMacros.dll"),
@@ -1849,7 +1847,7 @@ func Main() {
                 """);
 
             var evaluation = MsBuildProjectEvaluator.Evaluate(macroProjectPath, RavenProjectConventions.Default);
-            var rebuildInputs = MsBuildProjectSystemService.GetCompilerPluginRebuildInputs(evaluation).ToArray();
+            var rebuildInputs = MsBuildMetadataProjectGraph.GetCompilerPluginRebuildInputs(evaluation).ToArray();
             var helperOutputPath = MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
                 Path.Combine(helperDirectory, "Helper.csproj"),
                 evaluation.Configuration,
@@ -1886,7 +1884,7 @@ func Main() {
             Directory.CreateDirectory(outputDirectory);
             File.WriteAllBytes(outputPath, []);
 
-            Assert.True(MsBuildProjectSystemService.NeedsRebuild(projectPath, outputPath, [sourcePath]));
+            Assert.True(MsBuildCompilerPluginBuilder.NeedsRebuild(projectPath, outputPath, [sourcePath]));
         }
         finally
         {

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Workspace builds of Raven compiler plugins now use separate temporary
+  outputs for each build. Failed emission leaves the previous DLL and PDB
+  in place. Nested managed plugin builds resolve MSBuild from the selected
+  .NET SDK without inheriting the host's MSBuild paths.
+
 - Saving an MSBuild workspace project now accepts bare filenames, keeps
   metadata on existing source and plugin items, and avoids adding duplicate
   plugin references or sources already included by a simple wildcard.

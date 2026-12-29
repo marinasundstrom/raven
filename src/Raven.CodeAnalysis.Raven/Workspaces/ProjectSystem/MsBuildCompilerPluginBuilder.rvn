@@ -1,0 +1,204 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MsBuildCompilerPluginBuilder {
+    internal static func BuildRaven(projectFilePath: string, evaluation: MsBuildProjectEvaluationResult,
+        defaultFramework: string, openProject: (string) -> Project) -> string {
+        let framework = evaluation.TargetFramework ?? defaultFramework
+        let outputPath = GetOutputPath(projectFilePath, evaluation, framework)
+        if !NeedsRebuild(projectFilePath, outputPath, MsBuildMetadataProjectGraph.GetCompilerPluginRebuildInputs(evaluation)) {
+            return outputPath
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!)
+        let project = PrepareProject(openProject(framework))
+        let compilation = project.Solution.Workspace!.GetCompilation(project)
+        let pdbPath = Path.ChangeExtension(outputPath, ".pdb")!
+        let suffix = "." + Guid.NewGuid().ToString("N") + ".tmp"
+        let tempPePath = outputPath + suffix
+        let tempPdbPath = pdbPath + suffix
+        try {
+            let result = Emit(compilation, tempPePath, tempPdbPath)
+            if !result.Success {
+                let diagnostics = string.Join(Environment.NewLine, result.Diagnostics.Select(static func(diagnostic) => diagnostic.ToString()))
+                throw InvalidOperationException("Failed to build macro project '${projectFilePath}'.${Environment.NewLine}${diagnostics}")
+            }
+
+            File.Move(tempPdbPath, pdbPath, true)
+            File.Move(tempPePath, outputPath, true)
+            return outputPath
+        } finally {
+            File.Delete(tempPePath)
+            File.Delete(tempPdbPath)
+        }
+    }
+
+    private static func Emit(compilation: Compilation, image: string, symbols: string) -> EmitResult {
+        use pe = File.Create(image)
+        use pdb = File.Create(symbols)
+        return compilation.Emit(pe, pdb)
+    }
+
+    internal static func GetOutputPath(path: string, evaluation: MsBuildProjectEvaluationResult, framework: string) -> string {
+        return if evaluation.TargetFramework == framework {
+            evaluation.OutputPath
+        } else {
+            MsBuildProjectOutputResolver.ResolveProjectOutputPath(path, framework, RavenProjectConventions.Default, evaluation.Configuration)
+        }
+    }
+
+    internal static func PrepareProject(project: Project) -> Project {
+        if project.MacroReferences.Count == 0 {
+            return project
+        }
+
+        let retained: MacroReference[] = if ProjectContainsMacroApplications(project) {
+            project.MacroReferences.Where(IsLoadableMacroReference).ToArray()
+        } else {
+            []
+        }
+        if retained.Length == project.MacroReferences.Count {
+            return project
+        }
+
+        let excluded = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        for reference in project.MacroReferences {
+            if Path.IsPathFullyQualified(reference.Display) {
+                excluded.Add(Path.GetFullPath(reference.Display))
+            }
+        }
+
+        for reference in retained {
+            if Path.IsPathFullyQualified(reference.Display) {
+                excluded.Remove(Path.GetFullPath(reference.Display))
+            }
+        }
+
+        var solution = project.Solution.WithMacroReferences(project.Id, retained)
+        if excluded.Count > 0 {
+            let references = project.MetadataReferences.Where(func(reference) => {
+                if let portable: PortableExecutableReference = reference {
+                    if let path: string = portable.FilePath {
+                        return !excluded.Contains(Path.GetFullPath(path))
+                    }
+                }
+
+                return true
+            })
+            solution = solution.WithMetadataReferences(project.Id, references)
+        }
+
+        return solution.GetProject(project.Id)!
+    }
+
+    private static func IsLoadableMacroReference(reference: MacroReference) -> bool {
+        try {
+            _ = reference.Macros
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func ProjectContainsMacroApplications(project: Project) -> bool {
+        for document in project.Documents {
+            let tree: SyntaxTree = document.GetSyntaxTreeAsync().GetAwaiter().GetResult() else {
+                continue
+            }
+
+            for node in tree.GetRoot().DescendantNodes() {
+                if node is FreestandingMacroExpressionSyntax or FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax {
+                    return true
+                }
+
+                if let attributes: AttributeListSyntax = node {
+                    if attributes.HashToken.Kind != SyntaxKind.None {
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    internal static func BuildManaged(projectFilePath: string, evaluation: MsBuildProjectEvaluationResult) -> string {
+        let startInfo = ProcessStartInfo()
+        startInfo.FileName = "dotnet"
+        startInfo.RedirectStandardError = true
+        startInfo.RedirectStandardOutput = true
+        startInfo.UseShellExecute = false
+        startInfo.WorkingDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory
+        startInfo.ArgumentList.Add("build")
+        startInfo.ArgumentList.Add(projectFilePath)
+        startInfo.ArgumentList.Add("--configuration")
+        startInfo.ArgumentList.Add(evaluation.Configuration)
+        if let framework: string = evaluation.TargetFramework {
+            if !string.IsNullOrWhiteSpace(framework) {
+                startInfo.ArgumentList.Add("--framework")
+                startInfo.ArgumentList.Add(framework)
+            }
+        }
+
+        startInfo.ArgumentList.Add("--nologo")
+        startInfo.ArgumentList.Add("--verbosity")
+        startInfo.ArgumentList.Add("quiet")
+        startInfo.ArgumentList.Add("/property:WarningLevel=0")
+        NuGetPackageResolver.ClearInheritedMsBuildEnvironment(startInfo)
+
+        let started: Process = Process.Start(startInfo) else {
+            throw InvalidOperationException("Failed to start a build for compiler-plugin project '${projectFilePath}'.")
+        }
+
+        use process = started
+        let standardOutput = process.StandardOutput.ReadToEndAsync()
+        let standardError = process.StandardError.ReadToEndAsync()
+        process.WaitForExit()
+        let output = standardOutput.GetAwaiter().GetResult()
+        let error = standardError.GetAwaiter().GetResult()
+        if process.ExitCode != 0 {
+            let messages: string[] = [output, error]
+            let buildOutput = string.Join(Environment.NewLine, messages.Where(static func(text) => !string.IsNullOrWhiteSpace(text)))
+            throw InvalidOperationException("Failed to build compiler-plugin project '${projectFilePath}'.${Environment.NewLine}${buildOutput}")
+        }
+
+        let outputPath = MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
+            projectFilePath, evaluation.Configuration, evaluation.TargetFramework)
+        if string.IsNullOrWhiteSpace(outputPath) || !File.Exists(outputPath) {
+            throw FileNotFoundException("Could not resolve compiler-plugin assembly output for project '${projectFilePath}'.", projectFilePath)
+        }
+
+        return outputPath!
+    }
+
+    internal static func NeedsRebuild(projectFilePath: string, outputPath: string, sourcePaths: IEnumerable<string?>) -> bool {
+        let outputInfo = FileInfo(outputPath)
+        if !outputInfo.Exists || outputInfo.Length == 0 {
+            return true
+        }
+
+        let outputWriteTime = outputInfo.LastWriteTimeUtc
+        if File.GetLastWriteTimeUtc(projectFilePath) > outputWriteTime {
+            return true
+        }
+
+        for sourcePath in sourcePaths {
+            if string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath) {
+                continue
+            }
+
+            if File.GetLastWriteTimeUtc(sourcePath!) > outputWriteTime {
+                return true
+            }
+        }
+
+        return false
+    }
+}

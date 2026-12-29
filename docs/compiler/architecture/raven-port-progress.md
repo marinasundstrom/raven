@@ -20,6 +20,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port MSBuild compiler plugin builds (2026-12-29)
+
+Extracted the [host plugin builder](../workspace-snapshots.md#building-compiler-plugins)
+in C# and ported it to Raven. The loader supplies the evaluation it already
+obtained to classify the reference. The builder reuses the evaluated Raven
+output path for a matching framework and traverses rebuild inputs lazily.
+Projects without macro references skip the syntax scan. Where filtering is
+needed, both implementations compile a filtered snapshot without publishing
+it to the workspace. These changes have no timing or allocation benchmark.
+
+Raven plugins emit to per-build temporary files with cleanup on failure.
+Managed plugin builds clear inherited MSBuild path overrides using the same
+child-process policy as package restore. Six shared cases cover a real
+Raven DLL and PDB, reuse without opening the project, diagnostic failure
+with intact prior files, input traversal, retained and missing macros, and
+a managed SDK project built successfully and then with a compiler error.
+
+On .NET 11 the C# suite passed 8,465 tests. The 62-input Raven component
+passed IL verification and all 8,529 cases, including all 8,465 shared
+names plus 64 Raven-only cases. Seven C# plugin integration cases passed
+before and after extraction. The Raven component used the self-built
+library from `0b8c9fe37`. This was a component run without a new whole-library
+build or native neoCLR execution.
+
 ## Port MSBuild project saving (2026-12-29)
 
 Extracted the [MSBuild project writer](../workspace-snapshots.md#saving-workspace-projects)

@@ -183,6 +183,28 @@ metadata provider supplies the target's references and options. Host compiler
 plugins can still run, but their host assemblies do not become target metadata
 references in that mode.
 
+### Building compiler plugins
+
+Compiler plugins execute on the .NET host even when the consuming project
+targets neoCLR. The loader passes the plugin evaluation to the builder.
+For Raven plugins the builder uses the evaluated output path when the
+framework matches. It checks for a missing or empty DLL and a newer project
+file before enumerating source files and dependency inputs. A current DLL
+requires no plugin workspace. This timestamp check cannot detect a change
+that preserves timestamps or a deleted source.
+
+When rebuilding, the host opens the plugin project in a separate workspace.
+The builder removes unused or unloadable macro references and their matching
+metadata from a compilation snapshot. The original project stays unchanged.
+Each build emits to unique temporary files in the output directory. Failed
+emission leaves the old outputs in place. The PDB and DLL are replaced
+individually after successful emission. The pair is not an atomic update.
+
+Managed plugins use a nested `dotnet build` with the evaluated configuration
+and framework. The child process clears inherited MSBuild path overrides,
+as for package restore. Build errors include the project path and captured
+compiler output.
+
 ### Saving workspace projects
 
 The .NET host resolves the project filename before writing files. Relative
