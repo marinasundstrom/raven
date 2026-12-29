@@ -85,7 +85,7 @@ func Test() {
         var expected = """
 func Test() {
     let maybeText: Optional<string> = GetName()
-    if maybeText is Some(let text) {
+    if maybeText is .Some(let text) {
         Console.WriteLine(text)
     }
 }
@@ -159,7 +159,7 @@ func Test() {
         var expected = """
 func Test() {
     let maybeText: Optional<string> = GetName()
-    if maybeText is Some(let text) {
+    if maybeText is .Some(let text) {
         Console.WriteLine(text)
     } else {
         Console.WriteLine("missing")
@@ -191,7 +191,7 @@ func Test() {
         var expected = """
 func Test() {
     let maybeValue: Optional<object> = GetValue()
-    if maybeValue is Some(string text) {
+    if maybeValue is .Some(string text) {
         Console.WriteLine(text)
     }
 }
@@ -223,7 +223,7 @@ func Test() {
         var expected = """
 func Test() {
     let maybeValue: Optional<object> = GetValue()
-    if maybeValue is Some(string text) {
+    if maybeValue is .Some(string text) {
         Console.WriteLine(text)
     } else {
         Console.WriteLine("other")
@@ -257,7 +257,7 @@ func Test() -> string {
         var expected = """
 func Test() -> string {
     let maybeText: Optional<string> = GetName()
-    if maybeText is Some(let text) {
+    if maybeText is .Some(let text) {
         return text
     } else {
         return "missing"
@@ -295,7 +295,7 @@ func Test() -> string {
 func Test() -> string {
     let maybeText: Optional<string> = GetName()
     var result = ""
-    if maybeText is Some(let text) {
+    if maybeText is .Some(let text) {
         result = text
     } else {
         result = "missing"
@@ -329,7 +329,7 @@ func Test() {
         var expected = """
 func Test() {
     let maybeText: Optional<string> = GetName()
-    if maybeText is Some(let text) {
+    if maybeText is .Some(let text) {
         Console.WriteLine(text)
     }
 }

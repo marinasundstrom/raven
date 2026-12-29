@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port nullable guard actions (2026-12-29)
+
+Both providers use the nearest declarator and apply the rename, annotation and
+guard together. Preserve trivia and escaped names, decline unsafe captures and
+stale edits, and resolve .Some from the scrutinee. A Raven.Core probe with only
+System.* imported reproduced RAV0103 for unqualified Some in both hosts.
+The shared semantic tests use a source-defined Optional to avoid a binary dependency.
+
+Six new cases failed before the fix. On .NET 11 all 30 focused cases matched
+by name and 91 adjacent C# cases passed. The Raven host compiled the 25-input
+component against the updated hybrid snapshot and IL verification passed.
+This did not rebuild the whole library or exercise native neoCLR.
+
 ## Port match exhaustiveness actions (2026-12-29)
 
 The provider edits the nearest enclosing prefix or postfix expression or

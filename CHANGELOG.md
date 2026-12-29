@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The RAV9012 guard rewrite now uses `.Some(...)` so it works without
+  importing the union cases. It preserves escaped identifiers and skips
+  unsafe renames, writes to the captured local and commented guards.
+  Both nullable actions ignore stale document snapshots.
+
 - Match fixes now add missing arms inside inline and nested matches,
   preserve local indentation and line endings, and keep comments and
   closing braces when removing a redundant catch-all.

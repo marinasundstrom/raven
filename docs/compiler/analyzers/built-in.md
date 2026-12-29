@@ -233,6 +233,17 @@ The language still recommends explicit pattern bindings and matches as the
 first teaching model. See
 [Nullability and absence](../../lang/nullability.md).
 
+When `Optional<T>` and the nullable conversion are in scope, the RAV9012
+local rewrite can turn `if text != null` into
+`if maybeText is .Some(let text)`. A declaration pattern such as
+`text is string name` becomes `maybeText is .Some(string name)`.
+The leading dot resolves the case from the value being matched. No
+separate case import is necessary. The action preserves intervening
+statements and leaves the else branch intact. It skips the combined edit
+when it detects a conflicting name, a reference outside the guarded
+scope, a write to the captured local, or a comment in the guard that
+would be lost. The type-only edit remains available separately.
+
 ## Definite member initialization
 
 `RAV9006` (stored properties) and `RAV9032` (private explicit fields) check normal
