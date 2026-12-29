@@ -106,6 +106,7 @@ internal class BinderFactory(private val compilation: Compilation) {
         let types = List<TypeSymbol>()
         let aliases = Dictionary<string, IReadOnlyList<AliasSymbol>>()
         let provisional = ImportBinder(nsBinder, namespaces, types, aliases)
+        let resolver = ImportTargetResolver(compilation, provisional, aliases, ImportLookupScope.Namespace)
         let inherited = CollectInheritedImportKeys(syntax)
         for directive in syntax.Imports {
             let text = directive.Name.ToValueString()
@@ -115,7 +116,7 @@ internal class BinderFactory(private val compilation: Compilation) {
             }
 
             if directive.Name is QualifiedNameSyntax { Right: WildcardNameSyntax } wildcard {
-                if let target: NamespaceOrTypeSymbol = ResolveWildcardImportTarget(scope, wildcard.Left, provisional) {
+                if let target: NamespaceOrTypeSymbol = resolver.ResolveWildcardImportTarget(scope, wildcard.Left) {
                     namespaces.Add(target)
                 } else {
                     DiagnosticBagExtensions.ReportInvalidImportTarget(nsBinder.Diagnostics, wildcard.Left.GetLocation())
@@ -128,41 +129,30 @@ internal class BinderFactory(private val compilation: Compilation) {
                 continue
             }
 
-            if ResolveNamespace(scope, text) is not null {
+            if resolver.ResolveNamespace(scope, text) is not null {
                 DiagnosticBagExtensions.ReportTypeExpectedWithoutWildcard(nsBinder.Diagnostics, directive.Name.GetLocation())
                 continue
             }
 
             let imported = if TypeNameSyntaxFacts.Terminal(directive.Name) is GenericNameSyntax {
-                ResolveGenericType(scope, directive.Name, provisional, true)
+                resolver.ResolveGenericType(scope, directive.Name, true)
             } else {
-                ResolveType(scope, text)
+                resolver.ResolveType(scope, text)
             }
 
             if let typeSymbol: TypeSymbol = imported {
                 types.Add(typeSymbol)
-            } else if let constant: FieldSymbol = TryResolveImportedConstant(scope, directive.Name, provisional) {
-                AddAliasImport(aliases, constant)
-            } else if let member: Symbol = TryResolveImportedNamespaceMember(scope, directive.Name) {
-                AddAliasImport(aliases, member)
+            } else if let constant: FieldSymbol = resolver.TryResolveImportedConstant(scope, directive.Name) {
+                resolver.AddAliasImport(constant)
+            } else if let member: Symbol = resolver.TryResolveImportedNamespaceMember(scope, directive.Name) {
+                resolver.AddAliasImport(member)
             } else {
                 DiagnosticBagExtensions.ReportInvalidImportTarget(nsBinder.Diagnostics, directive.Name.GetLocation())
             }
         }
 
         for directive in syntax.Aliases {
-            let symbols: Symbol[] = if let target: NameSyntax = directive.Target {
-                ResolveAlias(scope, target, provisional)
-            } else if let typeSymbol: TypeSymbol = TryResolveTypeSyntaxSilently(directive.Target, provisional) {
-                [typeSymbol]
-            } else {
-                []
-            }
-
-            if symbols.Length > 0 {
-                let aliasName = directive.Identifier.ValueText
-                aliases[aliasName] = symbols.Select(func(symbol) => AliasSymbolFactory.Create(aliasName, symbol)).ToArray()
-            } else {
+            if !resolver.TryBindAlias(scope, directive) {
                 DiagnosticBagExtensions.ReportInvalidAliasType(nsBinder.Diagnostics, directive.Target.GetLocation())
             }
         }
@@ -192,319 +182,4 @@ internal class BinderFactory(private val compilation: Compilation) {
         return keys
     }
 
-    private func ResolveNamespace(current: NamespaceSymbol, name: string) -> NamespaceSymbol? {
-        let full = Combine(current, name)
-        if let scope: NamespaceSymbol = compilation.GetNamespaceSymbol(full) {
-            return scope
-        }
-
-        return if full == name then null else compilation.GetNamespaceSymbol(name)
-    }
-
-    private func ResolveType(current: NamespaceSymbol, name: string) -> TypeSymbol? {
-        // Indexed source declarations take precedence over provisional metadata.
-        if let source: NamedTypeSymbol = ResolveIndexedSourceType(name) {
-            return source
-        }
-
-        let full = Combine(current, name)
-        if full != name && ResolveIndexedSourceType(full) is NamedTypeSymbol scoped {
-            return scoped
-        }
-
-        let resolved = ResolveMetadataTypeByName(name) ?? ResolveScopedMetadataType(current, name) ??
-            ResolveTypeFromContainingNamespace(current, name)
-        if resolved is not null || name.Length == 0 {
-            return resolved
-        }
-
-        // Split once, even when lookup visits every referenced assembly.
-        let parts = name.Split('.')
-        return ResolveTypeFromNamespace(current, parts) ?? ResolveTypeFromGlobalRoots(parts)
-    }
-
-    private func ResolveIndexedSourceType(name: string) -> NamedTypeSymbol? {
-        let separator = name.LastIndexOf('.')
-        let namespaceName = if separator < 0 then string.Empty else name.Substring(0, separator)
-        let typeName = name.Substring(separator + 1)
-        let scope: NamespaceSymbol? = if namespaceName.Length == 0 {
-            compilation.SourceGlobalNamespace
-        } else {
-            compilation.GetNamespaceSymbol(namespaceName)
-        }
-
-        if scope is NamespaceSymbol ns && compilation.TryDeclareIndexedSourceType(ns, typeName, out let source) &&
-            source is NamedTypeSymbol { Arity: 0 } named {
-            return named
-        }
-
-        return null
-    }
-
-    private func ResolveTypeFromGlobalRoots(parts: string[]) -> TypeSymbol? {
-        if let source: TypeSymbol = ResolveTypeFromNamespace(compilation.SourceGlobalNamespace, parts) {
-            return source
-        }
-
-        for assembly in compilation.ReferencedAssemblySymbols {
-            if let metadata: TypeSymbol = ResolveTypeFromNamespace(assembly.GlobalNamespace, parts) {
-                return metadata
-            }
-        }
-
-        return null
-    }
-
-    private func ResolveMetadataTypeByName(name: string) -> NamedTypeSymbol? =>
-        if compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
-            compilation.TryGetMetadataReferenceTypeByMetadataName(name)
-        } else {
-            compilation.GetTypeByMetadataName(name)
-        }
-
-    private func ResolveScopedMetadataType(current: NamespaceSymbol, name: string) -> NamedTypeSymbol? =>
-        if compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
-            compilation.TryGetMetadataReferenceTypeByMetadataName(current, name)
-        } else {
-            compilation.GetTypeByMetadataName(current, name)
-        }
-
-    private func ResolveTypeFromContainingNamespace(current: NamespaceSymbol, name: string) -> TypeSymbol? {
-        let lastDot = name.LastIndexOf('.')
-        if lastDot <= 0 || lastDot == name.Length - 1 {
-            return null
-        }
-
-        let ns: NamespaceSymbol = ResolveNamespace(current, name.Substring(0, lastDot)) else {
-            return null
-        }
-
-        return LookupTypeInNamespace(ns, name.Substring(lastDot + 1))
-    }
-
-    private func LookupTypeInNamespace(scope: NamespaceSymbol, name: string) -> TypeSymbol? {
-        if !compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed &&
-            scope.LookupType(name) is TypeSymbol symbol {
-            return symbol
-        }
-
-        return scope.GetTypeMembers(name, arity: 0).FirstOrDefault()
-    }
-
-    private func ResolveTypeFromNamespace(scope: NamespaceSymbol, parts: string[]) -> TypeSymbol? {
-        var current: NamespaceOrTypeSymbol = scope
-        for part in parts {
-            if let ns: NamespaceSymbol = current {
-                if let typeMember: TypeSymbol = LookupTypeInNamespace(ns, part) {
-                    current = typeMember
-                    continue
-                }
-
-                let nested: NamespaceSymbol = ns.LookupNamespace(part) ??
-                    ns.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault() else {
-                    return null
-                }
-
-                current = nested
-                continue
-            }
-
-            let named: NamedTypeSymbol = current else {
-                return null
-            }
-
-            let nestedType: NamedTypeSymbol = named.GetTypeMembers(part, arity: 0).FirstOrDefault() else {
-                return null
-            }
-
-            current = nestedType
-        }
-
-        return current as TypeSymbol
-    }
-
-    private func ResolveAlias(current: NamespaceSymbol, name: NameSyntax, provisional: ImportBinder) -> Symbol[] {
-        let text = name.ToValueString()
-        if let ns: NamespaceSymbol = ResolveNamespace(current, text) {
-            return [ns]
-        }
-
-        let typeSymbol = if TypeNameSyntaxFacts.Terminal(name) is GenericNameSyntax {
-            ResolveGenericType(current, name, provisional, false)
-        } else {
-            ResolveType(current, text)
-        }
-
-        if let named: TypeSymbol = typeSymbol {
-            return [named]
-        }
-
-        let qualified: QualifiedNameSyntax = name else {
-            return []
-        }
-
-        let memberName = GetRightmostIdentifier(name)
-        let left = qualified.Left
-        let generic = TypeNameSyntaxFacts.Terminal(left) is GenericNameSyntax
-        let containing = if generic {
-            ResolveGenericType(current, left, provisional, false) ?? TryResolveTypeSyntaxSilently(left, provisional)
-        } else {
-            ResolveType(current, left.ToValueString())
-        }
-
-        if let owner: TypeSymbol = containing {
-            if !generic && owner is UnionSymbol unionSymbol {
-                let variants = unionSymbol.Variants.Where(func(candidate) =>
-                    string.Equals(candidate.Name, memberName, StringComparison.Ordinal)).Cast<Symbol>().ToArray()
-                if variants.Length > 0 {
-                    return variants
-                }
-            }
-
-            var members = owner.GetMembers(memberName).Where(static func(member) => member.IsStatic).ToArray()
-            if qualified.Right is GenericNameSyntax right &&
-                ResolveTypeArgumentsSilently(right.TypeArgumentList, provisional) is TypeSymbol[] arguments {
-                let closed = members.OfType<NamedTypeSymbol>()
-                    .Where(func(candidate) => candidate.Arity == arguments.Length)
-                    .Select(func(candidate) => candidate.Construct(arguments))
-                    .Cast<Symbol>().ToArray()
-                if closed.Length > 0 {
-                    return closed
-                }
-            }
-
-            if qualified.Right is IdentifierNameSyntax {
-                members = members.Where(static func(member) => member is not NamedTypeSymbol typeSymbol || typeSymbol.Arity == 0).ToArray()
-            }
-
-            if members.Length > 0 {
-                return members
-            }
-        }
-
-        if let imported: Symbol = TryResolveImportedNamespaceMember(current, name) {
-            return [imported]
-        }
-
-        return []
-    }
-
-    private func ResolveGenericType(current: NamespaceSymbol, name: NameSyntax, provisional: ImportBinder,
-        leaveOpen: bool) -> TypeSymbol? {
-        let generic: GenericNameSyntax = TypeNameSyntaxFacts.Terminal(name) else {
-            return null
-        }
-
-        let metadataName = TypeNameSyntaxFacts.ImportMetadataName(name)
-        let definition = if name is QualifiedNameSyntax {
-            ResolveMetadataTypeByName(metadataName) ?? ResolveScopedMetadataType(current, metadataName)
-        } else {
-            ResolveScopedMetadataType(current, metadataName)
-        }
-
-        let named: NamedTypeSymbol = definition else {
-            return null
-        }
-
-        if leaveOpen {
-            return named
-        }
-
-        let arguments: TypeSymbol[] = ResolveTypeArgumentsSilently(generic.TypeArgumentList, provisional) else {
-            return null
-        }
-
-        return compilation.ConstructGenericType(named, arguments)
-    }
-
-    private static func TryResolveTypeSyntaxSilently(syntax: TypeSyntax, provisional: ImportBinder) -> TypeSymbol? {
-        use scope = provisional.Diagnostics.CreateNonReportingScope()
-        let result = provisional.BindTypeSyntax(syntax)
-        return if result.Success then result.ResolvedType else null
-    }
-
-    private func ResolveWildcardImportTarget(current: NamespaceSymbol, name: NameSyntax,
-        provisional: ImportBinder) -> NamespaceOrTypeSymbol? {
-        let targetName = GetRightmostIdentifier(name)
-        let text = name.ToValueString()
-        if ResolveType(current, text) is TypeSymbol resolved &&
-            string.Equals(resolved.Name, targetName, StringComparison.Ordinal) {
-            if resolved is UnionCompanionSymbol companion && companion.TryGetAssociatedUnion(out let associated) {
-                return (TypeSymbol)associated
-            }
-
-            return resolved
-        }
-
-        let scope: NamespaceSymbol = ResolveNamespace(current, text) else {
-            return null
-        }
-
-        if provisional.TryResolveTypeFromNamespaceName(scope, out let namespaceType) {
-            return namespaceType
-        }
-
-        return scope
-    }
-
-    private func TryResolveImportedConstant(current: NamespaceSymbol, name: NameSyntax, provisional: ImportBinder) -> FieldSymbol? {
-        if name is not QualifiedNameSyntax { Right: IdentifierNameSyntax right } qualified {
-            return null
-        }
-
-        let owner: TypeSymbol = ResolveType(current, qualified.Left.ToValueString()) ??
-            TryResolveTypeSyntaxSilently(qualified.Left, provisional) else {
-            return null
-        }
-
-        return owner.GetMembers(right.Identifier.ValueText).OfType<FieldSymbol>()
-            .FirstOrDefault(static func(candidate) => candidate.IsConst || candidate.ContainingType?.TypeKind == TypeKind.Enum)
-    }
-
-    private func TryResolveImportedNamespaceMember(current: NamespaceSymbol, name: NameSyntax) -> Symbol? {
-        if name is not QualifiedNameSyntax { Right: IdentifierNameSyntax right } qualified {
-            return null
-        }
-
-        let scope: NamespaceSymbol = ResolveNamespace(current, qualified.Left.ToValueString()) else {
-            return null
-        }
-
-        return compilation.GetNamespaceMembers(scope, right.Identifier.ValueText, compilation.Options.AllowNamespaceMemberImports)
-            .FirstOrDefault(static func(member) => member is MethodSymbol or FieldSymbol)
-    }
-
-    private static func AddAliasImport(aliases: Dictionary<string, IReadOnlyList<AliasSymbol>>, symbol: Symbol) {
-        let name = symbol.Name
-        let entry = AliasSymbolFactory.Create(name, symbol)
-        if aliases.TryGetValue(name, out let existing) {
-            aliases[name] = existing.Append(entry).ToArray()
-        } else {
-            aliases[name] = [entry]
-        }
-    }
-
-    private static func ResolveTypeArgumentsSilently(list: TypeArgumentListSyntax, provisional: ImportBinder) -> TypeSymbol[]? {
-        let arguments = TypeSymbol[](list.Arguments.Count)
-        for i in 0..list.Arguments.Count {
-            let resolved: TypeSymbol = TryResolveTypeSyntaxSilently(list.Arguments[i].Type, provisional) else {
-                return null
-            }
-
-            arguments[i] = resolved
-        }
-
-        return arguments
-    }
-
-    private static func Combine(current: NamespaceSymbol, name: string) -> string {
-        let prefix = current.ToString()
-        return if string.IsNullOrEmpty(prefix) then name else string.Concat(prefix, ".", name)
-    }
-
-    private static func GetRightmostIdentifier(name: NameSyntax) -> string => name match {
-        IdentifierNameSyntax identifier => identifier.Identifier.ValueText
-        QualifiedNameSyntax qualified => GetRightmostIdentifier(qualified.Right)
-        _ => name.ToString()
-    }
 }

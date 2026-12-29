@@ -54,6 +54,28 @@ From the outermost scope inward, binders typically appear in the following order
 
 `GlobalBinder → NamespaceBinder → ImportBinder → CompilationUnitBinder → [TopLevelBinder] → TypeDeclarationBinder → MethodBinder → MethodBodyBinder → BlockBinder → LocalScopeBinder`
 
+### Compilation-unit imports and aliases
+
+`SemanticModel.BindCompilationUnit` builds an import scope for a file.
+Global imports precede file imports and file-scoped namespace imports.
+Aliases from generated prelude files are applied first, so local aliases
+can replace them. The semantic model caches the compilation-unit binder
+before binding member signatures. This lets a query that re-enters the
+same file reuse the scope while registration is in progress.
+
+`ImportTargetResolver` shares lookup logic with `BinderFactory` for nested
+namespaces. The lookup scope records which rules apply.
+
+| Scope | Lookup behavior |
+| --- | --- |
+| Namespace | Check indexed source types before provisional metadata. Respect the compilation's current declaration-completion suppression. |
+| Compilation unit | Check metadata and scoped names, then walk namespace and type members. Prefer namespaces for intermediate path segments. |
+| Incremental compilation unit | Use metadata-reference lookup without forcing source member completion. Retry deferred imports after source declaration shells become available. |
+
+The file binder retries unresolved aliases once and reports unresolved
+targets at the directive. This allows aliases to refer to source declarations
+that were unavailable during the first pass.
+
 ### Visualizing binder hierarchy
 For debugging, a semantic model instance can print the active binder chain with `semanticModel.PrintBinderTree();`.
 The method produces a textual tree that shows how binders are nested for the current syntax tree.

@@ -1250,23 +1250,10 @@ public partial class SemanticModel
 
         // Step 1: Resolve namespace
         var fileScopedNamespace = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault();
-        NamespaceSymbol targetNamespace;
-        NamespaceBinder namespaceBinder;
-
-        if (fileScopedNamespace != null)
-        {
-            targetNamespace = Compilation.GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString())
-                             ?? throw new Exception("Namespace not found");
-
-            namespaceBinder = new NamespaceBinder(parentBinder, targetNamespace);
-            parentBinder = namespaceBinder;
-        }
-        else
-        {
-            targetNamespace = Compilation.GlobalNamespace;
-            namespaceBinder = new NamespaceBinder(parentBinder, targetNamespace);
-            parentBinder = namespaceBinder;
-        }
+        NamespaceSymbol targetNamespace = fileScopedNamespace is null
+            ? Compilation.GlobalNamespace
+            : Compilation.GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString());
+        var namespaceBinder = new NamespaceBinder(parentBinder, targetNamespace);
 
         // Step 2: Handle imports
         var namespaceImports = new List<NamespaceOrTypeSymbol>();
@@ -1279,7 +1266,12 @@ public partial class SemanticModel
 
         var provisionalImportBinder = new ImportBinder(namespaceBinder, namespaceImports, typeImports, aliases);
 
-        foreach (var (import, isGlobalImport) in EnumerateEffectiveImportDirectives(cu))
+        var lookupScope = allowSourceDeclarationCompletion
+            ? ImportLookupScope.CompilationUnit
+            : ImportLookupScope.IncrementalCompilationUnit;
+        var resolver = new ImportTargetResolver(Compilation, provisionalImportBinder, aliases, lookupScope);
+
+        foreach (var (import, isGlobalImport) in EnumerateEffectiveImportDirectives(cu, fileScopedNamespace))
         {
             var name = import.Name.ToValueString();
             if (!isGlobalImport &&
@@ -1297,7 +1289,7 @@ public partial class SemanticModel
 
             if (IsWildcard(import.Name, out var nsName))
             {
-                var nsImport = ResolveWildcardImportTarget(targetNamespace, nsName);
+                var nsImport = resolver.ResolveWildcardImportTarget(targetNamespace, nsName);
                 if (nsImport != null)
                 {
                     namespaceImports.Add(nsImport);
@@ -1313,7 +1305,7 @@ public partial class SemanticModel
             if (TypeNameSyntaxFacts.IsIncompleteImportName(import.Name))
                 continue;
 
-            var nsSymbol = ResolveNamespace(targetNamespace, name);
+            var nsSymbol = resolver.ResolveNamespace(targetNamespace, name);
             if (nsSymbol != null)
             {
                 var location = import.Name.GetLocation();
@@ -1324,20 +1316,20 @@ public partial class SemanticModel
 
             TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(import.Name) is GenericNameSyntax
                 ? MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, targetNamespace, import.Name)
-                    ?? ResolveGenericType(targetNamespace, import.Name, open: true)
-                : ResolveType(targetNamespace, name);
+                    ?? resolver.ResolveGenericType(targetNamespace, import.Name, open: true)
+                : resolver.ResolveType(targetNamespace, name);
 
             if (typeSymbol != null)
             {
                 typeImports.Add(typeSymbol);
             }
-            else if (TryResolveImportedConstant(targetNamespace, import.Name) is { } constant)
+            else if (resolver.TryResolveImportedConstant(targetNamespace, import.Name) is { } constant)
             {
-                AddAliasImport(constant.Name, constant);
+                resolver.AddAliasImport(constant);
             }
-            else if (TryResolveImportedNamespaceMember(targetNamespace, import.Name) is { } namespaceMember)
+            else if (resolver.TryResolveImportedNamespaceMember(targetNamespace, import.Name) is { } namespaceMember)
             {
-                AddAliasImport(namespaceMember.Name, namespaceMember);
+                resolver.AddAliasImport(namespaceMember);
             }
             else
             {
@@ -1347,18 +1339,14 @@ public partial class SemanticModel
 
         var importBinder = new ImportBinder(namespaceBinder, namespaceImports, typeImports, aliases);
 
-        parentBinder = importBinder;
-
-        var compilationUnitBinder = new CompilationUnitBinder(parentBinder, this);
+        var compilationUnitBinder = new CompilationUnitBinder(importBinder, this);
         if (!allowSourceDeclarationCompletion)
             EnsureDeclarations();
 
-        BindAliases(EnumerateGlobalAliasDirectives(), reportUnresolved: false);
-        BindAliases(cu.Aliases, reportUnresolved: false);
-
-        if (fileScopedNamespace is not null)
+        foreach (var alias in EnumerateEffectiveAliases(cu, fileScopedNamespace))
         {
-            BindAliases(fileScopedNamespace.Aliases, reportUnresolved: false);
+            if (!resolver.TryBindAlias(targetNamespace, alias))
+                unresolvedAliases.Add(alias);
         }
 
         // Member signatures can bind property expressions which inspect attributes
@@ -1391,9 +1379,15 @@ public partial class SemanticModel
                     bindTopLevelFunctionSignatures: false);
             }
 
-            var aliasesToRetry = unresolvedAliases.ToArray();
-            unresolvedAliases.Clear();
-            BindAliases(aliasesToRetry, reportUnresolved: true);
+            foreach (var alias in unresolvedAliases)
+            {
+                if (resolver.TryBindAlias(targetNamespace, alias))
+                    continue;
+
+                var location = alias.Target.GetLocation();
+                namespaceBinder.Diagnostics.ReportInvalidAliasType(location);
+                _declarationDiagnostics.ReportInvalidAliasType(location);
+            }
         }
 
         if (!allowSourceDeclarationCompletion &&
@@ -1407,7 +1401,7 @@ public partial class SemanticModel
 
         foreach (var baseName in deferredWildcardImports)
         {
-            var resolved = ResolveWildcardImportTarget(targetNamespace, baseName);
+            var resolved = resolver.ResolveWildcardImportTarget(targetNamespace, baseName);
 
             if (resolved != null)
             {
@@ -1432,13 +1426,13 @@ public partial class SemanticModel
             {
                 typeImports.Add(definition);
             }
-            else if (TryResolveImportedConstant(targetNamespace, memberImport) is { } constant)
+            else if (resolver.TryResolveImportedConstant(targetNamespace, memberImport) is { } constant)
             {
-                AddAliasImport(constant.Name, constant);
+                resolver.AddAliasImport(constant);
             }
-            else if (TryResolveImportedNamespaceMember(targetNamespace, memberImport) is { } namespaceMember)
+            else if (resolver.TryResolveImportedNamespaceMember(targetNamespace, memberImport) is { } namespaceMember)
             {
-                AddAliasImport(namespaceMember.Name, namespaceMember);
+                resolver.AddAliasImport(namespaceMember);
             }
             else
             {
@@ -1465,355 +1459,6 @@ public partial class SemanticModel
 
         return topLevelBinder;
 
-        void BindAliases(IEnumerable<AliasDirectiveSyntax> aliasList, bool reportUnresolved)
-        {
-            foreach (var alias in aliasList)
-            {
-                IReadOnlyList<Symbol> symbols;
-                if (alias.Target is NameSyntax name)
-                {
-                    symbols = ResolveAlias(targetNamespace, name);
-                }
-                else
-                {
-                    var typeSymbol = TryResolveTypeSyntaxSilently(alias.Target);
-                    symbols = typeSymbol is null
-                        ? Array.Empty<Symbol>()
-                        : new Symbol[] { typeSymbol };
-                }
-
-                if (symbols.Count > 0)
-                {
-                    var aliasName = alias.Identifier.ValueText;
-                    var aliasSymbols = symbols
-                        .Select(s => AliasSymbolFactory.Create(aliasName, s))
-                        .ToArray();
-                    aliases[aliasName] = aliasSymbols;
-                }
-                else
-                {
-                    if (!reportUnresolved)
-                    {
-                        unresolvedAliases.Add(alias);
-                        continue;
-                    }
-
-                    var location = alias.Target.GetLocation();
-                    namespaceBinder.Diagnostics.ReportInvalidAliasType(location);
-                    _declarationDiagnostics.ReportInvalidAliasType(location);
-                }
-            }
-        }
-
-        NamespaceSymbol? ResolveNamespace(NamespaceSymbol current, string name)
-        {
-            var full = Combine(current, name);
-            return Compilation.GetNamespaceSymbol(full) ?? Compilation.GetNamespaceSymbol(name);
-        }
-
-        TypeSymbol? ResolveType(NamespaceSymbol current, string name)
-        {
-            return ResolveMetadataTypeByName(name)
-                ?? ResolveScopedMetadataType(current, name)
-                ?? ResolveTypeFromContainingNamespace(current, name)
-                ?? ResolveTypeFromNamespace(current, name)
-                ?? ResolveTypeFromGlobalRoots(name);
-        }
-
-        TypeSymbol? ResolveTypeFromGlobalRoots(string name)
-        {
-            var sourceType = ResolveTypeFromNamespace(Compilation.SourceGlobalNamespace, name);
-            if (sourceType is not null)
-                return sourceType;
-
-            foreach (var assembly in Compilation.ReferencedAssemblySymbols)
-            {
-                var metadataType = ResolveTypeFromNamespace(assembly.GlobalNamespace, name);
-                if (metadataType is not null)
-                    return metadataType;
-            }
-
-            return null;
-        }
-
-        NamedTypeSymbol? ResolveMetadataTypeByName(string name)
-            => allowSourceDeclarationCompletion
-                ? Compilation.GetTypeByMetadataName(name)
-                : Compilation.TryGetMetadataReferenceTypeByMetadataName(name);
-
-        NamedTypeSymbol? ResolveScopedMetadataType(NamespaceSymbol current, string name)
-            => allowSourceDeclarationCompletion
-                ? Compilation.GetTypeByMetadataName(current, name)
-                : Compilation.TryGetMetadataReferenceTypeByMetadataName(current, name);
-
-        TypeSymbol? ResolveTypeFromContainingNamespace(NamespaceSymbol current, string name)
-        {
-            var lastDot = name.LastIndexOf('.');
-            if (lastDot <= 0 || lastDot == name.Length - 1)
-                return null;
-
-            var namespaceName = name[..lastDot];
-            var typeName = name[(lastDot + 1)..];
-            var ns = ResolveNamespace(current, namespaceName);
-            return ns?.GetMembers(typeName).OfType<TypeSymbol>().FirstOrDefault()
-                ?? (allowSourceDeclarationCompletion ? ns?.LookupType(typeName) : null);
-        }
-
-        TypeSymbol? ResolveTypeFromNamespace(NamespaceSymbol scope, string name)
-        {
-            if (string.IsNullOrEmpty(name))
-                return null;
-
-            var parts = name.Split('.');
-            NamespaceOrTypeSymbol current = scope;
-
-            for (var i = 0; i < parts.Length; i++)
-            {
-                var part = parts[i];
-                if (current is NamespaceSymbol ns)
-                {
-                    var isLastPart = i == parts.Length - 1;
-                    var namespaceMember = !isLastPart
-                        ? ns.LookupNamespace(part)
-                            ?? ns.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault()
-                        : null;
-                    if (namespaceMember is not null)
-                    {
-                        current = namespaceMember;
-                        continue;
-                    }
-
-                    var typeMember = ns.GetMembers(part).OfType<TypeSymbol>().FirstOrDefault()
-                        ?? (allowSourceDeclarationCompletion ? ns.LookupType(part) : null);
-                    if (typeMember is not null)
-                    {
-                        current = typeMember;
-                        continue;
-                    }
-
-                    namespaceMember = ns.LookupNamespace(part)
-                        ?? ns.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault();
-                    if (namespaceMember is null)
-                        return null;
-
-                    current = namespaceMember;
-                    continue;
-                }
-
-                if (current is NamedTypeSymbol type)
-                {
-                    var nestedType = type.GetMembers()
-                        .OfType<TypeSymbol>()
-                        .FirstOrDefault(member => member.Name == part);
-                    if (nestedType is null)
-                        return null;
-
-                    current = nestedType;
-                    continue;
-                }
-
-                return null;
-            }
-
-            return current as TypeSymbol;
-        }
-
-        IReadOnlyList<Symbol> ResolveAlias(NamespaceSymbol current, NameSyntax name)
-        {
-            var nsSymbol = ResolveNamespace(current, name.ToValueString());
-            if (nsSymbol != null)
-                return [nsSymbol];
-
-            TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(name) is GenericNameSyntax
-                ? ResolveGenericType(current, name)
-                : ResolveType(current, name.ToValueString());
-            if (typeSymbol != null)
-                return [typeSymbol];
-
-            if (name is QualifiedNameSyntax qn)
-            {
-                var memberName = GetRightmostIdentifier(name);
-                var left = qn.Left;
-                var leftHasTypeArguments = TypeNameSyntaxFacts.Terminal(left) is GenericNameSyntax;
-
-                TypeSymbol? containingType = leftHasTypeArguments
-                    ? ResolveGenericType(current, left) ?? TryResolveTypeSyntaxSilently(left)
-                    : ResolveType(current, left.ToValueString());
-
-                if (containingType != null)
-                {
-                    if (!leftHasTypeArguments &&
-                        containingType is UnionSymbol unionSymbol)
-                    {
-                        var variants = unionSymbol.Variants
-                            .Where(type => string.Equals(type.Name, memberName, StringComparison.Ordinal))
-                            .Cast<Symbol>()
-                            .ToArray();
-
-                        if (variants.Length > 0)
-                            return variants;
-                    }
-
-                    var members = containingType.GetMembers(memberName)
-                        .Where(m => m.IsStatic)
-                        .ToArray();
-
-                    if (qn.Right is GenericNameSyntax genericRight &&
-                        TryResolveTypeArgumentsSilently(genericRight.TypeArgumentList, out var memberTypeArguments))
-                    {
-                        var closedTypeMembers = members
-                            .OfType<NamedTypeSymbol>()
-                            .Where(t => t.Arity == memberTypeArguments.Length)
-                            .Select(t => t.Construct(memberTypeArguments))
-                            .Cast<Symbol>()
-                            .ToArray();
-
-                        if (closedTypeMembers.Length > 0)
-                            return closedTypeMembers;
-                    }
-
-                    if (members.Length > 0)
-                        return members;
-                }
-
-                if (TryResolveImportedNamespaceMember(current, name) is { } namespaceMember)
-                    return [namespaceMember];
-            }
-
-            return Array.Empty<Symbol>();
-        }
-
-        TypeSymbol? ResolveGenericType(NamespaceSymbol current, NameSyntax name, bool open = false)
-        {
-            if (TypeNameSyntaxFacts.Terminal(name) is not GenericNameSyntax generic)
-                return null;
-
-            var metadataName = TypeNameSyntaxFacts.ImportMetadataName(name);
-            var definition = name is QualifiedNameSyntax
-                ? ResolveMetadataTypeByName(metadataName) ?? ResolveScopedMetadataType(current, metadataName)
-                : ResolveScopedMetadataType(current, metadataName);
-            if (definition is null || open)
-                return definition;
-
-            return TryResolveTypeArgumentsSilently(generic.TypeArgumentList, out var args)
-                ? Compilation.ConstructGenericType(definition, args)
-                : null;
-        }
-
-        TypeSymbol? TryResolveTypeSyntaxSilently(TypeSyntax syntax)
-        {
-            using (provisionalImportBinder.Diagnostics.CreateNonReportingScope())
-            {
-                var result = provisionalImportBinder.BindTypeSyntax(syntax);
-                return result.Success ? result.ResolvedType : null;
-            }
-        }
-
-        NamespaceOrTypeSymbol? ResolveWildcardImportTarget(NamespaceSymbol current, NameSyntax name)
-        {
-            var targetName = GetRightmostIdentifier(name);
-            var nameText = name.ToValueString();
-
-            if (ResolveType(current, nameText) is { } resolvedType &&
-                string.Equals(resolvedType.Name, targetName, StringComparison.Ordinal))
-                return GetLogicalImportType(resolvedType);
-
-            var resolvedNamespace = ResolveNamespace(current, nameText);
-            if (resolvedNamespace is not null &&
-                provisionalImportBinder.TryResolveTypeFromNamespaceName(resolvedNamespace, out var namespaceType))
-            {
-                return namespaceType;
-            }
-
-            return resolvedNamespace;
-        }
-
-        static TypeSymbol GetLogicalImportType(TypeSymbol type)
-        {
-            if (type is UnionCompanionSymbol companion &&
-                companion.TryGetAssociatedUnion(out var union))
-            {
-                return (TypeSymbol)union;
-            }
-
-            return type;
-        }
-
-        FieldSymbol? TryResolveImportedConstant(NamespaceSymbol current, NameSyntax name)
-        {
-            if (name is not QualifiedNameSyntax { Left: var left, Right: IdentifierNameSyntax right })
-                return null;
-
-            var ownerType = ResolveType(current, left.ToValueString())
-                ?? TryResolveTypeSyntaxSilently(left);
-            if (ownerType is null)
-                return null;
-
-            return ownerType.GetMembers(right.Identifier.ValueText)
-                .OfType<FieldSymbol>()
-                .FirstOrDefault(IsImportableConstant);
-        }
-
-        Symbol? TryResolveImportedNamespaceMember(NamespaceSymbol current, NameSyntax name)
-        {
-            if (name is not QualifiedNameSyntax { Left: var left, Right: IdentifierNameSyntax right })
-                return null;
-
-            var ns = ResolveNamespace(current, left.ToValueString());
-            if (ns is null)
-                return null;
-
-            return Compilation.GetNamespaceMembers(ns, right.Identifier.ValueText, Compilation.Options.AllowNamespaceMemberImports)
-                .FirstOrDefault(static member => member is MethodSymbol or FieldSymbol);
-        }
-
-        void AddAliasImport(string name, Symbol symbol)
-        {
-            var alias = AliasSymbolFactory.Create(name, symbol);
-            if (aliases.TryGetValue(name, out var existing))
-            {
-                aliases[name] = existing.Concat([alias]).ToArray();
-                return;
-            }
-
-            aliases[name] = [alias];
-        }
-
-        bool TryResolveTypeArgumentsSilently(TypeArgumentListSyntax list, out TypeSymbol[] args)
-        {
-            args = new TypeSymbol[list.Arguments.Count];
-
-            for (var i = 0; i < list.Arguments.Count; i++)
-            {
-                var resolved = TryResolveTypeSyntaxSilently(list.Arguments[i].Type);
-                if (resolved is null)
-                    return false;
-
-                args[i] = resolved;
-            }
-
-            return true;
-        }
-
-        static string Combine(NamespaceSymbol current, string name)
-        {
-            var currentName = current.ToString();
-            return string.IsNullOrEmpty(currentName) ? name : currentName + "." + name;
-        }
-
-        static string GetRightmostIdentifier(NameSyntax nameSyntax)
-        {
-            return nameSyntax switch
-            {
-                IdentifierNameSyntax id => id.Identifier.ValueText,
-                QualifiedNameSyntax qn => GetRightmostIdentifier(qn.Right),
-                _ => nameSyntax.ToString()
-            };
-        }
-
-        static bool IsImportableConstant(FieldSymbol field)
-            => field.IsConst || field.ContainingType?.TypeKind == TypeKind.Enum;
-
         static bool IsWildcard(NameSyntax nameSyntax, out NameSyntax baseName)
         {
             if (nameSyntax is QualifiedNameSyntax { Right: WildcardNameSyntax, Left: var left })
@@ -1826,7 +1471,8 @@ public partial class SemanticModel
             return false;
         }
 
-        IEnumerable<(ImportDirectiveSyntax Import, bool IsGlobal)> EnumerateEffectiveImportDirectives(CompilationUnitSyntax compilationUnit)
+        IEnumerable<(ImportDirectiveSyntax Import, bool IsGlobal)> EnumerateEffectiveImportDirectives(
+            CompilationUnitSyntax compilationUnit, FileScopedNamespaceDeclarationSyntax? fileScope)
         {
             foreach (var import in Compilation.GlobalImportDirectives)
                 yield return (import, true);
@@ -1834,24 +1480,31 @@ public partial class SemanticModel
             foreach (var import in compilationUnit.Imports)
                 yield return (import, false);
 
-            if (compilationUnit.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault() is { } fileScopedNamespace)
+            if (fileScope is not null)
             {
-                foreach (var import in fileScopedNamespace.Imports)
+                foreach (var import in fileScope.Imports)
                     yield return (import, false);
             }
         }
 
-        IEnumerable<AliasDirectiveSyntax> EnumerateGlobalAliasDirectives()
+        IEnumerable<AliasDirectiveSyntax> EnumerateEffectiveAliases(
+            CompilationUnitSyntax compilationUnit, FileScopedNamespaceDeclarationSyntax? fileScope)
         {
             foreach (var tree in Compilation.SyntaxTrees)
             {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
+                if (!IsGeneratedPreludeFile(tree.FilePath))
                     continue;
 
-                if (!IsGeneratedPreludeFile(root.SyntaxTree?.FilePath))
-                    continue;
+                foreach (var alias in tree.GetRoot().Aliases)
+                    yield return alias;
+            }
 
-                foreach (var alias in root.Aliases)
+            foreach (var alias in compilationUnit.Aliases)
+                yield return alias;
+
+            if (fileScope is not null)
+            {
+                foreach (var alias in fileScope.Aliases)
                     yield return alias;
             }
         }

@@ -1,0 +1,210 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private func BindCompilationUnit(cu: CompilationUnitSyntax, parentBinder: Binder,
+        allowSourceDeclarationCompletion: bool = true) -> Binder {
+        if !allowSourceDeclarationCompletion {
+            use suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion()
+            return BindCompilationUnitCore(cu, parentBinder, false)
+        }
+        return BindCompilationUnitCore(cu, parentBinder, true)
+    }
+
+    private func BindCompilationUnitCore(cu: CompilationUnitSyntax, parentBinder: Binder,
+        allowSourceDeclarationCompletion: bool) -> Binder {
+        let fileScope = cu.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()
+        let target: NamespaceSymbol = if let scope: FileScopedNamespaceDeclarationSyntax = fileScope {
+            Compilation.GetOrCreateNamespaceSymbol(scope.Name.ToValueString())
+        } else {
+            Compilation.GlobalNamespace
+        }
+        let namespaceBinder = NamespaceBinder(parentBinder, target)
+        let namespaces = List<NamespaceOrTypeSymbol>()
+        let types = List<TypeSymbol>()
+        let aliases = Dictionary<string, IReadOnlyList<AliasSymbol>>()
+        let unresolved = List<AliasDirectiveSyntax>()
+        let wildcards = List<NameSyntax>()
+        let members = List<NameSyntax>()
+        let globalKeys = Compilation.GlobalImportKeys
+        let provisional = ImportBinder(namespaceBinder, namespaces, types, aliases)
+        let lookupScope = if allowSourceDeclarationCompletion {
+            ImportLookupScope.CompilationUnit
+        } else {
+            ImportLookupScope.IncrementalCompilationUnit
+        }
+        let resolver = ImportTargetResolver(Compilation, provisional, aliases, lookupScope)
+
+        for (let directive, let isGlobal) in EnumerateEffectiveImportDirectives(cu, fileScope) {
+            let name = directive.Name
+            let text = name.ToValueString()
+            if !isGlobal && globalKeys.Contains(text) {
+                let location = directive.GetLocation()
+                DiagnosticBagExtensions.ReportImportDirectiveRedundantWithGlobalImport(namespaceBinder.Diagnostics, text, location)
+                DiagnosticBagExtensions.ReportImportDirectiveRedundantWithGlobalImport(_declarationDiagnostics, text, location)
+                continue
+            }
+            if name is QualifiedNameSyntax { Right: WildcardNameSyntax } wildcard {
+                if let resolved: NamespaceOrTypeSymbol = resolver.ResolveWildcardImportTarget(target, wildcard.Left) {
+                    namespaces.Add(resolved)
+                } else {
+                    wildcards.Add(wildcard.Left)
+                }
+                continue
+            }
+            if TypeNameSyntaxFacts.IsIncompleteImportName(name) {
+                continue
+            }
+            if resolver.ResolveNamespace(target, text) is not null {
+                let location = name.GetLocation()
+                DiagnosticBagExtensions.ReportTypeExpectedWithoutWildcard(namespaceBinder.Diagnostics, location)
+                DiagnosticBagExtensions.ReportTypeExpectedWithoutWildcard(_declarationDiagnostics, location)
+                continue
+            }
+
+            let imported = if TypeNameSyntaxFacts.Terminal(name) is GenericNameSyntax {
+                MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, target, name) ??
+                    resolver.ResolveGenericType(target, name, true)
+            } else {
+                resolver.ResolveType(target, text)
+            }
+            if let typeSymbol: TypeSymbol = imported {
+                types.Add(typeSymbol)
+            } else if let constant: FieldSymbol = resolver.TryResolveImportedConstant(target, name) {
+                resolver.AddAliasImport(constant)
+            } else if let member: Symbol = resolver.TryResolveImportedNamespaceMember(target, name) {
+                resolver.AddAliasImport(member)
+            } else {
+                members.Add(name)
+            }
+        }
+
+        let imports = ImportBinder(namespaceBinder, namespaces, types, aliases)
+        let unit = CompilationUnitBinder(imports, self)
+        if !allowSourceDeclarationCompletion {
+            EnsureDeclarations()
+        }
+
+        for aliasDirective in EnumerateEffectiveAliases(cu, fileScope) {
+            if !resolver.TryBindAlias(target, aliasDirective) {
+                unresolved.Add(aliasDirective)
+            }
+        }
+
+        // Member signatures can request attributes from this file before registration finishes.
+        CacheBinder(cu, unit)
+        if let scope: FileScopedNamespaceDeclarationSyntax = fileScope {
+            CacheBinder(scope, unit)
+        }
+        let ready = unresolved.Count == 0 && wildcards.Count == 0 && members.Count == 0
+        BindNamespaceMembers(cu, unit, target, bindMemberSignatures: allowSourceDeclarationCompletion || ready)
+
+        if unresolved.Count > 0 {
+            if !allowSourceDeclarationCompletion {
+                BindNamespaceMembers(cu, unit, target, bindMemberSignatures: true, bindTopLevelFunctionSignatures: false)
+            }
+            for aliasDirective in unresolved {
+                if !resolver.TryBindAlias(target, aliasDirective) {
+                    let location = aliasDirective.Target.GetLocation()
+                    DiagnosticBagExtensions.ReportInvalidAliasType(namespaceBinder.Diagnostics, location)
+                    DiagnosticBagExtensions.ReportInvalidAliasType(_declarationDiagnostics, location)
+                }
+            }
+        }
+
+        // Resolve source imports from declaration shells before completing signatures.
+        if !allowSourceDeclarationCompletion && (wildcards.Count > 0 || members.Count > 0) {
+            Compilation.EnsureSourceTypeDeclarationsDeclared()
+        }
+        for name in wildcards {
+            if let resolved: NamespaceOrTypeSymbol = resolver.ResolveWildcardImportTarget(target, name) {
+                namespaces.Add(resolved)
+            } else if !IsOptionalGeneratedPreludeImport(name) {
+                let location = name.GetLocation()
+                DiagnosticBagExtensions.ReportInvalidImportTarget(namespaceBinder.Diagnostics, location)
+                DiagnosticBagExtensions.ReportInvalidImportTarget(_declarationDiagnostics, location)
+            }
+        }
+        for name in members {
+            if TypeNameSyntaxFacts.Terminal(name) is GenericNameSyntax &&
+                MemberSignatureDeclarationPass.ResolveDeclaredGenericImport(Compilation, target, name) is NamedTypeSymbol definition {
+                types.Add(definition)
+            } else if let constant: FieldSymbol = resolver.TryResolveImportedConstant(target, name) {
+                resolver.AddAliasImport(constant)
+            } else if let member: Symbol = resolver.TryResolveImportedNamespaceMember(target, name) {
+                resolver.AddAliasImport(member)
+            } else {
+                let location = name.GetLocation()
+                DiagnosticBagExtensions.ReportInvalidImportTarget(namespaceBinder.Diagnostics, location)
+                DiagnosticBagExtensions.ReportInvalidImportTarget(_declarationDiagnostics, location)
+            }
+        }
+
+        for diagnostic in namespaceBinder.Diagnostics.AsEnumerable() {
+            imports.Diagnostics.Report(diagnostic)
+        }
+        for diagnostic in unit.Diagnostics.AsEnumerable() {
+            imports.Diagnostics.Report(diagnostic)
+        }
+        let topLevel = CreateTopLevelBinder(cu, fileScope, target, unit)
+        for diagnostic in imports.Diagnostics.AsEnumerable() {
+            topLevel.Diagnostics.Report(diagnostic)
+        }
+        CacheBinder(cu, topLevel)
+        if let scope: FileScopedNamespaceDeclarationSyntax = fileScope {
+            CacheBinder(scope, unit)
+        }
+        return topLevel
+    }
+
+    private func EnumerateEffectiveImportDirectives(cu: CompilationUnitSyntax,
+        fileScope: FileScopedNamespaceDeclarationSyntax?) -> IEnumerable<(ImportDirectiveSyntax, bool)> {
+        for directive in Compilation.GlobalImportDirectives {
+            yield (directive, true)
+        }
+        for directive in cu.Imports {
+            yield (directive, false)
+        }
+        if let scope: FileScopedNamespaceDeclarationSyntax = fileScope {
+            for directive in scope.Imports {
+                yield (directive, false)
+            }
+        }
+    }
+
+    private func EnumerateEffectiveAliases(cu: CompilationUnitSyntax,
+        fileScope: FileScopedNamespaceDeclarationSyntax?) -> IEnumerable<AliasDirectiveSyntax> {
+        for tree in Compilation.SyntaxTrees {
+            if IsGeneratedPreludeFile(tree.FilePath) {
+                for aliasDirective in tree.GetRoot().Aliases {
+                    yield aliasDirective
+                }
+            }
+        }
+        for aliasDirective in cu.Aliases {
+            yield aliasDirective
+        }
+        if let scope: FileScopedNamespaceDeclarationSyntax = fileScope {
+            for aliasDirective in scope.Aliases {
+                yield aliasDirective
+            }
+        }
+    }
+
+    private static func IsOptionalGeneratedPreludeImport(name: NameSyntax) -> bool {
+        if !IsGeneratedPreludeFile(name.SyntaxTree?.FilePath) {
+            return false
+        }
+        return name.ToString() is "System" or "System.Collections" or "System.Collections.Generic" or
+            "System.IO" or "System.Linq" or "System.Net.Http" or "System.Threading" or
+            "System.Threading.Tasks" or "System.Result" or OptionalFacts.QualifiedTypeName
+    }
+
+    private static func IsGeneratedPreludeFile(path: string?) -> bool =>
+        path is string value && value.EndsWith(".Prelude.g.rvn", StringComparison.OrdinalIgnoreCase)
+}

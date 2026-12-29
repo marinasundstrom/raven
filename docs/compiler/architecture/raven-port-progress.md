@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind compilation units and share import resolution (2026-12-29)
+
+The Raven semantic model now builds the compilation-unit scope, publishes
+it before member registration, retries deferred aliases and imports, and
+installs the top-level binder. Both compilers use an `ImportTargetResolver`
+for compilation units and namespace declarations. The resolver preserves
+the lookup precedence and source-completion rules of each scope. It splits
+a qualified type name once across assembly searches. Both hosts reuse the
+file-scoped namespace, retry aliases in place and check generated prelude
+paths before requesting syntax roots.
+
+On .NET 11 the C# host and a hybrid running the Raven compilation-unit and
+namespace binder entry points with the Raven resolver passed the same 292
+focused cases and 7,709 parity cases. The Raven assembly passed IL
+verification. Four additional cases verified local and generated prelude
+alias precedence in both tree and query orders on the original C# host
+and both revised builds.
+
+All 2,852 Raven inputs parsed. Direct semantic checks passed for the seven
+selected files, including the compilation-unit caller that previously
+lacked `BindCompilationUnit`. The hybrid still uses the C# host for other
+compiler services.
+
 ## Query original and lowered bound nodes (2026-12-29)
 
 The Raven semantic model now resolves bound nodes through macro replacements,
