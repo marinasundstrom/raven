@@ -8,7 +8,7 @@ internal open partial class BlockBinder : CheckedBindingServices {
 
     val CheckedBindingServices.ErrorType: TypeSymbol => Compilation.ErrorTypeSymbol
 
-    func CheckedBindingServices.SyntaxFor(expression: BoundExpression) -> SyntaxNode? => SemanticModel!.GetSyntax(expression)
+    func CheckedBindingServices.SyntaxFor(expression: BoundExpression) -> SyntaxNode? => RequiredSemanticModel.GetSyntax(expression)
 
     func CheckedBindingServices.Target(syntax: CheckedExpressionSyntax) -> TypeSymbol? => GetScopedTargetType(syntax)
 

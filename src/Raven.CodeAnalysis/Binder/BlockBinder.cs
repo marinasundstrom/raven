@@ -15,7 +15,7 @@ namespace Raven.CodeAnalysis;
 partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
-        => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
+        => RequiredSemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
 
     protected override TypeSymbol ValidateLocalType(TypeSymbol type, Location location)
         => EnsureTypeValidForStorageLocation(EnsureTypeAccessible(type, location), location);
@@ -24,7 +24,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         => BindPatternDeclarationAssignmentStatement(statement);
 
     protected override void DeclareLocalType(TypeDeclarationStatementSyntax statement)
-        => SemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
+        => RequiredSemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
 
     public override Symbol? LookupSymbol(string name)
         => BlockLookup.Preferred(LookupSymbols(name));
@@ -160,7 +160,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
     protected virtual FreestandingMacroExpansionResult? GetFreestandingMacroExpansion(
         FreestandingMacroExpressionSyntax syntax)
-        => SemanticModel.GetMacroExpansion(syntax);
+        => RequiredSemanticModel.GetMacroExpansion(syntax);
 
     private BoundExpression BindNullCoalesceExpression(NullCoalesceExpressionSyntax coalesce) =>
         NullCoalesceBinding.Bind(this, BindExpression(coalesce.Left), coalesce.Right);
@@ -169,7 +169,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         BindExpressionWithTargetType(syntax, target);
 
     bool NullCoalesceServices.HasUnreachableEndPoint(BlockSyntax block) =>
-        SemanticModel.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false) is
+        RequiredSemanticModel.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false) is
         { Succeeded: true, EndPointIsReachable: false };
 
     private BoundExpression BindSelfExpression(SelfExpressionSyntax syntax)
@@ -310,7 +310,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
             .ReportDiagnostics(matchSyntax, armSyntaxes, scrutinee, arms, scrutineeType, catchAllIndex, _diagnostics);
 
     protected override BlockDeclarationBinder GetBranchBinder(SyntaxNode syntax)
-        => FindEnclosingBlockBinder(SemanticModel.GetBinder(syntax, this)) ?? this;
+        => FindEnclosingBlockBinder(RequiredSemanticModel.GetBinder(syntax, this)) ?? this;
 
     private static BlockBinder? FindEnclosingBlockBinder(Binder? binder)
     {
@@ -339,7 +339,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
     BoundExpression IfExpressionServices.BindBranch(SyntaxNode scope, ExpressionSyntax expression, TypeSymbol? target)
     {
-        var binder = FindEnclosingBlockBinder(SemanticModel.GetBinder(scope, this)) ?? this;
+        var binder = FindEnclosingBlockBinder(RequiredSemanticModel.GetBinder(scope, this)) ?? this;
         var previous = _allowReturnsInBlockExpressionsOnly;
         _allowReturnsInBlockExpressionsOnly = false;
         try

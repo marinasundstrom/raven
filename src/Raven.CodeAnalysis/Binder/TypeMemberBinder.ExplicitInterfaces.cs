@@ -45,7 +45,7 @@ internal partial class TypeMemberBinder
                 if (reference.SyntaxTree is not { } tree)
                     continue;
 
-                var model = SemanticModel.GetDeclaringSemanticModel(source, tree);
+                var model = RequiredSemanticModel.GetDeclaringSemanticModel(source, tree);
                 if (!model.RootBinderCreated)
                     model.EnsureRootBinderCreated();
             }
@@ -57,7 +57,7 @@ internal partial class TypeMemberBinder
 
     private ImmutableArray<Symbol> GetExplicitInterfaceMembers(NamedTypeSymbol interfaceType, string name)
     {
-        SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(interfaceType, name, out var lookupType);
+        RequiredSemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(interfaceType, name, out var lookupType);
         return lookupType.GetMembers(name);
     }
 
@@ -74,7 +74,7 @@ internal partial class TypeMemberBinder
 
             // Compare in the implementation's type parameter context, but retain the interface slot.
             MethodSymbol signature = method.Arity == 0 ? method : new ConstructedMethodSymbol(method, typeArguments);
-            var compilation = SemanticModel.Compilation;
+            var compilation = Compilation;
             if (compilation.HasNativeSelfContract && RuntimeSelfTypes.Contains(compilation, signature))
                 signature = new NativeSelfMethodSymbol(compilation, _containingType, signature);
 
@@ -95,7 +95,7 @@ internal partial class TypeMemberBinder
                 !AccessibilityUtilities.IsAccessible(property, _containingType))
                 continue;
 
-            var compilation = SemanticModel.Compilation;
+            var compilation = Compilation;
             PropertySymbol signature = compilation.HasNativeSelfContract &&
                 (isIndexer || RuntimeSelfTypes.Contains(compilation, property.Type))
                 ? new NativeSelfPropertySymbol(compilation, _containingType, property)

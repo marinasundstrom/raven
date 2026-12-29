@@ -82,21 +82,10 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
     private string? GetCurrentSourceFilePath()
         => SemanticModel?.SyntaxTree?.FilePath;
 
-    public virtual SemanticModel SemanticModel
-    {
-        get
-        {
-            if (ParentBinder is null)
-                return null!;
+    public virtual SemanticModel? SemanticModel => ParentBinder?.SemanticModel;
 
-            if (this is TopLevelBinder topLevelBinder)
-            {
-                return topLevelBinder.SemanticModel;
-            }
-
-            return ParentBinder.SemanticModel;
-        }
-    }
+    internal SemanticModel RequiredSemanticModel =>
+        SemanticModel ?? throw new InvalidOperationException("This binding operation requires a semantic model.");
 
     public NamespaceSymbol? CurrentNamespace => TypeResolutionScopes.CurrentNamespace(this);
 

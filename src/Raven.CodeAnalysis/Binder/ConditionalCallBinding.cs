@@ -15,8 +15,8 @@ internal static class ConditionalCallBinding
         if (expression is not BoundInvocationExpression call)
             return expression;
 
-        var tree = syntax.SyntaxTree ?? host.Scope.SemanticModel.SyntaxTree;
-        if (ConditionalAttributeFacts.IsOmitted(call.Method, tree.Options.PreprocessorSymbolNames))
+        var tree = syntax.SyntaxTree ?? host.Scope.SemanticModel?.SyntaxTree;
+        if (ConditionalAttributeFacts.IsOmitted(call.Method, tree?.Options.PreprocessorSymbolNames ?? []))
         {
             return new BoundInvocationExpression(call.Method, call.Arguments, call.Receiver,
                 call.ExtensionReceiver, call.RequiresReceiverAddress, isConditionallyOmitted: true);

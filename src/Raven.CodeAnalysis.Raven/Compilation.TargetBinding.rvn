@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Targets.*
 
 public open partial class Compilation : BinderRuntime {
@@ -90,6 +91,9 @@ public open partial class Compilation : BinderRuntime {
     internal val SupportsFunctionReturnTypeProjection: bool => _target.RuntimeContract.SupportsFunctionReturnTypeProjection
 
     internal val SupportsIntersectionTypes: bool => _target.RuntimeContract.SupportsIntersectionTypes
+
+    func ResolvePredefinedType(predefinedType: PredefinedTypeSyntax) -> TypeSymbol =>
+        TypeSyntaxLookup.ResolvePredefinedType(self, predefinedType)
 
     val TypeSyntaxLookupServices.SupportsCharKeyword: bool => _target.RuntimeContract.SupportsCharKeyword
 

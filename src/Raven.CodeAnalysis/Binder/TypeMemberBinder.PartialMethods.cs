@@ -53,7 +53,7 @@ internal partial class TypeMemberBinder
 
                 if (!OwnsMethodDeclaration(implementation, part))
                     implementation.AddDeclaration(part.GetLocation(), reference);
-                SemanticModel.RegisterMethodSymbol(part, implementation);
+                RequiredSemanticModel.RegisterMethodSymbol(part, implementation);
             }
 
             implementation.MarkAsPartialDefinition();

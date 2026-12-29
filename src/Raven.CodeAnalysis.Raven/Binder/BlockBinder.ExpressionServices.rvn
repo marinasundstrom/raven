@@ -23,7 +23,7 @@ internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesc
     func FreestandingMacroServices.Remember(syntax: SyntaxNode, bound: BoundNode) => CacheBoundNode(syntax, bound)
 
     protected virtual func GetFreestandingMacroExpansion(syntax: FreestandingMacroExpressionSyntax) -> FreestandingMacroExpansionResult? =>
-        SemanticModel!.GetMacroExpansion(syntax)
+        RequiredSemanticModel.GetMacroExpansion(syntax)
 
     private func BindNullCoalesceExpression(coalesce: NullCoalesceExpressionSyntax) -> BoundExpression =>
         NullCoalesceBinding.Bind(self, BindExpression(coalesce.Left), coalesce.Right)
@@ -32,7 +32,7 @@ internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesc
         BindExpressionWithTargetType(syntax, target)
 
     func NullCoalesceServices.HasUnreachableEndPoint(block: BlockSyntax) -> bool =>
-        SemanticModel!.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false) is
+        RequiredSemanticModel.AnalyzeControlFlowInternal(block, analyzeJumpPoints: false) is
             { Succeeded: true, EndPointIsReachable: false }
 
     private func BindSelfExpression(syntax: SelfExpressionSyntax) -> BoundExpression {

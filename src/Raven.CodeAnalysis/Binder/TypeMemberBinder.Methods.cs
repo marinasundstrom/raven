@@ -233,7 +233,7 @@ internal partial class TypeMemberBinder
             isExtern: isExtern,
             declaredAccessibility: methodAccessibility);
 
-        var methodSymbol = SemanticModel.GetOrCreateMethodSymbolForBinding(
+        var methodSymbol = RequiredSemanticModel.GetOrCreateMethodSymbolForBinding(
             methodDecl, () => FindReusableMethodSignatureSkeleton(metadataName, methodDecl) ?? CreateMethod());
         // A definition can be revisited after merging. Bind its local names and diagnostics
         // independently without replacing the implementation signature used by the body.
@@ -374,7 +374,7 @@ internal partial class TypeMemberBinder
 
         if (explicitInterfaceType is null && isOverride)
         {
-            var candidate = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+            var candidate = FindInheritedMethod(RequiredSemanticModel, _containingType, name, isStatic,
                 signatureArray, methodSymbol.TypeParameters, overrideReturnType: returnType);
 
             if (candidate is not { IsVirtual: true })
@@ -402,7 +402,7 @@ internal partial class TypeMemberBinder
 
         if (explicitInterfaceType is null && !isOverride && !hasOverrideModifier && !isExtensionContainer)
         {
-            var hiddenMember = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+            var hiddenMember = FindInheritedMethod(RequiredSemanticModel, _containingType, name, isStatic,
                 signatureArray, methodSymbol.TypeParameters, overrideReturnType: null);
             ReportMemberHidingIfNeeded(hiddenMember, name, hasNewModifier, location);
         }

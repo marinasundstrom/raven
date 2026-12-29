@@ -24,7 +24,7 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
         }
     }
 
-    public override SemanticModel SemanticModel
+    public override SemanticModel? SemanticModel
     {
         get
         {
@@ -37,7 +37,7 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
                 return assemblySymbol.Compilation.GetSemanticModel(syntaxTree);
             }
 
-            return base.SemanticModel;
+            return null;
         }
     }
 
@@ -216,7 +216,7 @@ internal class MethodBodyBinder(MethodSymbol methodSymbol, Binder parent) : Bloc
         if (!ReferenceEquals(ImplicitReturnRewriter.RewriteIfNeeded(requiredReturnType, unitType, bound), bound))
             return;
 
-        var controlFlow = SemanticModel.AnalyzeControlFlowInternal(
+        var controlFlow = RequiredSemanticModel.AnalyzeControlFlowInternal(
             new ControlFlowRegion(blockSyntax),
             blockSyntax,
             analyzeJumpPoints: false);

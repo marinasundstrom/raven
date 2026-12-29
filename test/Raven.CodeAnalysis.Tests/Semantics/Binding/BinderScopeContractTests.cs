@@ -20,6 +20,21 @@ public sealed class BinderScopeContractTests
         Assert.Same(compilation, nested.Compilation);
         Assert.Same(compilation.GlobalNamespace, compilation.GetNamespaceSymbol(null));
         Assert.Null(nested.SemanticModel);
+        Assert.Throws<InvalidOperationException>(() => nested.RequiredSemanticModel);
+    }
+
+    [Fact]
+    public void ChildScopesInheritTheCompilationUnitSemanticModel()
+    {
+        var tree = SyntaxTree.ParseText("class C {}");
+        var compilation = Compilation.Create("Model", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var owner = new CompilationUnitBinder(compilation.GlobalBinder, model);
+        var child = new ScopeProbeBinder(owner, compilation.GlobalNamespace);
+
+        Assert.Same(model, child.SemanticModel);
+        Assert.Same(model, child.RequiredSemanticModel);
     }
 
     [Fact]

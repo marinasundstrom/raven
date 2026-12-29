@@ -8,7 +8,7 @@ partial class BlockBinder
 {
     public override BoundExpression BindExpression(ExpressionSyntax syntax)
     {
-        SemanticModel.ThrowIfDiagnosticBindingCancellationRequested();
+        SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested();
         using var scope = EnterExecutionScope();
 
         if (syntax is FreestandingMacroExpressionSyntax invocationMacro)

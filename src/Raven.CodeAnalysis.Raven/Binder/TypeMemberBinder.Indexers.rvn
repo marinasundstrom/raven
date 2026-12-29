@@ -208,7 +208,7 @@ internal open partial class TypeMemberBinder {
             isVirtual = overridden is not null
             isSealed = isSealed && isVirtual
         } else if explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier {
-            let hidden = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, "Item", propertyType,
+            let hidden = FindPropertyOverrideCandidate(RequiredSemanticModel, _containingType.BaseType, "Item", propertyType,
                 isStatic, true, signature)
             if hidden is PropertySymbol inheritedProperty && AccessibilityUtilities.IsAccessible(inheritedProperty, _containingType) {
                 ReportMemberHidingIfNeeded(inheritedProperty, "Item", hasNewModifier, location)

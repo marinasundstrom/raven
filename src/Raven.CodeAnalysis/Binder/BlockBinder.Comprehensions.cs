@@ -72,7 +72,7 @@ partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServic
         if (expression is BoundLiteralExpression literal)
             return literal.Value;
         var status = BoundNumericConstantEvaluator.Evaluate(expression,
-            node => IsCheckedContext(SemanticModel.GetSyntax(node), defaultValue: true), out var value);
+            node => IsCheckedContext(RequiredSemanticModel.GetSyntax(node), defaultValue: true), out var value);
         return status == BoundNumericConstantEvaluator.Status.Constant ? value : null;
     }
 

@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Separate optional and required binder semantic models (2026-12-29)
+
+A binder can inherit its compilation before it has a semantic model.
+Both implementations expose that distinction through nullable
+`SemanticModel` and use `RequiredSemanticModel` for operations that need a
+model, including event registration and body analysis. Cache maintenance
+and cancellation checks can run without one. A method body can also find
+its model through the method's source declaration. Raven now forwards
+binder cache updates, duplicate top-level function diagnostics and
+predefined type resolution to the existing services.
+
+On .NET 11 the C# build and a hybrid build using seven IL-verified Raven
+methods passed the same 11 binder contract cases, 499 focused cases and
+7,709 parity cases. The new checks cover missing and inherited models.
+The hybrid replaces the two base accessors, method-body model lookup,
+two cache helpers, predefined type lookup and duplicate reporting.
+It does not replace every caller or establish standalone self-hosting.
+
+All 2,843 Raven inputs parsed. Direct semantic checks of all 330 binder
+files reported no errors, down from 42 before the syntax generator and
+binder changes. The wider 339-file check still reports two existing
+RAV0103 diagnostics in `SemanticModel.Declarations.rvn`. The next ports
+are `DeclareTopLevelFunctionSymbol` and `DeclareMacroSymbol`.
+
 ## Generate closed syntax hierarchies in Raven source (2026-12-29)
 
 Both node generators now write `sealed partial class` and explicit `permits`

@@ -9,7 +9,7 @@ partial class BlockBinder : CheckedBindingServices
 
     TypeSymbol CheckedBindingServices.ErrorType => Compilation.ErrorTypeSymbol;
 
-    SyntaxNode? CheckedBindingServices.SyntaxFor(BoundExpression expression) => SemanticModel.GetSyntax(expression);
+    SyntaxNode? CheckedBindingServices.SyntaxFor(BoundExpression expression) => RequiredSemanticModel.GetSyntax(expression);
 
     TypeSymbol? CheckedBindingServices.Target(CheckedExpressionSyntax syntax) => GetScopedTargetType(syntax);
 

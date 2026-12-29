@@ -18,7 +18,7 @@ internal static class FunctionBodyBinding
 {
     internal static BoundFunctionStatement Bind(BlockBinder scope, FunctionStatementSyntax function)
     {
-        var model = scope.SemanticModel;
+        var model = scope.RequiredSemanticModel;
         if (model.GetBinder(function, scope) is not FunctionBinder binder)
             throw new InvalidOperationException("Expected FunctionBinder");
 

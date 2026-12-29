@@ -18,7 +18,7 @@ internal interface FunctionReturnServices {
 
 internal static class FunctionBodyBinding {
     internal static func Bind(scope: BlockBinder, function: FunctionStatementSyntax) -> BoundFunctionStatement {
-        let model = scope.SemanticModel
+        let model = scope.RequiredSemanticModel
         let binder: FunctionBinder = model.GetBinder(function, scope) else {
             throw InvalidOperationException("Expected FunctionBinder")
         }

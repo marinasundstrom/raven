@@ -29,7 +29,7 @@ internal interface ConstructorServices : InvocationArgumentServices, Constructor
 internal static class ConstructorBinding {
     internal static func Bind(host: ConstructorServices, type: NamedTypeSymbol,
         invocation: InvocationExpressionSyntax, receiverSyntax: SyntaxNode, receiver: BoundExpression?) -> BoundExpression {
-        host.Scope.SemanticModel.AddAvailableImplicitDefaultConstructor(type)
+        host.Scope.RequiredSemanticModel.AddAvailableImplicitDefaultConstructor(type)
         let arguments = invocation.ArgumentList.Arguments
         let candidates = host.Filter(ConstructorCandidateLookup.ForBinding(host, type.Constructors), arguments)
         let bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out let failed, null, null, [])

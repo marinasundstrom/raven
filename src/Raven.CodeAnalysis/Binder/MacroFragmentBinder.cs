@@ -144,7 +144,7 @@ internal sealed class MacroFragmentBinder : BlockBinder
 
     protected override FreestandingMacroExpansionResult? GetFreestandingMacroExpansion(
         FreestandingMacroExpressionSyntax syntax)
-        => SemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax);
+        => RequiredSemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax);
 
     private void CaptureNestedMacroVisibleSymbols(FreestandingMacroExpressionSyntax syntax)
     {

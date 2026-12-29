@@ -19,7 +19,7 @@ internal open partial class BlockBinder : BlockSymbolServices {
         BindSingleVariableDesignation(designation)?.Local
 
     func BlockSymbolServices.LocalType(declaration: BaseTypeDeclarationSyntax) -> Symbol =>
-        SemanticModel!.EnsureLocalTypeDeclarationBound(declaration, self)
+        RequiredSemanticModel.EnsureLocalTypeDeclarationBound(declaration, self)
 
     func BlockSymbolServices.Label(statement: LabeledStatementSyntax) -> LabelSymbol => DeclareLabelSymbol(statement)
 

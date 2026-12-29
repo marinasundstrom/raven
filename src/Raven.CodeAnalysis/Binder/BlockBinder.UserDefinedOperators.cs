@@ -30,7 +30,7 @@ partial class BlockBinder : TruthOperatorServices
     }
 
     LocalSymbol UserDefinedOperatorServices.Temporary(string name, TypeSymbol type, SyntaxNode? syntax) =>
-        CreateTempLocal(name, type, syntax ?? SemanticModel.SyntaxTree.GetRoot());
+        CreateTempLocal(name, type, syntax ?? RequiredSemanticModel.SyntaxTree.GetRoot());
 
     BoundExpression UserDefinedOperatorServices.HasValue(BoundExpression value) => CreateNullableHasValueCondition(value);
 

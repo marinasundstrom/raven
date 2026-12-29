@@ -7,7 +7,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : IfExpressionServices {
     protected override func HasUnreachableEndPoint(block: BlockStatementSyntax) -> bool =>
-        SemanticModel!.AnalyzeControlFlowInternal(ControlFlowRegion(block), block, analyzeJumpPoints: false) is
+        RequiredSemanticModel.AnalyzeControlFlowInternal(ControlFlowRegion(block), block, analyzeJumpPoints: false) is
             { Succeeded: true, EndPointIsReachable: false }
 
     protected override func GetSequenceInputElementType(input: TypeSymbol) -> TypeSymbol? =>
@@ -20,7 +20,7 @@ internal open partial class BlockBinder : IfExpressionServices {
     }
 
     protected override func GetBranchBinder(syntax: SyntaxNode) -> BlockDeclarationBinder =>
-        FindEnclosingBlockBinder(SemanticModel!.GetBinder(syntax, self)) ?? self
+        FindEnclosingBlockBinder(RequiredSemanticModel.GetBinder(syntax, self)) ?? self
 
     private static func FindEnclosingBlockBinder(binder: Binder?) -> BlockBinder? {
         var current = binder
@@ -51,7 +51,7 @@ internal open partial class BlockBinder : IfExpressionServices {
     func IfExpressionServices.RegisterCondition(pattern: BoundPattern) => RegisterConditionLocals(pattern)
 
     func IfExpressionServices.BindBranch(scope: SyntaxNode, expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression {
-        let binder = FindEnclosingBlockBinder(SemanticModel!.GetBinder(scope, self)) ?? self
+        let binder = FindEnclosingBlockBinder(RequiredSemanticModel.GetBinder(scope, self)) ?? self
         let previous = _allowReturnsInBlockExpressionsOnly
         _allowReturnsInBlockExpressionsOnly = false
         try {

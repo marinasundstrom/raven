@@ -17,7 +17,7 @@ internal open partial class TypeMemberBinder {
         let name = if isStatic then ".cctor" else ".ctor"
         let target = FindLifecycleMethod(name, kind) ?? CreateLifecycleMethod(initDecl, name, kind,
             if isStatic then Accessibility.Private else AccessibilityUtilities.DetermineAccessibility(initDecl.Modifiers, GetDefaultMemberAccessibility()))
-        SemanticModel.RegisterMethodSymbol(initDecl, target)
+        RequiredSemanticModel.RegisterMethodSymbol(initDecl, target)
         return MethodBinder(target, self)
     }
 
@@ -123,7 +123,7 @@ internal open partial class TypeMemberBinder {
 
         for reference in symbol.DeclaringSyntaxReferences {
             let declaringSyntax = reference.GetSyntax()
-            if SemanticModel.TryGetMacroReplacementSyntax(declaringSyntax, out let replacement) &&
+            if RequiredSemanticModel.TryGetMacroReplacementSyntax(declaringSyntax, out let replacement) &&
                 ReferenceEquals(replacement, currentDeclaration) {
                 return true
             }

@@ -40,7 +40,7 @@ internal partial class TypeMemberBinder : Binder
         foreach (var reference in symbol.DeclaringSyntaxReferences)
         {
             var declaringSyntax = reference.GetSyntax();
-            if (SemanticModel.TryGetMacroReplacementSyntax(declaringSyntax, out var replacement) &&
+            if (RequiredSemanticModel.TryGetMacroReplacementSyntax(declaringSyntax, out var replacement) &&
                 ReferenceEquals(replacement, currentDeclaration))
             {
                 return true;

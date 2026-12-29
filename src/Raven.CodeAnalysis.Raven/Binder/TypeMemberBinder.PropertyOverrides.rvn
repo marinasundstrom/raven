@@ -7,7 +7,7 @@ internal open partial class TypeMemberBinder {
         isIndexer: bool, signature: (type: TypeSymbol, refKind: RefKind)[], hasGetter: bool, hasSetter: bool,
         location: Location) -> PropertySymbol? {
         let kind = if isIndexer then "indexer" else "property"
-        let candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, name, propertyType,
+        let candidate = FindPropertyOverrideCandidate(RequiredSemanticModel, _containingType.BaseType, name, propertyType,
             isStatic, isIndexer, signature, readOnlyOverride: hasGetter && !hasSetter)
         if candidate is null || hasGetter && candidate is not PropertySymbol { GetMethod: { IsVirtual: true } } {
             DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, name, kind, location)

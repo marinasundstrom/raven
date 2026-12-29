@@ -196,7 +196,7 @@ internal open partial class TypeMemberBinder {
         }
 
         if isPartial {
-            SemanticModel.RegisterEventSymbol(eventDecl, eventSymbol)
+            RequiredSemanticModel.RegisterEventSymbol(eventDecl, eventSymbol)
             if hasBody {
                 eventSymbol.MarkAsPartialImplementation()
             } else {
@@ -343,7 +343,7 @@ internal open partial class TypeMemberBinder {
         let type = StripNullableReference(eventType)
         var current = _containingType.BaseType
         while let parent: NamedTypeSymbol = current {
-            SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(parent, name, out let lookupType)
+            RequiredSemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(parent, name, out let lookupType)
             for member in lookupType.GetMembers(name) {
                 if member is EventSymbol candidate && candidate.IsStatic == isStatic &&
                     AccessibilityUtilities.IsAccessible(candidate, _containingType) &&

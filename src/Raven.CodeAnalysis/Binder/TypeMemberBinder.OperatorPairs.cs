@@ -17,7 +17,7 @@ internal partial class TypeMemberBinder
                     op.ParameterList.Parameters.Count != 1 || op.ParameterList.Parameters[0].TypeAnnotation is not { } annotation)
                     continue;
 
-                var scope = owner == declaration.Parent ? binder : SemanticModel.GetOperatorSignatureBinder(owner);
+                var scope = owner == declaration.Parent ? binder : RequiredSemanticModel.GetOperatorSignatureBinder(owner);
                 if (SymbolEqualityComparer.Default.Equals(ResolveTypeSyntaxForSignature(scope, annotation.Type, RefKind.None), operand))
                     return true;
             }
@@ -55,7 +55,7 @@ internal partial class TypeMemberBinder
                 if (syntax.Count != parameters.Length || candidate.Modifiers.Any(static m => m.Kind == SyntaxKind.StaticKeyword) != isStatic)
                     continue;
 
-                var scope = owner == declaration.Parent ? binder : SemanticModel.GetOperatorSignatureBinder(owner);
+                var scope = owner == declaration.Parent ? binder : RequiredSemanticModel.GetOperatorSignatureBinder(owner);
                 var result = candidate is OperatorDeclarationSyntax op
                     ? op.ReturnType : ((ConversionOperatorDeclarationSyntax)candidate).ReturnType;
                 var type = result is null ? BindingRuntime.GetSpecialType(SpecialType.System_Unit)

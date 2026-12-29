@@ -66,7 +66,7 @@ internal partial class TypeMemberBinder
         }
 
         symbol.SetParameters(parameters.MoveToImmutable());
-        SemanticModel.RegisterMethodSymbol(ctorDecl, symbol);
+        RequiredSemanticModel.RegisterMethodSymbol(ctorDecl, symbol);
         // Resolve instance initializers after all members, including forward declarations, are registered.
         if (ctorDecl.Initializer is { } initializer)
         {

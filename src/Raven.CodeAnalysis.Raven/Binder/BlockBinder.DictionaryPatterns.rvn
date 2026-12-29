@@ -39,7 +39,7 @@ internal open partial class BlockBinder : DictionaryPatternServices {
     }
 
     func DictionaryPatternServices.IsChecked(expression: BoundExpression) -> bool =>
-        IsCheckedContext(SemanticModel!.GetSyntax(expression), defaultValue: true)
+        IsCheckedContext(RequiredSemanticModel.GetSyntax(expression), defaultValue: true)
 
     func DictionaryPatternServices.BindValue(syntax: PatternSyntax,
         type: TypeSymbol, keyword: SyntaxKind?) -> BoundPattern =>

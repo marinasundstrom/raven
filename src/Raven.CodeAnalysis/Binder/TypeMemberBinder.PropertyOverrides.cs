@@ -8,7 +8,7 @@ internal partial class TypeMemberBinder
         bool isIndexer, (TypeSymbol type, RefKind refKind)[] signature, bool hasGetter, bool hasSetter, Location location)
     {
         var kind = isIndexer ? "indexer" : "property";
-        var candidate = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, name, propertyType,
+        var candidate = FindPropertyOverrideCandidate(RequiredSemanticModel, _containingType.BaseType, name, propertyType,
             isStatic, isIndexer, signature, readOnlyOverride: hasGetter && !hasSetter);
         if (candidate is null || hasGetter && candidate.GetMethod is not { IsVirtual: true })
             _diagnostics.ReportOverrideMemberNotFound(name, kind, location);

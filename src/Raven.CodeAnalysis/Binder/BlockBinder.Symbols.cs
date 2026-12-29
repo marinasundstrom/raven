@@ -20,7 +20,7 @@ partial class BlockBinder : BlockSymbolServices
         => BindSingleVariableDesignation(designation)?.Local;
 
     Symbol BlockSymbolServices.LocalType(BaseTypeDeclarationSyntax declaration)
-        => SemanticModel.EnsureLocalTypeDeclarationBound(declaration, this);
+        => RequiredSemanticModel.EnsureLocalTypeDeclarationBound(declaration, this);
 
     LabelSymbol BlockSymbolServices.Label(LabeledStatementSyntax statement) => DeclareLabelSymbol(statement);
 

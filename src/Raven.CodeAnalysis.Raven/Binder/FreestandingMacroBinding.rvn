@@ -36,7 +36,7 @@ internal static class FreestandingMacroBinding {
             return scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound)
         }
 
-        scope.SemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement)
+        scope.RequiredSemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement)
         let promised: TypeSymbol? = if let runtimeType: Type = expansion?.ExpressionResultType {
             MacroExpressionTypeFacts.ResolveConstraint(scope.Compilation, runtimeType)
         } else {
@@ -61,7 +61,7 @@ internal static class FreestandingMacroBinding {
             return BoundExpressionStatement(scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound))
         }
 
-        scope.SemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement)
+        scope.RequiredSemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement)
         let bound = scope.BindStatement(replacement)
         host.Remember(replacement, bound)
         return bound

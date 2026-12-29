@@ -23,6 +23,14 @@ internal abstract partial class Binder {
         SemanticModel?.RemoveCachedBoundNode(node)
     }
 
+    protected func RemoveCachedBinder(node: SyntaxNode) {
+        SemanticModel?.RemoveCachedBinder(node)
+    }
+
+    protected func CacheBinder(node: SyntaxNode) {
+        SemanticModel?.CacheBinderForNode(node, self)
+    }
+
     protected func ErrorExpression(type: TypeSymbol? = null, symbol: Symbol? = null,
         reason: BoundExpressionReason = BoundExpressionReason.None,
         candidates: ImmutableArray<Symbol> = default(ImmutableArray<Symbol>)) -> BoundErrorExpression =>

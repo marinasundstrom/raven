@@ -8,7 +8,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder {
     protected override func GetAvailableInitializerInfo(initializer: ExpressionSyntax) -> TypeInfo? =>
-        if SemanticModel!.TryGetAvailableTypeInfo(initializer, out let info) then info else null
+        if RequiredSemanticModel.TryGetAvailableTypeInfo(initializer, out let info) then info else null
 
     protected override func ValidateLocalType(type: TypeSymbol, location: Location) -> TypeSymbol =>
         EnsureTypeValidForStorageLocation(EnsureTypeAccessible(type, location), location)
@@ -18,7 +18,7 @@ internal open partial class BlockBinder {
     }
 
     protected override func DeclareLocalType(statement: TypeDeclarationStatementSyntax) {
-        SemanticModel!.EnsureLocalTypeDeclarationBound(statement.Declaration, self)
+        RequiredSemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, self)
     }
 
     override func LookupSymbol(name: string) -> Symbol? => BlockLookup.Preferred(LookupSymbols(name))

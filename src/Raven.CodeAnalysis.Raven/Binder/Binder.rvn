@@ -30,6 +30,9 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, U
 
     virtual val SemanticModel: SemanticModel? => ParentBinder?.SemanticModel
 
+    internal val RequiredSemanticModel: SemanticModel =>
+        SemanticModel ?? throw System.InvalidOperationException("This binding operation requires a semantic model.")
+
     protected virtual val IsInUnsafeContext: bool => ParentBinder?.IsInUnsafeContext ?? false
 
     protected val IsUnsafeEnabled: bool => BindingRuntime.Options.AllowUnsafe || IsInUnsafeContext

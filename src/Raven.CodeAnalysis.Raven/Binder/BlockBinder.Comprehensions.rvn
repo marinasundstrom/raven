@@ -84,7 +84,7 @@ internal open partial class BlockBinder : DictionaryExpressionServices, Collecti
             return literal.Value
         }
         let status = BoundNumericConstantEvaluator.Evaluate(expression,
-            func(node) => IsCheckedContext(SemanticModel!.GetSyntax(node), defaultValue: true), out let value)
+            func(node) => IsCheckedContext(RequiredSemanticModel.GetSyntax(node), defaultValue: true), out let value)
         return if status == BoundNumericConstantEvaluator.Status.Constant then value else null
     }
 

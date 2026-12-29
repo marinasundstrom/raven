@@ -23,7 +23,7 @@ internal partial class TypeMemberBinder
         var name = isStatic ? ".cctor" : ".ctor";
         var target = FindLifecycleMethod(name, kind) ?? CreateLifecycleMethod(initDecl, name, kind,
             isStatic ? Accessibility.Private : AccessibilityUtilities.DetermineAccessibility(initDecl.Modifiers, GetDefaultMemberAccessibility()));
-        SemanticModel.RegisterMethodSymbol(initDecl, target);
+        RequiredSemanticModel.RegisterMethodSymbol(initDecl, target);
         return new MethodBinder(target, this);
     }
 

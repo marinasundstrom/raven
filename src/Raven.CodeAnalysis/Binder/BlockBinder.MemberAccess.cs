@@ -75,7 +75,7 @@ partial class BlockBinder : MemberAccessServices
 
     protected override bool HasUnreachableEndPoint(BlockStatementSyntax block)
     {
-        var flow = SemanticModel.AnalyzeControlFlowInternal(
+        var flow = RequiredSemanticModel.AnalyzeControlFlowInternal(
             new ControlFlowRegion(block),
             block,
             analyzeJumpPoints: false);

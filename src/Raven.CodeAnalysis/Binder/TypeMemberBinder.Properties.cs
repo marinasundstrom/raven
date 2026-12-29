@@ -270,11 +270,11 @@ internal partial class TypeMemberBinder : Binder
                 isPartialDefinitionSyntax, isPartialImplementationSyntax);
             if (sourcePropertySymbol is not null)
             {
-                SemanticModel.RegisterPropertySymbol(propertyDecl, sourcePropertySymbol);
+                RequiredSemanticModel.RegisterPropertySymbol(propertyDecl, sourcePropertySymbol);
             }
             else
             {
-                sourcePropertySymbol = SemanticModel.GetOrCreatePropertySymbolForBinding(
+                sourcePropertySymbol = RequiredSemanticModel.GetOrCreatePropertySymbolForBinding(
                     propertyDecl,
                     () => new SourcePropertySymbol(
                         propertyName,
@@ -385,7 +385,7 @@ internal partial class TypeMemberBinder : Binder
         else if (explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier)
         {
             var hidden = FindPropertyOverrideCandidate(
-                SemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
+                RequiredSemanticModel, _containingType.BaseType, propertyName, propertyType, isStatic, isIndexer: false,
                 parameters: []);
             if (hidden is not null && AccessibilityUtilities.IsAccessible(hidden, _containingType))
                 ReportMemberHidingIfNeeded(hidden, propertyName, hasNewModifier, location);

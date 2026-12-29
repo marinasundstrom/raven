@@ -24,7 +24,7 @@ internal static class ConstructorBinding
     internal static BoundExpression Bind(ConstructorServices host, NamedTypeSymbol type,
         InvocationExpressionSyntax invocation, SyntaxNode receiverSyntax, BoundExpression? receiver)
     {
-        host.Scope.SemanticModel.AddAvailableImplicitDefaultConstructor(type);
+        host.Scope.RequiredSemanticModel.AddAvailableImplicitDefaultConstructor(type);
         var arguments = invocation.ArgumentList.Arguments;
         var candidates = host.Filter(ConstructorCandidateLookup.ForBinding(host, type.Constructors), arguments);
         var bound = InvocationArgumentBinding.Bind(host, candidates, arguments, out var failed, null, null, []);

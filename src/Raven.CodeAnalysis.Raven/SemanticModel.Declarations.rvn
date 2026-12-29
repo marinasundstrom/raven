@@ -12,6 +12,9 @@ public open partial class SemanticModel {
         "RAV7003", "Top-level members are disabled", "", "",
         "Top-level members are disabled by compilation options", "compiler", DiagnosticSeverity.Error, true)
 
+    internal func ReportTopLevelFunctionAlreadyDefined(name: string, location: Location) =>
+        DiagnosticBagExtensions.ReportFunctionAlreadyDefined(_declarationDiagnostics, name, location)
+
     private readonly field _bindingSetupGate: object = object()
 
     private field _declarationsComplete: bool

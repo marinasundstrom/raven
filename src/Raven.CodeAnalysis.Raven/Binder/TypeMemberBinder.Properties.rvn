@@ -195,10 +195,10 @@ internal open partial class TypeMemberBinder {
                 name: propertyName, declaredType: propertyType)
         } else if let existing: SourcePropertySymbol = TryGetExistingEffectivePropertySymbol(
             propertyName, isStatic, propertyDecl, propertyType, metadataName, isDefinition, isImplementation) {
-            SemanticModel.RegisterPropertySymbol(propertyDecl, existing)
+            RequiredSemanticModel.RegisterPropertySymbol(propertyDecl, existing)
             existing
         } else {
-            SemanticModel.GetOrCreatePropertySymbolForBinding(propertyDecl,
+            RequiredSemanticModel.GetOrCreatePropertySymbolForBinding(propertyDecl,
                 func() => SourcePropertySymbol(propertyName, propertyType, _containingType, _containingType,
                     sourceNamespace, [propertyDecl.GetLocation()], [propertyDecl.GetReference()],
                     isStatic: isStatic, metadataName: metadataName, declaredAccessibility: propertyAccessibility))
@@ -266,7 +266,7 @@ internal open partial class TypeMemberBinder {
             isVirtual = overridden is not null
             isSealed = isSealed && isVirtual
         } else if explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier {
-            let hidden = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, propertyName, propertyType,
+            let hidden = FindPropertyOverrideCandidate(RequiredSemanticModel, _containingType.BaseType, propertyName, propertyType,
                 isStatic, false, [])
             if hidden is PropertySymbol inheritedProperty && AccessibilityUtilities.IsAccessible(inheritedProperty, _containingType) {
                 ReportMemberHidingIfNeeded(inheritedProperty, propertyName, hasNewModifier, location)

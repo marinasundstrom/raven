@@ -28,7 +28,7 @@ internal open partial class BlockBinder : TruthOperatorServices {
     }
 
     func UserDefinedOperatorServices.Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol =>
-        CreateTempLocal(name, type, syntax ?? SemanticModel!.SyntaxTree.GetRoot())
+        CreateTempLocal(name, type, syntax ?? RequiredSemanticModel.SyntaxTree.GetRoot())
 
     func UserDefinedOperatorServices.HasValue(value: BoundExpression) -> BoundExpression => CreateNullableHasValueCondition(value)
 

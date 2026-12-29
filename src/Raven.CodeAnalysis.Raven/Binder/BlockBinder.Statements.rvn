@@ -10,17 +10,17 @@ internal open partial class BlockBinder {
     protected override val HasLockMethods: bool => Compilation.GetLockMethods() is not null
 
     protected override func ResolveLocalFunction(function: FunctionStatementSyntax) -> MethodSymbol? =>
-        if let binder: FunctionBinder = SemanticModel!.GetBinder(function, self) {
+        if let binder: FunctionBinder = RequiredSemanticModel.GetBinder(function, self) {
             binder.GetMethodSymbol()
         } else {
             null
         }
 
     protected override func ResolveLocalType(statement: TypeDeclarationStatementSyntax) -> SourceNamedTypeSymbol =>
-        SemanticModel!.EnsureLocalTypeDeclarationBound(statement.Declaration, self)
+        RequiredSemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, self)
 
     protected override func ReportUnreachableStatements(block: SyntaxNode) {
-        let model = SemanticModel!
+        let model = RequiredSemanticModel
         if !model.IsCollectingBindingDiagnosticsForCurrentFlow {
             return
         }

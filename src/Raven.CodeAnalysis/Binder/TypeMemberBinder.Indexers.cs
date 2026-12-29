@@ -238,7 +238,7 @@ internal partial class TypeMemberBinder
         }
         else if (explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier)
         {
-            var hidden = FindPropertyOverrideCandidate(SemanticModel, _containingType.BaseType, "Item", propertyType,
+            var hidden = FindPropertyOverrideCandidate(RequiredSemanticModel, _containingType.BaseType, "Item", propertyType,
                 isStatic, true, signature);
             if (hidden is not null && AccessibilityUtilities.IsAccessible(hidden, _containingType))
                 ReportMemberHidingIfNeeded(hidden, "Item", hasNewModifier, location);

@@ -38,7 +38,7 @@ internal static class FreestandingMacroBinding
         if (expansion?.Expression is not { } replacement)
             return scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound);
 
-        scope.SemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement);
+        scope.RequiredSemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement);
         var promised = expansion.ExpressionResultType is { } runtimeType
             ? MacroExpressionTypeFacts.ResolveConstraint(scope.Compilation, runtimeType)
             : null;
@@ -62,7 +62,7 @@ internal static class FreestandingMacroBinding
         if (host.Expand(syntax)?.Statement is not { } replacement)
             return new BoundExpressionStatement(scope.Compilation.BoundNodeFactory.ErrorExpression(reason: BoundExpressionReason.NotFound));
 
-        scope.SemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement);
+        scope.RequiredSemanticModel.RegisterMacroReplacementSyntaxTree(syntax, replacement);
         var bound = scope.BindStatement(replacement);
         host.Remember(replacement, bound);
         return bound;

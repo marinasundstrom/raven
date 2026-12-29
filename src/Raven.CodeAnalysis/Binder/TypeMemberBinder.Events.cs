@@ -247,7 +247,7 @@ internal partial class TypeMemberBinder
 
         if (isPartial)
         {
-            SemanticModel.RegisterEventSymbol(eventDecl, eventSymbol);
+            RequiredSemanticModel.RegisterEventSymbol(eventDecl, eventSymbol);
             if (hasBody)
                 eventSymbol.MarkAsPartialImplementation();
             else
@@ -400,7 +400,7 @@ internal partial class TypeMemberBinder
         var type = StripNullableReference(eventType);
         for (var baseType = _containingType.BaseType; baseType is not null; baseType = baseType.BaseType)
         {
-            SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(baseType, name, out var lookupType);
+            RequiredSemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(baseType, name, out var lookupType);
             foreach (var member in lookupType.GetMembers(name))
             {
                 if (member is EventSymbol candidate && candidate.IsStatic == isStatic &&

@@ -11,20 +11,20 @@ partial class BlockBinder
     protected override bool HasLockMethods => Compilation.GetLockMethods() is not null;
 
     protected override MethodSymbol? ResolveLocalFunction(FunctionStatementSyntax function)
-        => (SemanticModel.GetBinder(function, this) as FunctionBinder)?.GetMethodSymbol();
+        => (RequiredSemanticModel.GetBinder(function, this) as FunctionBinder)?.GetMethodSymbol();
 
     protected override SourceNamedTypeSymbol ResolveLocalType(TypeDeclarationStatementSyntax statement)
-        => SemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
+        => RequiredSemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
 
     protected override void ReportUnreachableStatements(SyntaxNode block)
     {
-        if (!SemanticModel.IsCollectingBindingDiagnosticsForCurrentFlow)
+        if (!RequiredSemanticModel.IsCollectingBindingDiagnosticsForCurrentFlow)
             return;
 
         var controlFlow = block switch
         {
-            BlockStatementSyntax statementBlock => SemanticModel.AnalyzeControlFlowInternal(new ControlFlowRegion(statementBlock), statementBlock, analyzeJumpPoints: false),
-            BlockSyntax expressionBlock when expressionBlock.Statements.Count > 0 => SemanticModel.AnalyzeControlFlowInternal(expressionBlock, analyzeJumpPoints: false),
+            BlockStatementSyntax statementBlock => RequiredSemanticModel.AnalyzeControlFlowInternal(new ControlFlowRegion(statementBlock), statementBlock, analyzeJumpPoints: false),
+            BlockSyntax expressionBlock when expressionBlock.Statements.Count > 0 => RequiredSemanticModel.AnalyzeControlFlowInternal(expressionBlock, analyzeJumpPoints: false),
             _ => null
         };
 

@@ -19,7 +19,7 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
         return base.Compilation
     }
 
-    override val SemanticModel: SemanticModel => {
+    override val SemanticModel: SemanticModel? => {
         if let model: SemanticModel = ParentBinder?.SemanticModel {
             return model
         }
@@ -27,7 +27,7 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
             _methodSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is SyntaxTree tree {
             return assembly.Compilation.GetSemanticModel(tree)
         }
-        return base.SemanticModel
+        return null
     }
 
     override func BindBlockStatement(block: BlockStatementSyntax) -> BoundBlockStatement {
@@ -168,7 +168,7 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
         if !object.ReferenceEquals(ImplicitReturnRewriter.RewriteIfNeeded(required, Compilation.UnitTypeSymbol, bound), bound) {
             return
         }
-        let flow = SemanticModel.AnalyzeControlFlowInternal(ControlFlowRegion(block), block, analyzeJumpPoints: false)
+        let flow = RequiredSemanticModel.AnalyzeControlFlowInternal(ControlFlowRegion(block), block, analyzeJumpPoints: false)
         if flow.Succeeded && flow.EndPointIsReachable {
             DiagnosticBagExtensions.ReportNotAllCodePathsReturnAValue(_diagnostics, GetMissingReturnDiagnosticLocation(block))
         }
@@ -210,8 +210,10 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
     }
 
     func OutParameterFlow.IsExhaustive(statement: BoundMatchStatement) -> bool {
-        let model = SemanticModel
-        let syntax: MatchStatementSyntax = model?.GetSyntax(statement) else {
+        let model: SemanticModel = SemanticModel else {
+            return false
+        }
+        let syntax: MatchStatementSyntax = model.GetSyntax(statement) else {
             return false
         }
         let evaluator = MatchExhaustivenessEvaluator(Compilation, model.TryGetCachedBoundNode)
@@ -219,8 +221,10 @@ internal open class MethodBodyBinder(methodSymbol: MethodSymbol, parent: Binder)
     }
 
     func OutParameterFlow.CanCompleteNormally(statement: BoundStatement) -> bool {
-        let model = SemanticModel
-        let syntax: StatementSyntax = model?.GetSyntax(statement) else {
+        let model: SemanticModel = SemanticModel else {
+            return true
+        }
+        let syntax: StatementSyntax = model.GetSyntax(statement) else {
             return true
         }
         let flow = model.AnalyzeControlFlowInternal(ControlFlowRegion(syntax), syntax, analyzeJumpPoints: false)

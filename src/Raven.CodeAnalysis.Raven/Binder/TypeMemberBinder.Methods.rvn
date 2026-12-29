@@ -183,7 +183,7 @@ internal open partial class TypeMemberBinder {
                 isAsync: isAsync, isVirtual: isVirtual, isOverride: isOverride, isSealed: isSealed, isAbstract: isAbstract,
                 isExtern: isExtern, declaredAccessibility: methodAccessibility)
 
-        var methodSymbol = SemanticModel.GetOrCreateMethodSymbolForBinding(methodDecl,
+        var methodSymbol = RequiredSemanticModel.GetOrCreateMethodSymbolForBinding(methodDecl,
             func() => FindReusableMethodSignatureSkeleton(metadataName, methodDecl) ?? CreateMethod())
         // A definition can be revisited after merging. Keep the implementation signature intact.
         if isPartial && !hasImplementationBody && methodSymbol.HasPartialImplementation {
@@ -293,7 +293,7 @@ internal open partial class TypeMemberBinder {
         }
 
         if explicitInterfaceType is null && isOverride {
-            let candidate = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+            let candidate = FindInheritedMethod(RequiredSemanticModel, _containingType, name, isStatic,
                 signatureArray, methodSymbol.TypeParameters, overrideReturnType: returnType)
             if candidate is not MethodSymbol { IsVirtual: true } {
                 DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, methodSymbol.ToDisplayString(), "method", location)
@@ -313,7 +313,7 @@ internal open partial class TypeMemberBinder {
 
         methodSymbol.UpdateModifiers(isVirtual, isOverride, isSealed, isAbstract)
         if explicitInterfaceType is null && !isOverride && !hasOverrideModifier && !isExtensionContainer {
-            let hiddenMember = FindInheritedMethod(SemanticModel, _containingType, name, isStatic,
+            let hiddenMember = FindInheritedMethod(RequiredSemanticModel, _containingType, name, isStatic,
                 signatureArray, methodSymbol.TypeParameters, overrideReturnType: null)
             ReportMemberHidingIfNeeded(hiddenMember, name, hasNewModifier, location)
         }

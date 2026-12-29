@@ -123,7 +123,7 @@ internal class MacroFragmentBinder : BlockBinder {
         CaptureNestedMacroVisibleSymbols(syntax)
 
     protected override func GetFreestandingMacroExpansion(syntax: FreestandingMacroExpressionSyntax) -> FreestandingMacroExpansionResult? =>
-        SemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax)
+        RequiredSemanticModel.GetFreestandingMacroExpansionForFragmentTooling(syntax)
 
     private func CaptureNestedMacroVisibleSymbols(syntax: FreestandingMacroExpressionSyntax) {
         let builder = ImmutableArray.CreateBuilder<MacroFragmentVisibleSymbol>()

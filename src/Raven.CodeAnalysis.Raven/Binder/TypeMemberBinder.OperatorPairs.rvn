@@ -21,7 +21,7 @@ internal open partial class TypeMemberBinder {
                     continue
                 }
 
-                let scope: Binder = if owner == declaration.Parent then binder else SemanticModel.GetOperatorSignatureBinder(owner)
+                let scope: Binder = if owner == declaration.Parent then binder else RequiredSemanticModel.GetOperatorSignatureBinder(owner)
                 if SymbolEqualityComparer.Default.Equals(ResolveTypeSyntaxForSignature(scope, annotation.Type, RefKind.None), operand) {
                     return true
                 }
@@ -56,7 +56,7 @@ internal open partial class TypeMemberBinder {
                     continue
                 }
 
-                let scope: Binder = if owner == declaration.Parent then binder else SemanticModel.GetOperatorSignatureBinder(owner)
+                let scope: Binder = if owner == declaration.Parent then binder else RequiredSemanticModel.GetOperatorSignatureBinder(owner)
                 let result = if let op: OperatorDeclarationSyntax = candidate {
                     op.ReturnType
                 } else {

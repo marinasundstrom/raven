@@ -41,7 +41,7 @@ internal open partial class TypeMemberBinder {
                     continue
                 }
 
-                let model = SemanticModel.GetDeclaringSemanticModel(declared, tree)
+                let model = RequiredSemanticModel.GetDeclaringSemanticModel(declared, tree)
                 if !model.RootBinderCreated {
                     model.EnsureRootBinderCreated()
                 }
@@ -54,7 +54,7 @@ internal open partial class TypeMemberBinder {
     }
 
     private func GetExplicitInterfaceMembers(interfaceType: NamedTypeSymbol, name: string) -> ImmutableArray<Symbol> {
-        SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(interfaceType, name, out let lookupType)
+        RequiredSemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(interfaceType, name, out let lookupType)
         return lookupType.GetMembers(name)
     }
 
@@ -72,7 +72,7 @@ internal open partial class TypeMemberBinder {
 
             // Compare in the implementation's type parameter context, but retain the interface slot.
             let constructed: MethodSymbol = if method.Arity == 0 then method else ConstructedMethodSymbol(method, typeArguments)
-            let compilation = SemanticModel.Compilation
+            let compilation = Compilation
             let signature: MethodSymbol = if compilation.HasNativeSelfContract && RuntimeSelfTypes.Contains(compilation, constructed) {
                 NativeSelfMethodSymbol(compilation, _containingType, constructed)
             } else {
@@ -97,7 +97,7 @@ internal open partial class TypeMemberBinder {
                 continue
             }
 
-            let compilation = SemanticModel.Compilation
+            let compilation = Compilation
             let signature: PropertySymbol = if compilation.HasNativeSelfContract &&
                 (isIndexer || RuntimeSelfTypes.Contains(compilation, property.Type)) {
                 NativeSelfPropertySymbol(compilation, _containingType, property)

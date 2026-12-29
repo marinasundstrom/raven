@@ -32,7 +32,7 @@ partial class BlockBinder : DictionaryPatternServices
     }
 
     bool DictionaryPatternServices.IsChecked(BoundExpression expression)
-        => IsCheckedContext(SemanticModel.GetSyntax(expression), defaultValue: true);
+        => IsCheckedContext(RequiredSemanticModel.GetSyntax(expression), defaultValue: true);
 
     BoundPattern DictionaryPatternServices.BindValue(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword)
         => keyword is { } binding
