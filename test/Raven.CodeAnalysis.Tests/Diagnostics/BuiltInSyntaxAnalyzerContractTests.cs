@@ -24,7 +24,28 @@ public sealed class BuiltInSyntaxAnalyzerContractTests
         Check(new PreferIsNullOverEqualityAnalyzer(), "func Run(x: int?) { if " + comparison + " { } }",
             "RAV9015", reports ? comparison : null);
 
-    private static void Check(DiagnosticAnalyzer analyzer, string source, string id, string? expected)
+    [Theory]
+    [InlineData("System.Action", "System.Action")]
+    [InlineData("System.Action?", null)]
+    [InlineData("Missing", null)]
+    public void EventDelegate(string type, string? expected) =>
+        Check(new EventDelegateMustBeNullableAnalyzer(), "class C {\n    event Clicked: " + type + ";\n}",
+            "RAV9003", expected, "Clicked", "() -> ()", "() -> ()?");
+
+    [Fact]
+    public void EventTypeExtensionsAreCallableFromCSharp()
+    {
+        var compilation = Compilation.Create("EventTypes", [],
+            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var action = compilation.GetTypeByMetadataName("System.Action")!;
+        Assert.True(action.ContainsDelegateType());
+        Assert.False(action.IsEffectivelyNullable());
+        Assert.False(compilation.GetSpecialType(SpecialType.System_Int32).ContainsDelegateType());
+    }
+
+    private static void Check(DiagnosticAnalyzer analyzer, string source, string id, string? expected,
+        params object?[] arguments)
     {
         var tree = SyntaxTree.ParseText(source);
         var compilation = Compilation.Create("SyntaxAnalyzer", [tree],
@@ -40,6 +61,7 @@ public sealed class BuiltInSyntaxAnalyzerContractTests
 
         var diagnostic = Assert.Single(result.Diagnostics);
         Assert.Equal(id, diagnostic.Id);
+        Assert.Equal(arguments, diagnostic.GetMessageArgs());
         Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
         Assert.True(diagnostic.Descriptor.IsEnabledByDefault);
         Assert.Same(tree, diagnostic.Location.SourceTree);

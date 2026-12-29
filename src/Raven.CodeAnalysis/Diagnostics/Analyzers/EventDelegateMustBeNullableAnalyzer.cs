@@ -1,7 +1,3 @@
-using System;
-using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -27,7 +23,6 @@ public sealed class EventDelegateMustBeNullableAnalyzer : DiagnosticAnalyzer
         if (context.Node is not EventDeclarationSyntax ev)
             return;
 
-        // No type annotation => nothing actionable to suggest.
         if (ev.Type is not TypeAnnotationClauseSyntax annotation)
             return;
 
@@ -35,34 +30,16 @@ public sealed class EventDelegateMustBeNullableAnalyzer : DiagnosticAnalyzer
             return;
 
         var type = symbol.Type;
-
-        // Only applies to delegate(-ish) event types.
-        if (!type.ContainsDelegateType())
+        if (!type.ContainsDelegateType() || type.IsEffectivelyNullable())
             return;
 
-        // Already nullable (or union where all alternatives are nullable) => OK.
-        if (type.IsEffectivelyNullable())
-            return;
-
-        Report(context.ReportDiagnostic, symbol, annotation.Type, type);
-    }
-
-    private static void Report(
-        Action<Diagnostic> reportDiagnostic,
-        EventSymbol symbol,
-        SyntaxNode typeNode,
-        TypeSymbol type)
-    {
-        var typeDisplay = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        var nullableSuggestion = typeDisplay + "?";
-        var location = typeNode.GetLocation();
-
-        reportDiagnostic(Diagnostic.Create(
+        var display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+        context.ReportDiagnostic(Diagnostic.Create(
             Descriptor,
-            location,
+            annotation.Type.GetLocation(),
             symbol.Name,
-            typeDisplay,
-            nullableSuggestion));
+            display,
+            display + "?"));
     }
 }
 

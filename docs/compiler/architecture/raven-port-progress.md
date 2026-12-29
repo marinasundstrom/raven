@@ -17,6 +17,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port event delegate nullability analysis (2026-12-29)
+
+Ported RAV9003 and the existing public event type helpers. Both versions
+report through the analysis context directly, avoiding a delegate bound to
+a copy of the value-type context. Shared C# tests cover the diagnostic span
+and arguments for System.Action, silence for nullable and unresolved types,
+and extension method access from C#.
+
+On .NET 11 all 7,771 shared cases matched and the Raven run passed another
+64 cases. The two existing C# event analyzer verifier tests matched baseline.
+The Raven-built compiler emitted the analyzer files together against the
+previous whole library and ILVerify passed for this component. Whole-library
+self-build validation of these analyzers remains pending.
+
 ## Port the throw and null-comparison analyzers (2026-12-29)
 
 Nine shared cases check RAV9013 and RAV9015 spans, severity, default
