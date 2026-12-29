@@ -48,6 +48,31 @@ public sealed class UnionImportFactsContractTests
         Assert.Equal(payload, UnionFieldUtilities.IsPayloadFieldName(name));
     }
 
+    [Theory]
+    [InlineData("Some_Value", "<SomeValuePayload>")]
+    [InlineData("SomeValue", "<Some_ValuePayload>")]
+    [InlineData("SomeValue", "_SomeValue_Payload")]
+    public void PayloadLookupPrefersExactSpellingOverNormalizedNames(string name, string otherName)
+    {
+        var union = MetadataSymbolFixture.Named("Fixture", "Choice");
+        var caseType = MetadataSymbolFixture.Make<UnionCaseTypeSymbol>(SymbolKind.Type, name);
+        var other = MetadataSymbolFixture.Make<FieldSymbol>(SymbolKind.Field, otherName);
+        var exact = MetadataSymbolFixture.Make<FieldSymbol>(SymbolKind.Field, UnionFieldUtilities.GetPayloadFieldName(name));
+        MetadataSymbolFixture.Set(union, "GetMembers", ImmutableArray.Create<Symbol>(other, exact));
+        Assert.Same(exact, UnionFieldUtilities.TryGetPayloadField(union, caseType));
+    }
+
+    [Fact]
+    public void LegacyPayloadWithSeparatorsBeatsUnrelatedFallback()
+    {
+        var union = MetadataSymbolFixture.Named("Fixture", "Choice");
+        var caseType = MetadataSymbolFixture.Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Some_Value");
+        var other = MetadataSymbolFixture.Make<FieldSymbol>(SymbolKind.Field, "<OtherPayload>");
+        var legacy = MetadataSymbolFixture.Make<FieldSymbol>(SymbolKind.Field, "_Some_Value_Pay_load");
+        MetadataSymbolFixture.Set(union, "GetMembers", ImmutableArray.Create<Symbol>(other, legacy));
+        Assert.Same(legacy, UnionFieldUtilities.TryGetPayloadField(union, caseType));
+    }
+
     [Fact]
     public void PayloadLookupPrefersCaseSpecificFieldThenFallsBack()
     {

@@ -8791,6 +8791,15 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### Union payload field lookup
+
+When resolving a union case, prefer its exact generated field name, including
+underscores in the case name. If that field is absent, use the first ordinal
+match ignoring legacy separators (`<`, `>`, `_`), then the first payload
+field. This preserves the shared-storage fallback. No layout or metadata
+format changes. Lookup scans the members once without allocating a normalized
+string or a name-sized stack buffer for each field.
+
 ### User-defined conversions between annotated references
 
 The shared conversion classifier preserves the selected operator and its

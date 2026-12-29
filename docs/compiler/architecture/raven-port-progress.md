@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Distinguish union payloads before legacy fallback (2026-12-29)
+
+Inspection of a variable-size stack allocation in UnionFieldUtilities
+exposed a collision between Some_Value and SomeValue. Both implementations
+now scan once, checking exact spellings before legacy and shared storage.
+Four new shared cases failed before the fix. On .NET 11 the seed and Raven
+helper hybrid each passed 33 contract tests, 131 adjacent tests and the
+same 7,724 parity cases. The Raven helper image verified and the source
+bound cleanly among 2,869 inputs. Native neoCLR was not run.
+
 ## Preserve user conversions between annotated references (2026-12-29)
 
 PrettyGreenTreePrinter exposed a skipped LocalizableString conversion. The

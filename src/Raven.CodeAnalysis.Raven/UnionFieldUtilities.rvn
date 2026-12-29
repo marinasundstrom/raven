@@ -13,21 +13,57 @@ internal static class UnionFieldUtilities {
 
     internal static func GetPayloadFieldName(caseName: string) -> string => "<${caseName}Payload>"
 
-    internal static func IsTagFieldName(name: string) -> bool => string.Equals(NormalizeFieldName(name), "Tag", StringComparison.Ordinal)
+    internal static func IsTagFieldName(name: string) -> bool =>
+        MatchEnd(name, name.Length, "Tag") == 0
 
-    internal static func IsPayloadFieldName(name: string) -> bool {
-        let normalized = NormalizeFieldName(name)
-        return normalized.EndsWith("Payload", StringComparison.Ordinal)
+    internal static func IsPayloadFieldName(name: string) -> bool =>
+        MatchEnd(name, name.Length, "Payload") >= 0
+
+    // Compare legacy spellings without allocating a normalized string for every field.
+    private static func MatchEnd(name: string, end: int, expected: string) -> int {
+        var position = end
+        var remaining = expected.Length
+        while position > 0 {
+            let ch = name[position - 1]
+            if ch is not ('<' or '>' or '_') {
+                if remaining == 0 {
+                    break
+                }
+                if ch != expected[--remaining] {
+                    return -1
+                }
+            }
+            position--
+        }
+        return if remaining == 0 then position else -1
     }
 
     internal static func TryGetPayloadField(unionType: NamedTypeSymbol, caseSymbol: UnionCaseTypeSymbol) -> FieldSymbol? {
-        let target = "${caseSymbol.Name}Payload"
+        let caseName = caseSymbol.Name
+        let target = GetPayloadFieldName(caseName)
+        let normalized = NormalizeFieldName(caseName)
+        var legacy: FieldSymbol? = null
+        var fallback: FieldSymbol? = null
         for @field in unionType.GetMembers().OfType<FieldSymbol>() {
-            if string.Equals(NormalizeFieldName(@field.Name), target, StringComparison.Ordinal) {
+            let name = @field.Name
+            if name == target {
                 return @field
             }
+            if legacy is not null {
+                continue
+            }
+
+            let end = MatchEnd(name, name.Length, "Payload")
+            if end < 0 {
+                continue
+            }
+
+            fallback ??= @field
+            if MatchEnd(name, end, normalized) == 0 {
+                legacy = @field
+            }
         }
-        return TryGetAnyPayloadField(unionType)
+        return legacy ?? fallback
     }
 
     internal static func TryGetAnyPayloadField(unionType: NamedTypeSymbol) -> FieldSymbol? => unionType.GetMembers().OfType<FieldSymbol>().FirstOrDefault(func(@field) => IsPayloadFieldName(@field.Name))
@@ -36,15 +72,6 @@ internal static class UnionFieldUtilities {
         return TryGetPayloadField(unionType, caseSymbol) ?? throw InvalidOperationException("Union '${unionType.Name}' is missing backing field for case '${caseSymbol.Name}'.")
     }
 
-    internal static func NormalizeFieldName(name: string) -> string {
-        let buffer: Span<char> = stackalloc char[name.Length]
-        var index = 0
-        for ch in name {
-            if ch is '<' or '>' or '_' {
-                continue
-            }
-            buffer[index++] = ch
-        }
-        return string(buffer[..index])
-    }
+    internal static func NormalizeFieldName(name: string) -> string =>
+        name.Replace("<", "").Replace(">", "").Replace("_", "")
 }
