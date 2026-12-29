@@ -11,7 +11,8 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, SourceNamedTypeIdentity, Raven.CodeAnalysis.Metadata.IArrayTypeProvider, SymbolMemberContainer
 {
-    private readonly List<Symbol> _members = new List<Symbol>();
+    private readonly List<Symbol> _members = [];
+    private ImmutableArray<Symbol> _memberSnapshot;
     private readonly object _membersGate = new();
     private readonly string _metadataName;
     private bool _isStatic;
@@ -181,21 +182,13 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, So
     {
         EnsurePrimaryConstructorMembersDeclared();
 
-        lock (_membersGate)
-            return _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray();
+        return GetDeclaredMembersWithoutEnsuring();
     }
 
     public ImmutableArray<Symbol> GetMembers(string name)
     {
         EnsurePrimaryConstructorMembersDeclared();
-
-        lock (_membersGate)
-        {
-            return _members
-                .Where(x => x.Name == name)
-                .Distinct(SymbolReferenceComparer.Instance)
-                .ToImmutableArray();
-        }
+        return GetDeclaredMembersWithoutEnsuring(name);
     }
 
     private sealed class SymbolReferenceComparer : IEqualityComparer<Symbol>
@@ -225,9 +218,10 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, So
     {
         lock (_membersGate)
         {
-            return _members
-                .Distinct(SymbolReferenceComparer.Instance)
-                .ToImmutableArray();
+            if (_memberSnapshot.IsDefault)
+                _memberSnapshot = _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray();
+
+            return _memberSnapshot;
         }
     }
 
@@ -249,20 +243,20 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, So
             var duplicateIndex = _members.FindIndex(existing => IsDuplicateMember(existing, member));
             if (duplicateIndex >= 0)
             {
-                if (_members[duplicateIndex] is SourceMethodDeclarationIdentity { IsSignatureSkeleton: true } &&
-                    member is SourceMethodDeclarationIdentity { IsSignatureSkeleton: false })
-                {
-                    _members[duplicateIndex] = member;
-                }
-                else if (ShouldReplaceDuplicateMember(_members[duplicateIndex], member))
-                {
-                    _members[duplicateIndex] = member;
-                }
+                var existing = _members[duplicateIndex];
+                var completesSignature = existing is SourceMethodDeclarationIdentity { IsSignatureSkeleton: true } &&
+                    member is SourceMethodDeclarationIdentity { IsSignatureSkeleton: false };
+                if (!completesSignature && !ShouldReplaceDuplicateMember(existing, member))
+                    return;
 
-                return;
+                _members[duplicateIndex] = member;
+            }
+            else
+            {
+                _members.Add(member);
             }
 
-            _members.Add(member);
+            _memberSnapshot = default;
         }
     }
 
@@ -419,7 +413,10 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, So
         {
             var index = _members.FindIndex(existing => ReferenceEquals(existing, member));
             if (index >= 0)
+            {
                 _members.RemoveAt(index);
+                _memberSnapshot = default;
+            }
         }
     }
 

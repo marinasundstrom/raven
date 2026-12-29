@@ -15,6 +15,8 @@ import Raven.CodeAnalysis.Metadata.*
 internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, SourceNamedTypeIdentity, Raven.CodeAnalysis.Metadata.IArrayTypeProvider, SymbolMemberContainer {
     private readonly field _members: List<Symbol> = List<Symbol>()
 
+    private field _memberSnapshot: ImmutableArray<Symbol> = default
+
     private readonly field _membersGate: object = object()
 
     private readonly field _metadataName: string
@@ -212,16 +214,12 @@ internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbo
 
     func GetMembers() -> ImmutableArray<Symbol> {
         EnsurePrimaryConstructorMembersDeclared()
-        lock _membersGate {
-            return _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray()
-        }
+        return GetDeclaredMembersWithoutEnsuring()
     }
 
     func GetMembers(name: string) -> ImmutableArray<Symbol> {
         EnsurePrimaryConstructorMembersDeclared()
-        lock _membersGate {
-            return _members.Where(func(x) => x.Name == name).Distinct(SymbolReferenceComparer.Instance).ToImmutableArray()
-        }
+        return GetDeclaredMembersWithoutEnsuring(name)
     }
 
     private class SymbolReferenceComparer : IEqualityComparer<Symbol> {
@@ -242,7 +240,11 @@ internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbo
 
     internal func GetDeclaredMembersWithoutEnsuring() -> ImmutableArray<Symbol> {
         lock _membersGate {
-            return _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray()
+            if _memberSnapshot.IsDefault {
+                _memberSnapshot = _members.Distinct(SymbolReferenceComparer.Instance).ToImmutableArray()
+            }
+
+            return _memberSnapshot
         }
     }
 
@@ -261,15 +263,19 @@ internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbo
         lock _membersGate {
             let duplicateIndex = _members.FindIndex(func(existing) => IsDuplicateMember(existing, member))
             if duplicateIndex >= 0 {
-                if _members[duplicateIndex]is SourceMethodDeclarationIdentity { IsSignatureSkeleton: true } && member is SourceMethodDeclarationIdentity { IsSignatureSkeleton: false } {
-                    _members[duplicateIndex] = member
-                } else
-                if ShouldReplaceDuplicateMember(_members[duplicateIndex], member) {
-                    _members[duplicateIndex] = member
+                let existing = _members[duplicateIndex]
+                let completesSignature = existing is SourceMethodDeclarationIdentity { IsSignatureSkeleton: true } &&
+                    member is SourceMethodDeclarationIdentity { IsSignatureSkeleton: false }
+                if !completesSignature && !ShouldReplaceDuplicateMember(existing, member) {
+                    return
                 }
-                return
+
+                _members[duplicateIndex] = member
+            } else {
+                _members.Add(member)
             }
-            _members.Add(member)
+
+            _memberSnapshot = default
         }
     }
 
@@ -381,6 +387,7 @@ internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbo
             let index = _members.FindIndex(func(existing) => ReferenceEquals(existing, member))
             if index >= 0 {
                 _members.RemoveAt(index)
+                _memberSnapshot = default
             }
         }
     }

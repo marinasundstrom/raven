@@ -75,12 +75,18 @@ public sealed class SourceNamedTypePortContractTests
         var type = Create();
         var first = Make<Symbol>(SymbolKind.Label, "First");
         var second = Make<Symbol>(SymbolKind.Label, "Second");
+        Assert.Empty(type.GetDeclaredMembersWithoutEnsuring());
         type.AddMember(first);
+        var original = type.GetMembers();
         type.AddMember(first);
         type.AddMember(second);
-        Assert.Equal(new[] { first, second }, type.GetMembers());
+        var expanded = type.GetDeclaredMembersWithoutEnsuring();
+        Assert.Same(first, Assert.Single(original));
+        Assert.Equal(new[] { first, second }, expanded);
         Assert.Same(second, Assert.Single(type.GetMembers("Second")));
         type.RemoveMember(first);
+        Assert.Equal(new[] { first, second }, expanded);
+        Assert.Same(second, Assert.Single(type.GetMembers()));
         Assert.Same(second, Assert.Single(type.GetDeclaredMembersWithoutEnsuring()));
         Assert.False(type.IsMemberDefined("First", out var absent));
         Assert.Null(absent);
@@ -113,7 +119,9 @@ public sealed class SourceNamedTypePortContractTests
         Set(skeleton, "get_IsSignatureSkeleton", true);
         Set(completed, "get_IsSignatureSkeleton", false);
         type.AddMember(skeleton);
+        var original = type.GetDeclaredMembersWithoutEnsuring();
         type.AddMember(completed);
+        Assert.Same(skeleton, Assert.Single(original));
         Assert.Same(completed, Assert.Single(type.GetMembers()));
     }
 

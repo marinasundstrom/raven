@@ -36,6 +36,8 @@ public sealed class SourceTypeDeclarationServiceTests
         var declaration = SyntaxTree.ParseText("class C(value: int) {}").GetRoot()
             .DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
         var type = new ProviderType(services, [declaration.GetReference()]);
+        Assert.Empty(type.GetDeclaredMembersWithoutEnsuring());
+        Assert.Equal(0, calls);
         Assert.Empty(type.GetMembers());
         Assert.Empty(type.GetMembers());
         Assert.Equal(1, calls);

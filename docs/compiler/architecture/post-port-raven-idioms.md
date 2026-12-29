@@ -299,11 +299,12 @@ full Raven parity passes:
 - A 2026-12-29 sample of the Raven source graph showed
   `CompilationSymbolLookup.GetExtensionConversionContainers` walking nested
   source types via `SourceNamedTypeSymbol.GetMembers()`. This takes a distinct
-  snapshot of all members to discover nested types. Evaluate implementing
-  `INestedTypeDiscovery` on source types in both compilers. Verify symbol
-  identity, order, partial declarations added during binding and primary
-  constructor setup before replacing the snapshot. Measure allocations on
-  the same source graph before deciding whether to keep the change.
+  snapshot of all members to discover nested types. Both implementations
+  now reuse that snapshot until membership changes. A direct implementation
+  of `INestedTypeDiscovery` would also affect constructed generic owners
+  and declaration-suppressed extension lookup. Revisit a type-only index
+  only if profiling still points to this traversal. Measure retained memory
+  on the full graph as well as allocations in repeated reads.
 - The repeated whole-compilation
   global-import scan was resolved separately on 2026-12-03 with a syntax-only
   compilation snapshot, preserving order, duplicate locations and edit freshness.

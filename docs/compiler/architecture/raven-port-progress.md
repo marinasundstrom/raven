@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reuse immutable source member snapshots (2026-12-29)
+
+`SourceNamedTypeSymbol` now shares a distinct, ordered member snapshot
+between unfiltered reads under the existing member lock. Addition, replacement
+and removal invalidate the snapshot. Earlier readers keep the previous
+immutable array. Public reads still ensure primary constructor members, while
+declaration-time reads skip that step. Name filters remain independent.
+
+On .NET 11 the C# seed and hybrid running the six Raven read and mutation
+methods passed the same 14 source contracts, 189 focused tests and 7,709
+parity tests. The probe passed IL verification. In a warmed single-thread
+probe of 10,000 unfiltered reads on one 32-member source class, allocated
+bytes fell from 12,400,000 to zero on both paths. This measures repeated
+reads only. Each queried type retains its snapshot until membership changes.
+Whole-compiler throughput and native neoCLR execution remain unmeasured.
+
 ## Bind BlockBinder against Raven compiler services (2026-12-29)
 
 Checking the Raven files together exposed ten errors hidden by the C#
