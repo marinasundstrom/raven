@@ -20,6 +20,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run optional analyzers against each compiler assembly (2026-12-29)
+
+Shared the remaining document, workspace and analyzer infrastructure test
+partials and the analyzer verifier. Compiling PreferLetInsteadOfValAnalyzer
+inside the test assembly caused the RAV9035 case to fail correctly.
+Only the compiler and Raven.Analyzers can report reserved IDs.
+
+The C# parity project now uses the production analyzer project. The Raven
+test project builds a non-packable Raven.Analyzers against the Raven library.
+Both evaluated projects select the same nine analyzer and code fix sources
+from AnalyzerSources.props. The compiler's diagnostic ID policy is unchanged.
+
+All 81 cases matched by name in the original suite and both parity runs on
+.NET 11, including optional analyzer activation and suppression. The Raven
+fixture was built with the precompiled 6e8be086a library in place of its
+project reference. Its output was compared byte for byte with the analyzer
+assembly loaded from the test directory.
+
 ## Include macro input and invocation scope checks in parity (2026-12-29)
 
 Linked the missing integration parts of MacroInputSnapshotTests and

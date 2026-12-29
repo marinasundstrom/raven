@@ -1043,6 +1043,16 @@ metadata. The shared text bootstrap test compiles the independent text sources
 against framework references alone, loads the resulting assembly and executes
 it. A full rebuild of the compiler library is a separate qualification step.
 
+### Optional analyzers in parity tests
+
+Build Raven.Analyzers against the same implementation that runs the test.
+The normal C# project and the non-packable Raven test fixture share
+`src/Raven.Analyzers/AnalyzerSources.props`. Put new optional analyzers and
+code fixes in that list. Keep the analyzer assembly separate from the test
+assembly so the reserved diagnostic ID check sees the production identity.
+When reusing prebuilt libraries, rebuild the analyzer fixture against the
+matching compiler and copy it alongside the tests.
+
 ### Load MSBuild in .NET parity hosts
 
 The Raven project references the same MSBuild, locator and Roslyn packages as

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <!-- Compile the same optional analyzers against the Raven symbol and syntax types. -->
+  <Import Project="../../../src/Raven.Analyzers/AnalyzerSources.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Raven.CodeAnalysis.Raven/Raven.CodeAnalysis.Raven.rvnproj" />
+  </ItemGroup>
+</Project>
