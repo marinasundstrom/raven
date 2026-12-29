@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+/// A code action associated with a specific diagnostic.
+public record class CodeFix(
+    DocumentId: DocumentId,
+    Diagnostic: Diagnostic,
+    Action: CodeAction,
+    Provider: CodeFixProvider
+)
+
+/// Result of applying code fixes in a workspace.
+public readonly record struct ApplyCodeFixesResult(
+    Solution: Solution,
+    AppliedFixCount: int,
+    AppliedFixes: ImmutableArray<CodeFix>
+)

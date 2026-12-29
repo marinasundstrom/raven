@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+import Raven.CodeAnalysis.Text.*
+
+public readonly struct CodeRefactoringContext {
+    private readonly field _registerRefactoring: (CodeAction) -> unit
+
+    internal init(document: Document, span: TextSpan, registerRefactoring: (CodeAction) -> unit,
+        cancellationToken: CancellationToken) {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        ArgumentNullException.ThrowIfNull(registerRefactoring, nameof(registerRefactoring))
+        Document = document
+        Span = span
+        _registerRefactoring = registerRefactoring
+        CancellationToken = cancellationToken
+    }
+
+    val Document: Document { get; }
+
+    val Span: TextSpan { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func RegisterRefactoring(action: CodeAction) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        _registerRefactoring(action)
+    }
+}

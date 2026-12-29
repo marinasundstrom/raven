@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port code actions and batch fixes (2026-12-29)
+
+Ported the action, fix and refactoring contracts and the batch Fix All
+provider. Both implementations reuse project diagnostics across adjacent
+entries, skip unchanged projects and compare spans without nested closures.
+Cancellation during the last action stops publication. The shared tests cover
+scope, equivalence keys, overlapping edits, removed documents and cancellation.
+
+On .NET 11, all 11 focused tests passed on both implementations and 23
+adjacent C# tests passed. The Raven component passed ILVerify.
+The self-built library from 0b8c9fe37 compiled the component. All 8,288
+shared cases matched and 64 additional Raven checks passed in that run.
+
 ## Port incremental workspace compilation (2026-12-29)
 
 Both workspaces maintain separate build and analysis caches. They publish

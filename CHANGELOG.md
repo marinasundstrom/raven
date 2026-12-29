@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix All now honors cancellation during change collection and before applying
+  the final batch, including cancellation from the last action.
+
 - Failed workspace rebuilds now preserve the last successful document versions
   in both compilation caches. Adding the same project reference twice is a no-op.
 

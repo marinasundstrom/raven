@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Threading.*
+import Raven.CodeAnalysis.Text.*
+
+/// A single code change applied to a solution snapshot.
+public class CodeAction {
+    private readonly field _apply: (Solution, CancellationToken) -> Solution
+
+    private init(title: string, apply: (Solution, CancellationToken) -> Solution, equivalenceKey: string?) {
+        ArgumentNullException.ThrowIfNull(title, nameof(title))
+        ArgumentNullException.ThrowIfNull(apply, nameof(apply))
+        Title = title
+        _apply = apply
+        EquivalenceKey = equivalenceKey
+    }
+
+    val Title: string { get; }
+
+    val EquivalenceKey: string? { get; }
+
+    func GetChangedSolution(solution: Solution, cancellationToken: CancellationToken = default) -> Solution {
+        ArgumentNullException.ThrowIfNull(solution, nameof(solution))
+        return _apply(solution, cancellationToken)
+    }
+
+    static func Create(title: string, apply: (Solution, CancellationToken) -> Solution) -> CodeAction =>
+        CodeAction(title, apply, null)
+
+    static func Create(title: string, apply: (Solution, CancellationToken) -> Solution, equivalenceKey: string?) -> CodeAction =>
+        CodeAction(title, apply, equivalenceKey)
+
+    static func CreateTextChange(title: string, documentId: DocumentId, change: TextChange) -> CodeAction =>
+        CreateTextChange(title, documentId, change, null)
+
+    static func CreateTextChange(title: string, documentId: DocumentId, change: TextChange, equivalenceKey: string?) -> CodeAction {
+        return CodeAction(title, func(solution, _) {
+            let document: Document = solution.GetDocument(documentId) else {
+                return solution
+            }
+            return solution.WithDocumentText(documentId, document.Text.WithChange(change))
+        }, equivalenceKey)
+    }
+}

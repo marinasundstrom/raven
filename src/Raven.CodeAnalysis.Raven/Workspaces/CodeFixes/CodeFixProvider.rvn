@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+public abstract class CodeFixProvider {
+    abstract val FixableDiagnosticIds: IEnumerable<string> { get; }
+
+    virtual func GetFixAllProvider() -> FixAllProvider? => null
+
+    abstract func RegisterCodeFixes(context: CodeFixContext)
+}

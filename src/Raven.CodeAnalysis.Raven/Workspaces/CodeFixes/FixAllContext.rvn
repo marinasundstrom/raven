@@ -1,0 +1,70 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+public class FixAllContext {
+    private readonly field _diagnostics: ImmutableDictionary<DocumentId, ImmutableArray<Diagnostic>>
+
+    internal init(solution: Solution, project: Project, document: Document?, codeFixProvider: CodeFixProvider,
+        scope: FixAllScope, codeActionEquivalenceKey: string,
+        diagnostics: ImmutableDictionary<DocumentId, ImmutableArray<Diagnostic>>, cancellationToken: CancellationToken) {
+        Solution = solution
+        Project = project
+        Document = document
+        CodeFixProvider = codeFixProvider
+        Scope = scope
+        CodeActionEquivalenceKey = codeActionEquivalenceKey
+        _diagnostics = diagnostics
+        CancellationToken = cancellationToken
+    }
+
+    val Solution: Solution { get; }
+
+    val Project: Project { get; }
+
+    val Document: Document? { get; }
+
+    val CodeFixProvider: CodeFixProvider { get; }
+
+    val Scope: FixAllScope { get; }
+
+    val CodeActionEquivalenceKey: string { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    private func GetDiagnostics(document: Document) -> ImmutableArray<Diagnostic> {
+        if _diagnostics.TryGetValue(document.Id, out var diagnostics) {
+            return diagnostics
+        }
+        return ImmutableArray<Diagnostic>.Empty
+    }
+
+    func GetDocumentDiagnosticsAsync(document: Document) -> Task<ImmutableArray<Diagnostic>> {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        return Task.FromResult(GetDiagnostics(document))
+    }
+
+    func GetProjectDiagnosticsAsync(project: Project) -> Task<ImmutableArray<Diagnostic>> {
+        ArgumentNullException.ThrowIfNull(project, nameof(project))
+        return Task.FromResult(project.Documents.SelectMany(document => GetDiagnostics(document)).ToImmutableArray())
+    }
+
+    func GetAllDiagnosticsAsync() -> Task<ImmutableArray<Diagnostic>> =>
+        Task.FromResult(_diagnostics.Values.SelectMany(static func(diagnostics) => diagnostics).ToImmutableArray())
+
+    internal func GetDiagnosticEntries() -> IEnumerable<(Document: Document, Diagnostic: Diagnostic)> {
+        for entry in _diagnostics {
+            let document: Document = Solution.GetDocument(entry.Key) else {
+                continue
+            }
+            for diagnostic in entry.Value {
+                yield (document, diagnostic)
+            }
+        }
+    }
+}

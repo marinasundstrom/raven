@@ -1,0 +1,138 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import System.Threading.Tasks.*
+import Raven.CodeAnalysis.Text.*
+
+public static class WellKnownFixAllProviders {
+    static val BatchFixer: FixAllProvider { get; } = BatchFixAllProvider()
+
+    private class BatchFixAllProvider : FixAllProvider {
+        override func GetFixAsync(fixAllContext: FixAllContext) -> Task<CodeAction?> {
+            ArgumentNullException.ThrowIfNull(fixAllContext, nameof(fixAllContext))
+            if !fixAllContext.GetDiagnosticEntries().Any() {
+                return Task.FromResult<CodeAction?>(null)
+            }
+
+            let title = fixAllContext.Scope match {
+                FixAllScope.Document => "Fix all in document"
+                FixAllScope.Project => "Fix all in project"
+                FixAllScope.Solution => "Fix all in solution"
+                _ => throw ArgumentOutOfRangeException(nameof(fixAllContext))
+            }
+            return Task.FromResult<CodeAction?>(CodeAction.Create(title,
+                func(solution, cancellationToken) => ApplyFixes(solution, fixAllContext, cancellationToken),
+                fixAllContext.CodeActionEquivalenceKey))
+        }
+
+        private static func ApplyFixes(solution: Solution, fixAllContext: FixAllContext,
+            cancellationToken: CancellationToken) -> Solution {
+            let acceptedChanges = Dictionary<DocumentId, List<TextChange>>()
+            var previousProject: Project? = null
+            var projectDiagnostics = ImmutableArray<Diagnostic>.Empty
+            let entries = fixAllContext.GetDiagnosticEntries()
+                .OrderBy(static func(entry) => entry.Document.Id.ProjectId.ToString(), StringComparer.Ordinal)
+                .ThenBy(static func(entry) => entry.Document.Id.ToString(), StringComparer.Ordinal)
+                .ThenByDescending(static func(entry) => entry.Diagnostic.Location.SourceSpan.Start)
+            for entry in entries {
+                cancellationToken.ThrowIfCancellationRequested()
+                let document: Document = solution.GetDocument(entry.Document.Id) else {
+                    continue
+                }
+
+                // Entries are grouped by project. Each callback sees the same diagnostic snapshot.
+                let project = entry.Document.Project
+                if !object.ReferenceEquals(previousProject, project) {
+                    projectDiagnostics = fixAllContext.GetProjectDiagnosticsAsync(project).GetAwaiter().GetResult()
+                    previousProject = project
+                }
+                let actions = List<CodeAction>()
+                fixAllContext.CodeFixProvider.RegisterCodeFixes(CodeFixContext(
+                    document, entry.Diagnostic, projectDiagnostics, actions.Add, cancellationToken))
+                let action: CodeAction = actions.FirstOrDefault(candidate => string.Equals(
+                    candidate.EquivalenceKey, fixAllContext.CodeActionEquivalenceKey, StringComparison.Ordinal)) else {
+                    continue
+                }
+
+                let updatedSolution = action.GetChangedSolution(solution, cancellationToken)
+                let changes = GetTextChanges(solution, updatedSolution, cancellationToken)
+                if changes.Count == 0 || HasConflict(acceptedChanges, changes) {
+                    continue
+                }
+
+                for pair in changes {
+                    if !acceptedChanges.TryGetValue(pair.Key, out var accepted) {
+                        accepted = []
+                        acceptedChanges.Add(pair.Key, accepted)
+                    }
+                    accepted.AddRange(pair.Value)
+                }
+            }
+
+            var result = solution
+            for pair in acceptedChanges {
+                cancellationToken.ThrowIfCancellationRequested()
+                let document: Document = result.GetDocument(pair.Key) else {
+                    continue
+                }
+                var text = document.Text
+                for change in pair.Value.OrderByDescending(static func(change) => change.Span.Start) {
+                    text = text.WithChange(change)
+                }
+                result = result.WithDocumentText(pair.Key, text)
+            }
+            return result
+        }
+
+        private static func GetTextChanges(original: Solution, updated: Solution,
+            cancellationToken: CancellationToken) -> Dictionary<DocumentId, IReadOnlyList<TextChange>> {
+            let result = Dictionary<DocumentId, IReadOnlyList<TextChange>>()
+            for project in original.Projects {
+                cancellationToken.ThrowIfCancellationRequested()
+                let next: Project = updated.GetProject(project.Id) else {
+                    continue
+                }
+                if next.Version == project.Version {
+                    continue
+                }
+                for document in project.Documents {
+                    let updatedDocument: Document = next.GetDocument(document.Id) else {
+                        continue
+                    }
+                    if updatedDocument.Version == document.Version {
+                        continue
+                    }
+                    let changes = updatedDocument.GetTextChangesAsync(document, cancellationToken).GetAwaiter().GetResult()
+                    if changes.Count > 0 {
+                        result.Add(document.Id, changes)
+                    }
+                }
+            }
+            return result
+        }
+
+        private static func HasConflict(acceptedChanges: IReadOnlyDictionary<DocumentId, List<TextChange>>,
+            actionChanges: IReadOnlyDictionary<DocumentId, IReadOnlyList<TextChange>>) -> bool {
+            for pair in actionChanges {
+                if !acceptedChanges.TryGetValue(pair.Key, out var accepted) {
+                    continue
+                }
+                for change in pair.Value {
+                    for existing in accepted {
+                        if SpansConflict(change.Span, existing.Span) {
+                            return true
+                        }
+                    }
+                }
+            }
+            return false
+        }
+
+        private static func SpansConflict(left: TextSpan, right: TextSpan) -> bool =>
+            left.Start == right.Start || (left.Start < right.End && right.Start < left.End)
+    }
+}

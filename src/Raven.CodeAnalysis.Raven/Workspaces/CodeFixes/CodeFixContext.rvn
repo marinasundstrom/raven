@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Threading.*
+
+public readonly struct CodeFixContext {
+    private readonly field _registerCodeFix: (CodeAction) -> unit
+
+    internal init(document: Document, diagnostic: Diagnostic, diagnostics: ImmutableArray<Diagnostic>,
+        registerCodeFix: (CodeAction) -> unit, cancellationToken: CancellationToken) {
+        ArgumentNullException.ThrowIfNull(document, nameof(document))
+        ArgumentNullException.ThrowIfNull(diagnostic, nameof(diagnostic))
+        ArgumentNullException.ThrowIfNull(registerCodeFix, nameof(registerCodeFix))
+        Document = document
+        Diagnostic = diagnostic
+        Diagnostics = if diagnostics.IsDefault {
+            ImmutableArray.Create<Diagnostic>(diagnostic)
+        } else {
+            diagnostics
+        }
+        _registerCodeFix = registerCodeFix
+        CancellationToken = cancellationToken
+    }
+
+    val Document: Document { get; }
+
+    val Diagnostic: Diagnostic { get; }
+
+    val Diagnostics: ImmutableArray<Diagnostic> { get; }
+
+    val CancellationToken: CancellationToken { get; }
+
+    func RegisterCodeFix(action: CodeAction) {
+        ArgumentNullException.ThrowIfNull(action, nameof(action))
+        _registerCodeFix(action)
+    }
+}

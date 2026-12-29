@@ -1,0 +1,5 @@
+namespace Raven.CodeAnalysis
+
+public abstract class CodeRefactoringProvider {
+    abstract func RegisterRefactorings(context: CodeRefactoringContext)
+}
