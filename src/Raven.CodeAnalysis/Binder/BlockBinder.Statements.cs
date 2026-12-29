@@ -5,17 +5,8 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder
 {
-    protected override BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax macroExpression)
-    {
-        var expansion = GetFreestandingMacroExpansion(macroExpression);
-        if (expansion?.Statement is not { } expansionStatement)
-            return new BoundExpressionStatement(ErrorExpression(reason: BoundExpressionReason.NotFound));
-
-        SemanticModel.RegisterMacroReplacementSyntaxTree(macroExpression, expansionStatement);
-        var boundStatement = BindStatement(expansionStatement);
-        CacheBoundNode(expansionStatement, boundStatement);
-        return boundStatement;
-    }
+    protected override BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax syntax)
+        => FreestandingMacroBinding.Statement(this, syntax);
 
     protected override bool HasLockMethods => Compilation.GetLockMethods() is not null;
 

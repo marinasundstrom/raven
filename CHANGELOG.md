@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `GetTypeInfo` returning the caller's target as the natural type
+  of a typed macro expansion when queried before diagnostics.
+
 - Fixed generic calls and static member access silently accepting missing
   or inaccessible qualified type arguments. Diagnostics now point to the
   failing part of the name.

@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port freestanding macro binding (2026-12-29)
+
+`FreestandingMacroBinding` binds expression and statement replacements,
+registers their syntax and caches the bound result. Expression expansion
+uses the active target captured by the caller unless the provider declares
+a result constraint. The host retains fragment-specific expansion, return
+permissions and conversion checks.
+
+Querying a typed macro before diagnostics could expose the caller's
+converted type instead of the expansion's natural type. Both semantic
+models now bind the typed invocation before projecting the replacement
+and compute the contextual conversion at the original call site.
+
+On .NET 11 the C# reference, Raven hybrid and rebuilt hybrid passed
+the same 484 focused cases (479 existing and five new) and 7,709 parity
+cases. The harness forwarded the macro binder and expression type facts
+to Raven. It ran the Raven expression overload of `GetTypeInfo` with
+an explicit semantic model receiver and C# supporting methods. Both
+slices passed IL verification. The existing nullable assertion in
+`MacroExpressionTypeFacts.CreateFacade` still reports RAV0403.
+No native runtime or metadata behavior changed.
+
 ## Port type expressions and qualified arguments (2026-12-29)
 
 `TypeExpressionBinding` resolves type syntax in expression position.

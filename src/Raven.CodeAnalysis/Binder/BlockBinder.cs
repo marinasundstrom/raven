@@ -12,18 +12,8 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices
+partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
-    private static readonly DiagnosticDescriptor s_macroExpressionResultTypeMismatch = DiagnosticDescriptor.Create(
-        "RAVM023",
-        "Macro expression result type mismatch",
-        "",
-        "",
-        "Macro '{0}' promises an expression compatible with '{1}', but its expansion has type '{2}'.",
-        "compiler",
-        DiagnosticSeverity.Error,
-        true);
-
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
     private MethodGroupBinding? _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
@@ -358,7 +348,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
             BaseExpressionSyntax baseExpression => BindBaseExpression(baseExpression),
             ReceiverBindingExpressionSyntax receiverBindingExpression => BindReceiverBindingExpression(receiverBindingExpression),
             DiscardExpressionSyntax discardExpression => BindDiscardExpression(discardExpression),
-            FreestandingMacroExpressionSyntax freestandingMacroExpression => BindFreestandingMacroExpression(freestandingMacroExpression),
+            FreestandingMacroExpressionSyntax macro => FreestandingMacroBinding.Expression(this, macro, activeTargetType),
             UnitExpressionSyntax => BoundFactory.UnitExpression(),
             ExpressionSyntax.Missing missing => BindMissingExpression(missing),
             _ => throw new NotSupportedException($"Unsupported expression: {syntax.Kind}")
@@ -531,49 +521,19 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression BindFreestandingMacroExpression(FreestandingMacroExpressionSyntax syntax)
-    {
-        if (syntax.Name is SimpleNameSyntax simpleName &&
-            LookupSymbol(simpleName.Identifier.ValueText) is LocalSymbol or ParameterSymbol)
-        {
-            _diagnostics.ReportInvalidInvocation(syntax.Name.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
-        }
+    Binder FreestandingMacroServices.Scope => this;
 
-        var expansion = GetFreestandingMacroExpansion(syntax);
-        if (expansion?.Expression is null)
-            return ErrorExpression(reason: BoundExpressionReason.NotFound);
+    FreestandingMacroExpansionResult? FreestandingMacroServices.Expand(FreestandingMacroExpressionSyntax syntax)
+        => GetFreestandingMacroExpansion(syntax);
 
-        SemanticModel.RegisterMacroReplacementSyntaxTree(syntax, expansion.Expression);
+    BoundExpression FreestandingMacroServices.BindReplacement(ExpressionSyntax syntax, TypeSymbol? target)
+        => BindExpressionWithTargetType(syntax, target, _allowReturnsInExpression, _allowReturnsInBlockExpressionsOnly);
 
-        var expressionResultType = expansion.ExpressionResultType is { } runtimeResultType
-            ? MacroExpressionTypeFacts.ResolveConstraint(Compilation, runtimeResultType)
-            : null;
-        var bound = BindExpressionWithTargetType(
-            expansion.Expression,
-            expressionResultType ?? GetScopedTargetType(syntax),
-            allowReturn: _allowReturnsInExpression,
-            allowReturnInBlockExpressionsOnly: _allowReturnsInBlockExpressionsOnly);
+    bool FreestandingMacroServices.Accepts(TypeSymbol target, TypeSymbol source)
+        => IsAssignable(target, source, out _);
 
-        if (expressionResultType is not null &&
-            bound.Type is { } boundType &&
-            !IsAssignable(expressionResultType, boundType, out _))
-        {
-            _diagnostics.Report(Diagnostic.Create(
-                s_macroExpressionResultTypeMismatch,
-                syntax.Name.GetLocation(),
-                syntax.Name.ToString(),
-                expressionResultType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                boundType.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-            bound = new BoundErrorExpression(
-                expressionResultType,
-                bound.Symbol,
-                BoundExpressionReason.OtherError);
-        }
-
-        CacheBoundNode(expansion.Expression, bound);
-        return bound;
-    }
+    void FreestandingMacroServices.Remember(SyntaxNode syntax, BoundNode bound)
+        => CacheBoundNode(syntax, bound);
 
     protected virtual FreestandingMacroExpansionResult? GetFreestandingMacroExpansion(
         FreestandingMacroExpressionSyntax syntax)

@@ -98,6 +98,56 @@ public sealed class StronglyTypedExpressionMacroTests
         Assert.True(outer.Executed);
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void QueryBeforeDiagnostics_PreservesResultContractError()
+    {
+        var compilation = CreateCompilation("let value = badInt!()", new BadIntMacro());
+        var tree = compilation.SyntaxTrees.Single();
+        var invocation = tree.GetRoot().DescendantNodes().OfType<FreestandingMacroExpressionSyntax>().Single();
+        _ = compilation.GetSemanticModel(tree).GetTypeInfo(invocation);
+
+        var error = Assert.Single(compilation.GetDiagnostics(), d => d.Id == "RAVM023");
+        Assert.Equal(invocation.Name.Span, error.Location.SourceSpan);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void DefaultExpansion_UsesPromisedTypeOrCallerTarget(bool typed, bool diagnosticsFirst)
+    {
+        var compilation = CreateCompilation("let value: long = defaultValue!()", new DefaultValueMacro(typed));
+        var tree = compilation.SyntaxTrees.Single();
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<FreestandingMacroExpressionSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var expected = typed ? SpecialType.System_Int32 : SpecialType.System_Int64;
+        AssertTypes();
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        AssertTypes();
+
+        void AssertTypes()
+        {
+            var info = model.GetTypeInfo(invocation);
+            Assert.Equal(expected, info.Type?.SpecialType);
+            Assert.Equal(SpecialType.System_Int64, info.ConvertedType?.SpecialType);
+        }
+    }
+
+    private sealed class DefaultValueMacro(bool typed) : IMacroDefinition
+    {
+        public string Name => "defaultValue";
+        public Type? ExpressionResultType => typed ? typeof(int) : null;
+
+        public Raven.CodeAnalysis.Syntax.ExpressionSyntax Expand()
+            => SyntaxFactory.ParseExpression("default");
+    }
+
     private static Compilation CreateCompilation(string source, params IMacroDefinition[] macros)
         => Compilation.Create(
                 "StronglyTypedExpressionMacros",

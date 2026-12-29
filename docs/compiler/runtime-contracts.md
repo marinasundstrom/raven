@@ -1,3 +1,12 @@
+**Freestanding macro queries.** Bind the replacement under its declared
+result constraint before applying the caller's conversion. If a macro
+promises `int` and expands to `default` in a `long` initializer,
+`GetTypeInfo` reports `int` as `Type` and `long` as `ConvertedType`,
+regardless of whether diagnostics ran first. Without a result constraint,
+the same expansion uses the caller's `long` target. A statement expansion
+has neither type. Querying the invocation preserves RAVM023 for a result
+incompatible with the promised type.
+
 **Type arguments in expressions.** Generic calls and static member
 receivers check accessibility at each qualified type name before
 construction. A missing namespace member reports RAV0234, a missing
