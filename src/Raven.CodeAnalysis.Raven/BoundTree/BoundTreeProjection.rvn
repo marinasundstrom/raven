@@ -33,7 +33,18 @@ internal static class BoundTreeProjection {
     ) -> Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)> {
         let map = Dictionary<BoundNode, (Syntax: SyntaxNode, Binder: Binder)>(ReferenceEqualityComparer.Instance)
         for entry in cache {
-            map.TryAdd(entry.Value.Node, (entry.Key, entry.Value.Binder))
+            let node = entry.Value.Node
+            if map.TryAdd(node, (entry.Key, entry.Value.Binder)) || node is not BoundErrorExpression {
+                continue
+            }
+
+            // A failed receiver can propagate to the entire call. Keep the
+            // most specific origin and its binder regardless of cache order.
+            let previous = map[node].Syntax.Span
+            let span = entry.Key.Span
+            if span.Length < previous.Length || (span.Length == previous.Length && span.Start < previous.Start) {
+                map[node] = (entry.Key, entry.Value.Binder)
+            }
         }
         return map
     }

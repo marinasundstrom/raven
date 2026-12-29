@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Stabilize source selection for shared bound errors (2026-12-29)
+
+A failed receiver can also represent its member access and invocation.
+Both projections now keep the shortest source span and its binder, breaking
+length ties by earlier start. Other nodes retain the first registration.
+The regression failed with invocation-first insertion on the previous build.
+
+On .NET 11 the C# build and the hybrid running Raven projection, root
+selection, child collection and rendering passed the same 16 printer cases,
+26 adjacent tests and 7,724 parity cases. All six renders of the 225
+combinations matched byte for byte (25,076 lines each). The emitted Raven
+components passed IL verification and the projection document passed
+direct binding without a C# compiler library reference.
+
 ## Port bound-tree rendering (2026-12-29)
 
 The Raven printer now renders source and synthesized roots, grouped and

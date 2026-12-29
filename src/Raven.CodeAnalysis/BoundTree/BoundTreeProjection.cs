@@ -35,9 +35,19 @@ internal static class BoundTreeProjection
     internal static Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)> BuildNodeToSyntaxMap(
         Dictionary<SyntaxNode, (Binder Binder, BoundNode Node)> cache)
     {
-        var map = new Dictionary<BoundNode, (SyntaxNode, Binder)>(ReferenceEqualityComparer.Instance);
+        var map = new Dictionary<BoundNode, (SyntaxNode Syntax, Binder Binder)>(ReferenceEqualityComparer.Instance);
         foreach (var (syntax, value) in cache)
-            map.TryAdd(value.Node, (syntax, value.Binder));
+        {
+            if (map.TryAdd(value.Node, (syntax, value.Binder)) || value.Node is not BoundErrorExpression)
+                continue;
+
+            // A failed receiver can propagate to the entire call. Keep the
+            // most specific origin and its binder regardless of cache order.
+            var previous = map[value.Node].Syntax.Span;
+            var span = syntax.Span;
+            if (span.Length < previous.Length || (span.Length == previous.Length && span.Start < previous.Start))
+                map[value.Node] = (syntax, value.Binder);
+        }
         return map;
     }
 

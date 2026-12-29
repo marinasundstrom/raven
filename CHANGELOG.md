@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Bound-tree views now show the narrowest source span and its binder when
+  a failed expression also represents an enclosing call.
+
 - Reduced repeated metadata searches for same-named types during namespace
   import lookup after source declaration.
 

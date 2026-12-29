@@ -149,6 +149,11 @@ followed by any synthesized union and case method bodies. If no root survives
 the selected filters and there are no synthesized bodies, the view prints
 `<no bound nodes>`.
 
+When a receiver and its enclosing call share a bound error expression,
+the printer uses the shortest source span and its corresponding binder.
+For equally short spans, the earlier start wins. For example, in
+`unknown.Call(3)` the shared error points to `unknown`.
+
 ```raven
 semanticModel.PrintBoundTree()
 ```

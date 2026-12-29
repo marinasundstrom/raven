@@ -51,6 +51,31 @@ public sealed class BoundTreePrinterTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SharedErrorUsesTheNarrowestSourceAndItsBinder(bool invocationFirst)
+    {
+        var tree = SyntaxTree.ParseText("let n = unknown.Call(3)");
+        var compilation = Compilation.Create("shared-error", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var name = invocation.DescendantNodes().OfType<IdentifierNameSyntax>().First();
+        var outer = new GlobalBinder(compilation);
+        var inner = new GlobalBinder(compilation);
+        var error = new BoundErrorExpression(compilation.ErrorTypeSymbol);
+        var cache = new Dictionary<SyntaxNode, (Binder, BoundNode)>();
+        if (invocationFirst)
+            cache.Add(invocation, (outer, error));
+        cache.Add(name, (inner, error));
+        if (!invocationFirst)
+            cache.Add(invocation, (outer, error));
+
+        var mapping = BoundTreeProjection.BuildNodeToSyntaxMap(cache)[error];
+        Assert.Same(name, mapping.Syntax);
+        Assert.Same(inner, mapping.Binder);
+    }
+
+    [Theory]
     [InlineData(BoundTreeView.Original)]
     [InlineData(BoundTreeView.Lowered)]
     [InlineData(BoundTreeView.Both)]
