@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port project and solution snapshots (2026-12-29)
+
+Ported ProjectInfo, SolutionInfo, ProjectDocumentationOptions and
+ProjectReference. All 13 original project updates lost DefaultNamespace.
+Both implementations use a private copy constructor to preserve unrelated
+state and reuse the immutable parse snapshot. Incoming options are still
+snapshotted and changing them invalidates document syntax. ProjectReference
+is a sealed record with equality by project ID and its existing constructor.
+
+On .NET 11, 17 shared cases and 52 adjacent C# workspace and generator tests
+passed. The component built by `6bfaa20f4` passed ILVerify. All 8,172 C#
+cases matched the Raven run plus 64 Raven-specific tests.
+
 ## Port analyzer and generator references (2026-12-29)
 
 Shared assembly discovery between analyzer and generator references. The

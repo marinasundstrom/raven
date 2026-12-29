@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis;
 
-public sealed class ProjectReference
+public sealed record ProjectReference
 {
     public ProjectId ProjectId { get; }
 

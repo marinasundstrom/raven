@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+public class SolutionInfo {
+    init(attributes: SolutionAttributes, projects: IEnumerable<ProjectInfo>) {
+        Attributes = attributes
+        Projects = projects.ToImmutableArray()
+    }
+
+    val Attributes: SolutionAttributes { get; }
+
+    val Id: SolutionId => Attributes.Id
+
+    val FilePath: string => Attributes.FilePath
+
+    val Version: VersionStamp => Attributes.Version
+
+    val Projects: ImmutableArray<ProjectInfo> { get; }
+
+    func WithProjects(projects: IEnumerable<ProjectInfo>) -> SolutionInfo =>
+        SolutionInfo(Attributes, projects)
+
+    func WithVersion(version: VersionStamp) -> SolutionInfo =>
+        SolutionInfo(SolutionAttributes(Id, FilePath, version), Projects)
+
+    record class SolutionAttributes(Id: SolutionId, FilePath: string, Version: VersionStamp)
+}

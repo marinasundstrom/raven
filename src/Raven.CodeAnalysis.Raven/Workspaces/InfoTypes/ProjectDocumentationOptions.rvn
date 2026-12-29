@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis
+
+public record class ProjectDocumentationOptions(
+    GenerateXmlDocumentation: bool = false,
+    GenerateMarkdownDocumentation: bool = false,
+    GenerateXmlDocumentationFromMarkdownComments: bool = false,
+    XmlDocumentationFile: string? = null,
+    MarkdownDocumentationOutputPath: string? = null)

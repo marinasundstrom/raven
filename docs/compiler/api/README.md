@@ -41,6 +41,13 @@ stamp can produce equal versions. Use the item ID for identity across
 snapshots. The decimal display may exceed 64 bits and the hexadecimal
 diagnostic display may exceed 16 digits. Treat both as diagnostic text.
 
+A `ProjectReference` identifies its target by `ProjectId`. Two references
+to the same ID compare equal and occupy one entry in a hash set.
+`ProjectInfo` snapshots incoming collections and parse options. Its update
+methods preserve the default namespace and reuse unchanged snapshots.
+`WithParseOptions` snapshots the supplied options and advances each
+document version so syntax trees can be parsed with those options.
+
 A `DocumentInfo` represents one immutable document snapshot. Reusing the
 same text instance, name or path retains the snapshot. A text edit can
 reuse the previous syntax tree incrementally. A change to the name, path

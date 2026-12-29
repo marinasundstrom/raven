@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `ProjectInfo` updates dropping the default namespace and rebuilding
+  unchanged parse options. `ProjectReference` now uses value equality by
+  project ID, including in sets and dictionary keys.
+
 - Fixed generator discovery when an assembly can load only some types.
   Analyzer and generator references skip open generic types during discovery
   and reject null inputs and unusable explicit types at construction.
