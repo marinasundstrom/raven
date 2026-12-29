@@ -37,7 +37,7 @@ internal static class ArrayAccessEmission
     internal static void Assign(ExpressionGenerator host, BoundArrayAccessExpression access, BoundExpression value)
     {
         var type = EmitOperands(host, access, false);
-        if (CollectionEvaluation.MayEnumerate(value))
+        if (BoundNodeFacts.RequiresEmptyStack(value))
         {
             var indices = new IILocal[type.Rank];
             for (var i = indices.Length - 1; i >= 0; i--)

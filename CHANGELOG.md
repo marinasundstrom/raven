@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed invalid .NET IL when assigning a constructed value with a nested
+  collection spread to a field, property, indexer, array or by-reference parameter.
+
 - Registering additional analyzer operation kinds no longer makes function
   declarations appear as expression statements.
 

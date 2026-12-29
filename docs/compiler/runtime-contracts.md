@@ -1980,7 +1980,10 @@ do not acquire an enumerator.
 When a nested collection starts a protected region, the .NET emitter
 saves previously evaluated assignment receivers and indices, or a
 dictionary key, before entering the region. It restores them in order
-after computing the value. Value-type destinations retain their address.
+after computing the value. This includes spreads inside constructor
+arguments that lowering moves into a block. Assignment emission checks
+the entire lowered value for operations requiring an empty evaluation
+stack. Value-type destinations retain their address.
 A hoisted address used as a by-reference argument already points to
 the caller’s storage, so the emitter loads that address directly.
 

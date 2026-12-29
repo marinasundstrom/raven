@@ -51,7 +51,7 @@ internal static class PropertyAccessEmission
     private static void EmitValue(ExpressionGenerator host, PropertySymbol property, BoundExpression value,
         BoundExpression? receiver, Type? constraint)
     {
-        if (!CollectionEvaluation.MayEnumerate(value) || (property.IsStatic && !property.IsExtensionProperty && !property.IsIndexer))
+        if ((property.IsStatic && !property.IsExtensionProperty && !property.IsIndexer) || !BoundNodeFacts.RequiresEmptyStack(value))
         {
             EmitConvertedValue(host, property, value);
             return;

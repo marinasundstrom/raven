@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve assignment destinations across nested collection spreads (2026-12-29)
+
+The seed-free .NET 11 compilation of 2,865 Raven inputs at `4afa9fb9a`
+completed diagnostics with zero errors in 2,386 seconds. It emitted
+7,299,584 bytes after 2,581 seconds total. All types loaded. The shared
+C# tests compiled against that image, with 5,212 passing and 2,576
+failing out of 7,788. This direct run includes Raven-specific ownership
+checks. The test harness used the seed alias for reference-pack setup.
+The probe did not package project resources or run a self-rebuild.
+
+IL verification reported 21 errors. Most runtime failures reached the
+lexer's conditional snapshot store. Lowering a record construction
+moved its spread into a block, which the assignment emitter overlooked.
+Both .NET emitters now check the entire lowered value before keeping a
+destination on the evaluation stack. This does not change binding or
+native neoCLR emission.
+
+All five reduced runtime cases failed before the fix. The C# and hybrid
+hosts using the four Raven assignment emitters passed all 17 pattern
+cases, 204 adjacent cases and 7,724 parity cases. The emitted components
+passed IL verification. Rebuild the full image to measure recovery.
+Remaining verification areas include constructor delegation, generic
+null results, readonly fields, diagnostic message conversions, struct
+receivers and unverifiable instructions in string and decimal helpers.
+All four Raven emitter files passed direct binding without a seed reference.
+
 ## Port analyzer operation traversal and align registrations (2026-12-29)
 
 Expression-statement callbacks used different criteria when another

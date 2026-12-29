@@ -46,6 +46,62 @@ public sealed class CompilerPortPatternRegressionTests
         Assert.Equal(expected, string.Join(",", Run<IEnumerable<int>>(source, choice)));
     }
 
+    [Theory]
+    [InlineData("let snapshots = Dictionary<int, Snapshot>()")]
+    [InlineData("let snapshots = Snapshot[](3)")]
+    public void IndexedAssignmentEvaluatesKeyBeforeNestedRecordSpread(string storage)
+    {
+        var source = $$"""
+            import System.Collections.Generic.*
+            record Snapshot(Frames: int[], Reported: bool)
+            class Probe {
+                static func Run() -> int {
+                    let frames = List<int>()
+                    frames.Add(7)
+                    {{storage}}
+                    func Key() -> int {
+                        frames.Add(9)
+                        return frames.Count
+                    }
+                    snapshots[Key()] = Snapshot([...frames], false)
+                    frames.Clear()
+                    return snapshots[2].Frames[1]
+                }
+            }
+            """;
+        Assert.Equal(9, Run<int>(source));
+    }
+
+    [Theory]
+    [InlineData("holder.Data")]
+    [InlineData("holder.Value")]
+    [InlineData("destination")]
+    public void AssignmentPreservesDestinationAcrossNestedSpread(string target)
+    {
+        var source = $$"""
+            import System.Collections.Generic.*
+            record Snapshot(Frames: int[])
+            class Holder {
+                public field Data: Snapshot = Snapshot([])
+                var Value: Snapshot = Snapshot([])
+            }
+            class Probe {
+                static func Store(ref destination: Snapshot) -> int {
+                    let holder = Holder()
+                    let frames = List<int>()
+                    frames.Add(7)
+                    {{target}} = Snapshot([...frames])
+                    return {{target}}.Frames[0]
+                }
+                static func Run() -> int {
+                    var value = Snapshot([])
+                    return Store(ref value)
+                }
+            }
+            """;
+        Assert.Equal(7, Run<int>(source));
+    }
+
     [Fact]
     public void RecordCollectionConstructorAcceptsSpreadInsideCapturedLocalFunction()
     {

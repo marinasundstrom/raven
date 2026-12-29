@@ -47,7 +47,7 @@ internal static class PropertyAccessEmission {
 
     private static func EmitValue(host: ExpressionGenerator, property: PropertySymbol, value: BoundExpression,
         receiver: BoundExpression?, constraint: Type?) {
-        if !CollectionEvaluation.MayEnumerate(value) || (property.IsStatic && !property.IsExtensionProperty && !property.IsIndexer) {
+        if (property.IsStatic && !property.IsExtensionProperty && !property.IsIndexer) || !BoundNodeFacts.RequiresEmptyStack(value) {
             EmitConvertedValue(host, property, value)
             return
         }

@@ -34,7 +34,7 @@ internal static class ArrayAccessEmission {
 
     internal static func Assign(host: ExpressionGenerator, access: BoundArrayAccessExpression, value: BoundExpression) {
         let type = EmitOperands(host, access, false)
-        if CollectionEvaluation.MayEnumerate(value) {
+        if BoundNodeFacts.RequiresEmptyStack(value) {
             let indices = IILocal[](type.Rank)
             var i = indices.Length
             while i > 0 {

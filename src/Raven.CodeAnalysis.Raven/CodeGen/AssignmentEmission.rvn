@@ -85,7 +85,7 @@ internal static class AssignmentEmission {
         let il = host.ILGenerator
         var address: IILocal? = null
         // Evaluate the destination once, but enter a branching RHS with an empty stack.
-        if BoundNodeFacts.ContainsControlTransfer(value) || CollectionEvaluation.MayEnumerate(value) {
+        if BoundNodeFacts.RequiresEmptyStack(value) {
             let slot = il.DeclareLocal(host.ResolveClrType(element).MakeByRefType())
             il.Emit(OpCodes.Stloc, slot)
             address = slot
