@@ -414,6 +414,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.4.0" />
     <PackageReference Include="Shouldly" Version="3.0.2" />
     <Using Include="Xunit" />
+    <Using Include="Xunit.Abstractions" />
     <Using Include="Shouldly" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/TextSpanTests.cs" Link="TextSpanTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Text/LinePositionTests.cs" Link="LinePositionTests.cs" />
@@ -568,6 +569,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/DirectiveCompletionTests.cs" Link="Completion/DirectiveCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/TargetCompletionTests.cs" Link="Completion/TargetCompletionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataReferences.Default.cs" Link="TestMetadataReferences.Default.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataFactory.cs" Link="TestMetadataFactory.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionApiTests.cs" Link="Completion/CompletionApiTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionAcceptanceTests.cs" Link="Completion/CompletionAcceptanceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Completion/CompletionMemberAccessTests.cs" Link="Completion/CompletionMemberAccessTests.cs" />
@@ -630,6 +632,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalStateContractTests.cs" Link="IncrementalStateContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalPlanContractTests.cs" Link="IncrementalPlanContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DescriptorTransferTests.cs" Link="DescriptorTransferTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalCompilationReuseTests.cs" Link="Workspaces/IncrementalCompilationReuseTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalBinderLifecycleTests.cs" Link="Workspaces/IncrementalBinderLifecycleTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NodeInterestSymbolDescriptorTests.cs" Link="NodeInterestSymbolDescriptorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalExecutableOwnerAnalyzerTests.cs" Link="IncrementalExecutableOwnerAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundConstructionTests.cs" Link="BoundConstructionTests.cs" />

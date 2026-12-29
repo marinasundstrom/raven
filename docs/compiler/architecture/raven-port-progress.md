@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exercise incremental compilation reuse and binder lifetimes (2026-12-29)
+
+The Raven semantic model now supplies the internal lifecycle snapshots,
+matched executable owners, changed-owner flags and node interest descriptors
+used by the existing workspace tests. Both parity projects share the same
+two test files, metadata fixture and xUnit output support.
+
+The baseline and both .NET 11 parity runs passed the same 120 cases by name.
+Raven used the whole completion snapshot with the seven internal observations
+from these two slices linked in. ILVerify passed all 14 selected testing
+methods. Coverage includes metadata context lifetime, local declarations,
+document diagnostics and edits that transfer or invalidate cached state.
+
 ## Share node interest and compilation unit import tests (2026-12-29)
 
 The Raven semantic model now exposes the same internal test observations for
