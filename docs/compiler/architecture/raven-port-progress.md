@@ -20,6 +20,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share optional analyzer diagnostics and edits (2026-12-29)
+
+Linked the original code-fix verifier and its test base alongside the analyzer
+verifier. The diagnostic ID checks and optional analyzer and code-fix suites
+passed the same 30 named cases in the original suite, C# parity project and
+standalone Raven library at 6e8be086a on .NET 11. Each compiler loaded its
+own build of the same optional analyzers.
+
 ## Exercise project package resolution across both libraries (2026-12-29)
 
 Linked the original ProjectFileNuGetReferenceTests source alongside its assets

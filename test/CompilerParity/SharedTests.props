@@ -73,6 +73,18 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentTests.cs" Link="Workspaces/DocumentTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceTests.cs" Link="Workspaces/WorkspaceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerInfrastructureTests.cs" Link="Workspaces/AnalyzerInfrastructureTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/CodeFixTestBase.cs" Link="Testing/CodeFixTestBase.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/CodeFixVerifier.cs" Link="Testing/CodeFixVerifier.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerDiagnosticIdValidatorTests.cs" Link="Workspaces/AnalyzerDiagnosticIdValidatorTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/AnalyzerDiagnosticIdUniquenessTests.cs" Link="Diagnostics/AnalyzerDiagnosticIdUniquenessTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnnecessaryTrailingSeparatorAnalyzerTests.cs" Link="Diagnostics/UnnecessaryTrailingSeparatorAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ConstructorParameterNamingAnalyzerTests.cs" Link="Diagnostics/ConstructorParameterNamingAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ConstructorParameterNamingCodeFixTests.cs" Link="Diagnostics/ConstructorParameterNamingCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLoopOverWhileTrueAnalyzerTests.cs" Link="Diagnostics/PreferLoopOverWhileTrueAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLoopOverWhileTrueCodeFixTests.cs" Link="Diagnostics/PreferLoopOverWhileTrueCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLetInsteadOfValCodeFixTests.cs" Link="Diagnostics/PreferLetInsteadOfValCodeFixTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferNewLineBetweenDeclarationsAnalyzerTests.cs" Link="Diagnostics/PreferNewLineBetweenDeclarationsAnalyzerTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferNewLineBetweenDeclarationsCodeFixTests.cs" Link="Diagnostics/PreferNewLineBetweenDeclarationsCodeFixTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerTestBase.cs" Link="Testing/AnalyzerTestBase.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../../src/Raven.CodeAnalysis.Testing/AnalyzerVerifier.cs" Link="Testing/AnalyzerVerifier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" Link="Diagnostics/PreferLetInsteadOfValAnalyzerTests.cs" />
