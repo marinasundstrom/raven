@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port combined document analyzer queries (2026-12-29)
+
+The document query now dispatches through the existing driver. The original
+C# implementation missed one projection in mixed macro files. Both versions
+run tree actions for each owned projection and compilation actions once,
+preserve compiler diagnostics after analyzer failures and defer allocating
+a combined set until an analyzer actually reports a result.
+
+On .NET 11 all six focused tests passed on both implementations, with 31
+adjacent C# tests green before and after. The 45-input Raven component
+passed ILVerify, 8,335 matching shared tests and 64 additional checks
+against the self-built library from 0b8c9fe37.
+
 ## Port workspace document diagnostics (2026-12-29)
 
 Shared diagnostic policy now applies severity, suppression and ordering to the

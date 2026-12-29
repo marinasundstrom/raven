@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Analyzer queries for mixed local macro documents visit both owned projections
+  and invoke compilation actions once per document.
+
 - Workspace syntax diagnostics now use the authored document, including
   local macro files, without compiling the project. Canceled document
   diagnostic requests stop before resolving project references.

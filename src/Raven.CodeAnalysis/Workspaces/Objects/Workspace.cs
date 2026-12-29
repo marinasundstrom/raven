@@ -847,62 +847,28 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
-        var solution = CurrentSolution;
-        var project = solution.GetProject(projectId)
-            ?? throw new ArgumentException("Project not found", nameof(projectId));
-
-        var document = project.GetDocument(documentId)
-            ?? throw new ArgumentException("Document not found", nameof(documentId));
-
-        var syntaxTree = document.SyntaxTree
-            ?? throw new InvalidOperationException("Document does not have a syntax tree.");
-
+        var (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken);
         var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
-        var diagnostics = compilation.GetDocumentDiagnostics(syntaxTree, analyzerOptions, cancellationToken).ToHashSet();
+        var diagnostics = compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken);
+        if (!compilation.Options.RunAnalyzers || project.AnalyzerReferences.Count == 0)
+            return diagnostics;
 
-        if (project.CompilationOptions?.RunAnalyzers != false)
+        HashSet<Diagnostic>? combined = null;
+        var includeCompilationActions = true;
+        foreach (var projection in compilation.GetDocumentSemanticTrees(tree))
         {
-            foreach (var reference in project.AnalyzerReferences)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                foreach (var analyzer in reference.GetAnalyzers())
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    if (!ShouldRunAnalyzer(analyzer, project.CompilationOptions, analyzerOptions))
-                        continue;
-
-                    var isInternalAnalyzer = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer);
-                    IEnumerable<Diagnostic> analyzerDiagnostics;
-                    try
-                    {
-                        analyzerDiagnostics = analyzer.Analyze(compilation, syntaxTree, cancellationToken);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch
-                    {
-                        // Analyzer failures should not stop normal compilation diagnostics.
-                        continue;
-                    }
-
-                    foreach (var diagnostic in analyzerDiagnostics)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternalAnalyzer);
-
-                        var mapped = compilation.ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false);
-                        if (mapped is not null)
-                            diagnostics.Add(mapped);
-                    }
-                }
-            }
+            cancellationToken.ThrowIfCancellationRequested();
+            var results = DocumentAnalyzerDriver.Run(project, projection, compilation, analyzerOptions,
+                Services.WorkspaceEventSink, cancellationToken, includeCompilationActions: includeCompilationActions);
+            // Compilation callbacks run once per document. Tree callbacks see each projection.
+            includeCompilationActions = false;
+            if (!results.IsEmpty)
+                AddDiagnostics(combined ??= diagnostics.ToHashSet(), results, cancellationToken);
         }
 
-        return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+        return combined is null
+            ? diagnostics
+            : combined.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
     }
 
     internal ImmutableArray<Diagnostic> GetDocumentAnalyzerDiagnostics(

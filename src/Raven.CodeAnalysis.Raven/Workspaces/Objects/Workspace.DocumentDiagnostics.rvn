@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis
 import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
+import System.Linq.*
 import System.Threading.*
 import Raven.CodeAnalysis.Syntax.*
 
@@ -13,6 +14,45 @@ public open partial class Workspace {
         let (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken)
         let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
         return compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken)
+    }
+
+    func GetDocumentDiagnosticsWithAnalyzers(projectId: ProjectId, documentId: DocumentId,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        let (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken)
+        let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+        let diagnostics = compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken)
+        if !compilation.Options.RunAnalyzers || project.AnalyzerReferences.Count == 0 {
+            return diagnostics
+        }
+
+        var combined: HashSet<Diagnostic>? = null
+        var includeCompilationActions = true
+        for projection in compilation.GetDocumentSemanticTrees(tree) {
+            cancellationToken.ThrowIfCancellationRequested()
+            let results = DocumentAnalyzerDriver.Run(project, projection, compilation, analyzerOptions,
+                Services.WorkspaceEventSink, cancellationToken, includeCompilationActions: includeCompilationActions)
+            // Compilation callbacks run once per document. Tree callbacks see each projection.
+            includeCompilationActions = false
+            if !results.IsEmpty {
+                let items = combined ?? diagnostics.ToHashSet()
+                AddDiagnostics(items, results, cancellationToken)
+                combined = items
+            }
+        }
+
+        let merged: HashSet<Diagnostic> = combined else {
+            return diagnostics
+        }
+        return merged.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
+    }
+
+    private static func AddDiagnostics(diagnostics: HashSet<Diagnostic>, source: IEnumerable<Diagnostic>,
+        cancellationToken: CancellationToken) {
+        for diagnostic in source {
+            cancellationToken.ThrowIfCancellationRequested()
+            diagnostics.Add(diagnostic)
+        }
     }
 
     private func GetDiagnosticInput(projectId: ProjectId, documentId: DocumentId,

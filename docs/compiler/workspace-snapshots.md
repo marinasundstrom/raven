@@ -54,3 +54,9 @@ compilation.
 `Workspace.GetDocumentDiagnostics` uses the project's analysis compilation to
 include semantic diagnostics. Both workspace entry points check cancellation
 before resolving the document or traversing dependencies.
+
+`GetDocumentDiagnosticsWithAnalyzers` combines compiler diagnostics with
+results from the document analyzer driver. Tree actions receive each owned
+projection of a mixed macro file. Compilation actions run once per document,
+on the consumer projection when present. Suppression and failure isolation
+follow the driver. Queries without analyzer results reuse compiler diagnostics.
