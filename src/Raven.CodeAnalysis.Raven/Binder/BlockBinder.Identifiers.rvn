@@ -1,0 +1,86 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : IdentifierServices {
+    private field _localDeclarationUpgradesInProgress: HashSet<SyntaxReferenceKey>?
+
+    private func BindIdentifierName(syntax: IdentifierNameSyntax,
+        allowEventAccess: bool = false, applyFlowNarrowing: bool = true) -> BoundExpression =>
+        IdentifierBinding.Bind(self, syntax, allowEventAccess, applyFlowNarrowing)
+
+    private func LookupIdentifierSymbol(syntax: IdentifierNameSyntax, name: string) -> Symbol? => match self {
+        TopLevelBinder topLevel => topLevel.LookupSymbolAt(name, syntax)
+        FunctionExpressionBinder lambda => lambda.LookupSymbolAt(name, syntax)
+        _ => LookupSymbol(name)
+    }
+
+    func IdentifierServices.LookupAt(syntax: IdentifierNameSyntax, name: string) -> Symbol? =>
+        LookupIdentifierSymbol(syntax, name)
+
+    func IdentifierServices.NeedsTypeArguments(type: NamedTypeSymbol) -> bool =>
+        RequiresExplicitTypeArguments(NormalizeDefinition(type))
+
+    func IdentifierServices.RebindLocal(declaration: VariableDeclaratorSyntax) -> LocalSymbol? {
+        if !SyntaxReferenceKey.TryCreate(declaration, out let key) {
+            return null
+        }
+
+        let upgrades = if let active: HashSet<SyntaxReferenceKey> = _localDeclarationUpgradesInProgress {
+            active
+        } else {
+            let created = HashSet<SyntaxReferenceKey>()
+            _localDeclarationUpgradesInProgress = created
+            created
+        }
+        if !upgrades.Add(key) {
+            return null
+        }
+
+        try {
+            return BindLocalDeclaration(declaration).Local
+        } finally {
+            upgrades.Remove(key)
+        }
+    }
+
+    func IdentifierServices.Narrow(access: BoundExpression, symbol: Symbol) -> BoundExpression {
+        if !Compilation!.Options.EnableIsNotNullNarrowing || !_isNotNullNarrowedSymbols.Contains(symbol) {
+            return access
+        }
+
+        let nullableType: TypeSymbol = access.Type else {
+            return access
+        }
+        if !nullableType.IsNullable || !nullableType.TryGetNullableUnderlyingType(out let candidate) {
+            return access
+        }
+        let underlyingType: TypeSymbol = candidate else {
+            return access
+        }
+
+        if nullableType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+            return BoundNullableValueExpression(access, underlyingType)
+        }
+
+        return BoundConversionExpression(
+            access,
+            underlyingType,
+            Conversion(isImplicit: true, isIdentity: true, isReference: !underlyingType.IsValueType),
+            isNullableSuppression: true)
+    }
+
+    // Known method groups do not need the final lexical type candidate.
+    func IdentifierServices.MethodCandidatesNamed(name: string) -> IEnumerable<Symbol> =>
+        BlockCandidates.Named(self, name, BlockLookupKind.MethodGroup)
+
+    private func HasUnionCase(name: string, typeArgumentCount: int? = null) -> bool =>
+        UnionCaseLookup.FindFirst(self, _containingSymbol, name, typeArgumentCount) is not null
+
+    func IdentifierServices.HasCase(name: string) -> bool => HasUnionCase(name)
+
+    func IdentifierServices.CacheFailure(syntax: IdentifierNameSyntax, error: BoundErrorExpression) =>
+        CacheBoundNode(syntax, error)
+}

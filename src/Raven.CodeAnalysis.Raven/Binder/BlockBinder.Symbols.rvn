@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : BlockSymbolServices {
+    val BlockSymbolServices.Scope: Binder => self
+
+    func BlockSymbolServices.EnsurePreceding(node: SyntaxNode) => EnsurePrecedingStatementDeclarations(node)
+
+    func BlockSymbolServices.AllowsDiscard(declaration: VariableDeclarationSyntax) -> bool => AllowsDiscard(declaration)
+
+    func BlockSymbolServices.Local(variable: VariableDeclaratorSyntax) -> LocalSymbol => BindDeclaredLocalSymbol(variable)
+
+    func BlockSymbolServices.BoundLocal(designation: SingleVariableDesignationSyntax) -> LocalSymbol? =>
+        (TryGetCachedBoundNode(designation) as BoundSingleVariableDesignator)?.Local
+
+    func BlockSymbolServices.BindLocal(designation: SingleVariableDesignationSyntax) -> LocalSymbol? =>
+        BindSingleVariableDesignation(designation)?.Local
+
+    func BlockSymbolServices.LocalType(declaration: BaseTypeDeclarationSyntax) -> Symbol =>
+        SemanticModel!.EnsureLocalTypeDeclarationBound(declaration, self)
+
+    func BlockSymbolServices.Label(statement: LabeledStatementSyntax) -> LabelSymbol => DeclareLabelSymbol(statement)
+
+    func BlockSymbolServices.OtherDeclaration(node: SyntaxNode) -> Symbol? => base.BindDeclaredSymbol(node)
+
+    func BlockSymbolServices.OtherReference(node: SyntaxNode) -> SymbolInfo => base.BindReferencedSymbol(node)
+
+    override func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? {
+        use scope = EnterSemanticQueryScope()
+        return BlockSymbolBinding.Declared(self, node)
+    }
+
+    override func BindReferencedSymbol(node: SyntaxNode) -> SymbolInfo {
+        use scope = EnterSemanticQueryScope()
+        return BlockSymbolBinding.Referenced(self, node)
+    }
+
+    internal override func BindIdentifierReference(node: IdentifierNameSyntax) -> SymbolInfo =>
+        BindIdentifierName(node, allowEventAccess: BlockSymbolBinding.IsEventTarget(node)).GetSymbolInfo()
+
+    internal override func BindInvocationReference(node: InvocationExpressionSyntax) -> SymbolInfo =>
+        BindInvocationExpressionCore(node).GetSymbolInfo()
+
+    internal override func BindMemberAccessReference(node: MemberAccessExpressionSyntax) -> SymbolInfo =>
+        BindMemberAccessExpression(node, allowEventAccess: BlockSymbolBinding.IsEventTarget(node)).GetSymbolInfo()
+
+    internal override func BindMemberBindingReference(node: MemberBindingExpressionSyntax) -> SymbolInfo =>
+        BindMemberBindingExpression(node, allowEventAccess: BlockSymbolBinding.IsEventTarget(node)).GetSymbolInfo()
+}

@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block symbol queries and identifier binding (2026-12-29)
+
+The Raven block binder now implements the declaration and reference
+queries, including the event access checks on identifiers and member
+accesses. Identifier lookup preserves the use site for top-level and
+lambda scopes. Both implementations allocate the recursion guard only
+when a local needs rebinding. The new shared test requests the same
+declaration recursively, cancels the outer attempt and retries it.
+
+Raven captures the non-null underlying type explicitly after a successful
+lookup. This follows the [nullability rules](../../lang/nullability.md)
+for conditional metadata attributes. The optional narrowing mode still
+distinguishes nullable value extraction from reference suppression.
+
+The .NET hybrid redirects all 26 methods in the two partials, including
+explicit interface implementations. The temporary host passes the block
+binder as an explicit receiver and calls the C# base implementations
+nonvirtually for unhandled declarations and references. The symbol queries
+also use the Raven query scopes from the previous slice. Specialized
+member and invocation binders remain in the C# host.
+
+The C# seed and both hybrid builds passed the same 372 focused and
+7,709 parity tests. Both Raven assemblies passed IL verification. Each
+host compiled a neoCLR fixture with an inferred local holding the result
+of an enum match. The interpreter and JIT both printed 8 and 6.
+
 ## Port block semantic queries (2026-12-29)
 
 The Raven block binder now handles expression-bodied members, nested

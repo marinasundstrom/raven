@@ -6,6 +6,8 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : IdentifierServices
 {
+    private HashSet<SyntaxReferenceKey>? _localDeclarationUpgradesInProgress;
+
     private BoundExpression BindIdentifierName(IdentifierNameSyntax syntax,
         bool allowEventAccess = false, bool applyFlowNarrowing = true)
         => IdentifierBinding.Bind(this, syntax, allowEventAccess, applyFlowNarrowing);
@@ -26,7 +28,11 @@ partial class BlockBinder : IdentifierServices
 
     LocalSymbol? IdentifierServices.RebindLocal(VariableDeclaratorSyntax declaration)
     {
-        if (!SyntaxReferenceKey.TryCreate(declaration, out var key) || !_localDeclarationUpgradesInProgress.Add(key))
+        if (!SyntaxReferenceKey.TryCreate(declaration, out var key))
+            return null;
+
+        var upgrades = _localDeclarationUpgradesInProgress ??= new();
+        if (!upgrades.Add(key))
             return null;
 
         try
@@ -35,16 +41,36 @@ partial class BlockBinder : IdentifierServices
         }
         finally
         {
-            _localDeclarationUpgradesInProgress.Remove(key);
+            upgrades.Remove(key);
         }
     }
 
     BoundExpression IdentifierServices.Narrow(BoundExpression access, Symbol symbol)
-        => ApplyIsNotNullNarrowing(access, symbol);
+    {
+        if (!Compilation.Options.EnableIsNotNullNarrowing ||
+            !_isNotNullNarrowedSymbols.Contains(symbol) ||
+            access.Type is not { IsNullable: true } nullableType ||
+            !nullableType.TryGetNullableUnderlyingType(out var underlyingType))
+        {
+            return access;
+        }
+
+        if (nullableType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
+            return new BoundNullableValueExpression(access, underlyingType);
+
+        return new BoundConversionExpression(
+            access,
+            underlyingType,
+            new Conversion(isImplicit: true, isIdentity: true, isReference: !underlyingType.IsValueType),
+            isNullableSuppression: true);
+    }
 
     // Known method groups do not need the final lexical type candidate.
     IEnumerable<Symbol> IdentifierServices.MethodCandidatesNamed(string name)
         => BlockCandidates.Named(this, name, BlockLookupKind.MethodGroup);
+
+    private bool HasUnionCase(string name, int? typeArgumentCount = null)
+        => UnionCaseLookup.FindFirst(this, _containingSymbol, name, typeArgumentCount) is not null;
 
     bool IdentifierServices.HasCase(string name) => HasUnionCase(name);
 

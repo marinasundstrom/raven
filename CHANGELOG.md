@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Block binders now allocate the recursion guard for incomplete local
+  declarations only when a lookup needs to retry binding.
+
 - Reduced temporary allocations during block semantic queries. Query
   scopes now release the binder lock even if snapshot setup or restoration
   fails.

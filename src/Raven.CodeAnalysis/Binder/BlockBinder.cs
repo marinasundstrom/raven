@@ -15,7 +15,6 @@ namespace Raven.CodeAnalysis;
 partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
     private MethodGroupBinding? _invocationResolver;
-    private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
     private int _tempCounter;
 
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
@@ -752,9 +751,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
     BoundExpression UnionInvocationServices.FieldValue(ExpressionSyntax expression, TypeSymbol? target)
         => ((ObjectInitializerServices)this).Right(expression, target);
 
-    private bool HasUnionCase(string name, int? typeArgumentCount = null)
-        => UnionCaseLookup.FindFirst(this, _containingSymbol, name, typeArgumentCount) is not null;
-
     private bool ReportAmbiguousUnionCase(SyntaxNode call, string name, int? typeArgumentCount = null)
     {
         if (UnionCaseLookup.FindAmbiguity(this, _containingSymbol, name, typeArgumentCount) is not { } pair)
@@ -777,26 +773,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
         _diagnostics.ReportNullableValueMemberAccess(
             receiver.Type.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
             receiverSyntax.GetLocation());
-    }
-
-    private BoundExpression ApplyIsNotNullNarrowing(BoundExpression expression, Symbol symbol)
-    {
-        if (!Compilation.Options.EnableIsNotNullNarrowing ||
-            !_isNotNullNarrowedSymbols.Contains(symbol) ||
-            expression.Type is not { IsNullable: true } nullableType ||
-            !nullableType.TryGetNullableUnderlyingType(out var underlyingType))
-        {
-            return expression;
-        }
-
-        if (nullableType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
-            return new BoundNullableValueExpression(expression, underlyingType);
-
-        return new BoundConversionExpression(
-            expression,
-            underlyingType,
-            new Conversion(isImplicit: true, isIdentity: true, isReference: !underlyingType.IsValueType),
-            isNullableSuppression: true);
     }
 
     private static bool IsErrorExpression(BoundExpression expression)
