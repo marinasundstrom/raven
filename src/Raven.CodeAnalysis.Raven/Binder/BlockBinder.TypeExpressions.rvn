@@ -1,0 +1,55 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : TypeQueryServices, TypeExpressionServices, LiteralBindingServices {
+    val TypeQueryServices.Scope: Binder => self
+
+    func TypeQueryServices.Resolve(syntax: TypeSyntax) -> TypeSymbol => ResolveTypeSyntaxOrError(syntax)
+
+    func TypeQueryServices.BindName(syntax: ExpressionSyntax) -> BoundExpression => BindExpression(syntax, allowReturn: false)
+
+    func TypeQueryServices.RememberMacro(syntax: ExpressionSyntax, macro: MacroSymbol) =>
+        CacheBoundNode(syntax, BoundErrorExpression(Compilation!.ErrorTypeSymbol, macro, BoundExpressionReason.None))
+
+    func TypeQueryServices.Member(receiver: BoundExpression, name: SyntaxToken, final: bool) -> BoundExpression =>
+        BindMemberAccessOnReceiver(receiver, SyntaxFactory.IdentifierName(name), preferMethods: final,
+            allowEventAccess: true, suppressNullWarning: true, receiverTypeForLookup: receiver.Type,
+            forceExtensionReceiver: true)
+
+    protected override func GetTargetType(node: SyntaxNode) -> TypeSymbol? => ContextualTypeBinding.Expected(self, node)
+
+    protected func BindTypeSyntaxAsExpression(syntax: TypeSyntax) -> BoundExpression => TypeExpressionBinding.Bind(self, syntax)
+
+    val TypeExpressionServices.Scope: Binder => self
+
+    val TypeExpressionServices.UnsafeEnabled: bool => IsUnsafeEnabled
+
+    func TypeExpressionServices.Accessible(type: TypeSymbol, location: Location) -> TypeSymbol =>
+        EnsureTypeAccessible(type, location)
+
+    func TypeExpressionServices.Find(name: string, arity: int) -> NamedTypeSymbol? => FindAccessibleNamedType(name, arity)
+
+    func TypeExpressionServices.Canonical(owner: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? =>
+        LookupCanonicalNamespaceType(owner, name, arity)
+
+    func TypeExpressionServices.Construct(definition: NamedTypeSymbol, syntax: GenericNameSyntax,
+        arguments: ImmutableArray<TypeSymbol>) -> TypeSymbol? {
+        if !ValidateTypeArgumentConstraints(definition, arguments,
+            func(i) => GetTypeArgumentLocation(syntax.TypeArgumentList.Arguments, syntax.GetLocation(), i)) {
+            return null
+        }
+        return TryConstructGeneric(definition, arguments, definition.Arity) ?? definition
+    }
+
+    func LiteralBindingServices.LiteralTarget(syntax: ExpressionSyntax) -> TypeSymbol? => GetTargetType(syntax)
+
+    func LiteralBindingServices.ResolveDefaultType(syntax: TypeSyntax) -> TypeSymbol =>
+        EnsureTypeAccessible(ResolveTypeSyntaxOrError(syntax), syntax.GetLocation())
+
+    func LiteralBindingServices.InvalidDefaultReturn(type: TypeSymbol, expression: BoundExpression, syntax: DefaultExpressionSyntax) -> bool =>
+        ReportStructUnionReturnMayBeDefault(type, expression, syntax)
+}

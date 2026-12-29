@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port expression services and type queries (2026-12-29)
+
+`BlockBinder.ExpressionServices.rvn` connects freestanding macro expansion,
+coalescing, instance receivers, tuple conversion, await checks, delegate
+conversion and propagation to the binder. Expansion retains the caller's
+return context. Propagation binds the operand with explicit returns disabled.
+Macro fragment binding can still override the expansion hooks.
+
+`BlockBinder.TypeExpressions.rvn` supplies contextual targets, type queries,
+generic construction and literal targets. Generic constraint failures retain
+the location of the corresponding type argument.
+
+The tuple mismatch diagnostic retains the C# assertion on `value.Type`.
+Raven warns with RAV0403. `TupleExpressionBinding.BindTargeted` handles
+method groups separately, and `ShouldAttemptConversion` requires a type
+for every other operand before the diagnostic can run.
+
+The .NET 11 component harness checked 49 new entry points, bringing the
+total to 592 methods across 55 BlockBinder partials. Both Raven assemblies
+passed IL verification and type loading. The reference and both hybrids
+passed the same 1,955 focused tests, 232 adjacent tests and 7,709 broader
+parity tests. The tuple cases include method groups and constant conversion
+at the byte boundary. These checks use a C# host and do not establish native
+execution or whole-library self-hosting.
+
 ## Port local binding, lookup and accessibility (2026-12-29)
 
 `BlockBinder.Locals.rvn` connects local declarations to initializer binding,
