@@ -82,8 +82,7 @@ internal class AttributeBinder(owner: Symbol, parent: Binder) : BlockBinder(owne
                 position += 1
             }
 
-            let target = GetParameterType(attributeType, index, false)
-            let enumTarget = target ?? GetParameterType(attributeType, index, true)
+            let (target, enumTarget) = AttributeArgumentTargets.Resolve(attributeType, index)
             var value = BindEnumConstant(expression, enumTarget) ?? BindImportedEnumConstant(expression) ??
                 BindArgumentValue(expression, target)
             if value is BoundErrorExpression || value.Type?.ContainsErrorType() == true {
@@ -199,46 +198,6 @@ internal class AttributeBinder(owner: Symbol, parent: Binder) : BlockBinder(owne
         }
 
         return null
-    }
-
-    private static func GetParameterType(attributeType: NamedTypeSymbol, position: int, enumOnly: bool) -> TypeSymbol? {
-        if position < 0 {
-            return null
-        }
-
-        var target: TypeSymbol? = null
-        for constructor in attributeType.Constructors {
-            if constructor.IsStatic || constructor.Parameters.Length <= position {
-                continue
-            }
-
-            var candidate = constructor.Parameters[position].Type
-            if enumOnly {
-                candidate = candidate.UnwrapLiteralType() ?? candidate
-                if candidate is not NamedTypeSymbol { TypeKind: TypeKind.Enum } {
-                    continue
-                }
-            }
-
-            if target is TypeSymbol previous && !HaveSameTypeIdentity(previous, candidate) {
-                return null
-            }
-
-            if target is null || enumOnly {
-                target = candidate
-            }
-        }
-
-        return target
-    }
-
-    private static func HaveSameTypeIdentity(left: TypeSymbol, right: TypeSymbol) -> bool {
-        if SymbolEqualityComparer.Default.Equals(left, right) {
-            return true
-        }
-
-        return left is NamedTypeSymbol a && right is NamedTypeSymbol b &&
-            string.Equals(a.ToFullyQualifiedMetadataName(), b.ToFullyQualifiedMetadataName(), StringComparison.Ordinal)
     }
 
     private func BindNamedArgument(attributeType: NamedTypeSymbol, name: string, expression: ExpressionSyntax,

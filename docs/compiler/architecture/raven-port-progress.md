@@ -20,6 +20,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Share attribute argument targets with completion (2026-12-29)
+
+C# and Raven now resolve the ordinary parameter type and the unique enum
+candidate together. The shared tests check one read of the constructor
+list and each applicable parameter list, without claiming a timing gain.
+Named assignments leave the positional index unchanged. Re-reading a
+syntax list can create fresh wrappers, so argument lookup matches the
+underlying node, position and syntax tree. Both implementations previously
+missed the first argument when comparing wrappers by reference.
+
+Before the fix, the completion service returned no `Friday` for
+`[Choice(42, .Fr)]` with `DayOfWeek` and `string` overloads. Two different
+enum types still yield no unique target.
+
+On .NET 11, 139 shared tests matched by name in C# and the Raven component.
+The 36 Raven inputs included the updated binder and passed ILVerify.
+A separate probe explicitly referenced the component binder and bound
+`[Choice(42, .Friday)]` to the `DayOfWeek` overload. The supporting library
+was the hybrid snapshot. Whole-library rebuilding and native neoCLR
+execution remain separate checks.
+
+The wider C# run passed 457 cases, retaining all 411 completion and
+adjacent tests and 38 attribute binding tests plus eight additions.
+
 ## Port attribute name completion (2026-12-29)
 
 The provider resolves receivers and filters accessibility. The C# and Raven

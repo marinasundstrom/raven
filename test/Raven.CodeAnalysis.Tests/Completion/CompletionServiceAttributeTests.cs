@@ -10,6 +10,30 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 
 public class CompletionServiceAttributeTests
 {
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void OverloadedAttributeOffersTheOnlyEnumTarget()
+    {
+        const string code = """
+            class ChoiceAttribute : System.Attribute {
+                init(id: int, day: System.DayOfWeek) {}
+                init(id: int, text: string) {}
+            }
+
+            [Choice(42, .Fr)]
+            class Widget {}
+            """;
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default);
+
+        var position = code.IndexOf(".Fr", StringComparison.Ordinal) + 3;
+        var items = new CompletionService().GetCompletions(compilation, tree, position);
+        var friday = Assert.Single(items.Where(item => item.DisplayText == "Friday"));
+        Assert.Equal("Fr", tree.GetText().ToString(friday.ReplacementSpan));
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData("Pu|ff", "Pure")]

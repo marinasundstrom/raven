@@ -22,7 +22,12 @@ Attribute name completion filters on the text before the caret and replaces
 the entire identifier under it. For example, accepting `Obsolete` at
 `[System.Obs|cure]` produces `[System.Obsolete]`. The qualifier stays intact.
 Typing part of the `Attribute` suffix still matches the full type name.
-Inside the argument list, ordinary argument completion takes over.
+For a positional argument, binding and completion use the same constructor
+parameter lookup. Named assignments do not advance the position. When
+constructors disagree on a type but exactly one enum type occurs at that
+position, a leading dot can target that enum. For example, with overloads
+taking `string` and `System.DayOfWeek`, `.Fr` offers `Friday`. Two different
+enum types leave the target ambiguous.
 
 Import and ordinary symbol completions escape names using the parse options of
 the file being edited. For example, a type named `char` is inserted as `@char`

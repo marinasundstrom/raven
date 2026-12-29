@@ -91,8 +91,7 @@ internal sealed class AttributeBinder(Symbol owner, Binder parent) : BlockBinder
 
             // Only positional arguments advance the target parameter index.
             var index = argumentSyntax.NameColon is null ? position++ : -1;
-            var targetType = GetParameterType(attributeType, index, enumOnly: false);
-            var enumTargetType = targetType ?? GetParameterType(attributeType, index, enumOnly: true);
+            var (targetType, enumTargetType) = AttributeArgumentTargets.Resolve(attributeType, index);
             BoundExpression boundArgumentExpression;
             if (enumTargetType is not null &&
                 TryBindAttributeEnumConstant(argumentSyntax.Expression, enumTargetType, out var enumConstant))
@@ -236,52 +235,6 @@ internal sealed class AttributeBinder(Symbol owner, Binder parent) : BlockBinder
 
         bound = new BoundMemberAccessExpression(new BoundTypeExpression(enumType), field);
         return true;
-    }
-
-    private static TypeSymbol? GetParameterType(NamedTypeSymbol attributeType, int position, bool enumOnly)
-    {
-        if (position < 0)
-            return null;
-
-        TypeSymbol? target = null;
-        foreach (var constructor in attributeType.Constructors)
-        {
-            if (constructor.IsStatic || constructor.Parameters.Length <= position)
-                continue;
-
-            var candidate = constructor.Parameters[position].Type;
-            if (enumOnly)
-            {
-                candidate = candidate.UnwrapLiteralType() ?? candidate;
-                if (candidate is not NamedTypeSymbol { TypeKind: TypeKind.Enum })
-                    continue;
-            }
-
-            if (target is not null && !HaveSameTypeIdentity(target, candidate))
-                return null;
-
-            if (target is null || enumOnly)
-                target = candidate;
-        }
-
-        return target;
-    }
-
-    private static bool HaveSameTypeIdentity(TypeSymbol left, TypeSymbol right)
-    {
-        if (SymbolEqualityComparer.Default.Equals(left, right))
-            return true;
-
-        if (left is NamedTypeSymbol leftNamed &&
-            right is NamedTypeSymbol rightNamed)
-        {
-            return string.Equals(
-                leftNamed.ToFullyQualifiedMetadataName(),
-                rightNamed.ToFullyQualifiedMetadataName(),
-                StringComparison.Ordinal);
-        }
-
-        return false;
     }
 
     private NamedTypeSymbol? BindAttributeType(TypeSyntax attributeName)

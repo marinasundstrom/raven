@@ -1422,31 +1422,15 @@ public static class CompletionProvider
         {
             var argument = memberBinding.GetAncestor<ArgumentSyntax>();
             var attribute = argument?.GetAncestor<AttributeSyntax>();
-            if (argument is null ||
-                attribute?.ArgumentList is null ||
-                argument.NameColon is not null)
-            {
-                return null;
-            }
-
-            var arguments = attribute.ArgumentList.Arguments;
-            var argumentIndex = -1;
-            for (var i = 0; i < arguments.Count; i++)
-            {
-                if (ReferenceEquals(arguments[i], argument))
-                {
-                    argumentIndex = i;
-                    break;
-                }
-            }
-
-            if (argumentIndex < 0)
+            if (argument is null || attribute is null)
                 return null;
 
-            var attributeType = TryResolveAttributeType(attribute);
-            return attributeType is null
-                ? null
-                : TryGetAttributeConstructorParameterType(attributeType, arguments, argumentIndex);
+            var position = AttributeArgumentTargets.GetPosition(attribute, argument);
+            if (position < 0 || TryResolveAttributeType(attribute) is not { } attributeType)
+                return null;
+
+            var targets = AttributeArgumentTargets.Resolve(attributeType, position);
+            return targets.Target ?? targets.EnumTarget;
         }
 
         NamedTypeSymbol? TryResolveAttributeType(AttributeSyntax attribute)
@@ -1464,58 +1448,6 @@ public static class CompletionProvider
 
             return binder.LookupType(attributeName) as NamedTypeSymbol
                 ?? model.Compilation.GetTypeByMetadataName(attributeName) as NamedTypeSymbol;
-        }
-
-        static TypeSymbol? TryGetAttributeConstructorParameterType(
-            NamedTypeSymbol attributeType,
-            SeparatedSyntaxList<ArgumentSyntax> arguments,
-            int argumentIndex)
-        {
-            if (arguments[argumentIndex].NameColon is not null)
-                return null;
-
-            var positionalIndex = 0;
-            for (var i = 0; i < argumentIndex; i++)
-            {
-                if (arguments[i].NameColon is null)
-                    positionalIndex++;
-            }
-
-            TypeSymbol? targetType = null;
-            foreach (var constructor in attributeType.Constructors.Where(static constructor => !constructor.IsStatic))
-            {
-                if (constructor.Parameters.Length <= positionalIndex)
-                    continue;
-
-                var parameterType = constructor.Parameters[positionalIndex].Type;
-                if (targetType is null)
-                {
-                    targetType = parameterType;
-                    continue;
-                }
-
-                if (!HaveSameTypeIdentity(targetType, parameterType))
-                    return null;
-            }
-
-            return targetType;
-        }
-
-        static bool HaveSameTypeIdentity(TypeSymbol left, TypeSymbol right)
-        {
-            if (SymbolEqualityComparer.Default.Equals(left, right))
-                return true;
-
-            if (left is NamedTypeSymbol leftNamed &&
-                right is NamedTypeSymbol rightNamed)
-            {
-                return string.Equals(
-                    leftNamed.ToFullyQualifiedMetadataName(),
-                    rightNamed.ToFullyQualifiedMetadataName(),
-                    StringComparison.Ordinal);
-            }
-
-            return false;
         }
 
         bool TryCollectLiteralMembers(TypeSymbol? type, List<Symbol> results)

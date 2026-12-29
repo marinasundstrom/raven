@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Attribute argument completion now offers enum members after a leading dot
+  when overloads include a single enum type alongside non-enum alternatives.
+
 - Attribute completion now filters up to the caret when editing an existing
   name and replaces the whole identifier, preserving any namespace qualifier.
 
