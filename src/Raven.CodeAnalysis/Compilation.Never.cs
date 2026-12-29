@@ -6,9 +6,9 @@ public partial class Compilation
     {
         get
         {
-            bool native = Options.TargetPlatform == TargetPlatform.NeoCLR;
-            var name = native ? "System.Never" : "Raven.Never";
-            var owner = native ? Options.MetadataImportOptions?.CoreAssemblyName ?? "System.Runtime" : "Raven.Core";
+            var runtime = _target.RuntimeContract;
+            var name = runtime.GetSpecialTypeMetadataName(SpecialType.Never);
+            var owner = runtime.NeverAssemblyName;
             return (AssemblyName == owner ? GetTypeByMetadataName(name) : GetTypeByMetadataName(name, owner))
                 ?? (NamedTypeSymbol)ErrorTypeSymbol;
         }

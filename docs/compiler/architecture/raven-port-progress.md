@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Align Never lookup behind the target runtime contract (2026-12-29)
+
+Ported the C# compilation property and moved the metadata name and owner
+selection behind the runtime contracts in both compilers. Seven new shared
+cases cover .NET with custom imports, the neoCLR bridge preset, explicit
+and unspecified neoCLR core names, and unrelated assemblies with lookalikes.
+
+On .NET 11 all 27 focused tests matched by name in C# and a Raven component
+linked into the earlier library. The component passed ILVerify. Including
+the original 24 .NET Never tests with the same Raven.Core fixture brought
+the matching total to 51. The additional tests used a temporary project.
+The neoCLR cases exercised compiler policy with metadata doubles. No
+native runtime was executed. The ongoing bootstrap predates this slice.
+
 ## Reconcile symbol display helpers (2026-12-29)
 
 The API comparison found a C#-only internal extension,

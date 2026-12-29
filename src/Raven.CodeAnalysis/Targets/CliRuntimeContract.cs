@@ -11,6 +11,8 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
 
     protected CompilationOptions Options { get; } = options;
 
+    internal virtual string NeverMetadataName => "Raven.Never";
+    internal virtual string NeverAssemblyName => "Raven.Core";
     internal abstract string TupleTypeName { get; }
     internal virtual string RecordCloneMethodName => "<Clone>$";
     internal virtual string RecordEquatableTypeName => "System.IEquatable`1";
@@ -236,7 +238,7 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
             SpecialType.System_ValueTuple_T7 => $"{TupleTypeName}`7",
             SpecialType.System_ValueTuple_TRest => $"{TupleTypeName}`8",
             SpecialType.System_Type => "System.Type",
-            SpecialType.Never => Options.TargetPlatform == TargetPlatform.NeoCLR ? "System.Never" : "Raven.Never",
+            SpecialType.Never => NeverMetadataName,
             SpecialType.System_Exception => "System.Exception",
             SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine => AsyncStateMachineTypeName,
             _ => throw new InvalidOperationException("Special type is not supported."),

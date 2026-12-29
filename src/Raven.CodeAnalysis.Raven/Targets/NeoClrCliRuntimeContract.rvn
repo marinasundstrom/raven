@@ -18,6 +18,10 @@ internal  partial class NeoClrCliRuntimeContract(options: CompilationOptions): C
 
     internal override val RecordEquatableTypeName: string => "System.EquatableTo`1"
 
+    internal override val NeverMetadataName: string => "System.Never"
+
+    internal override val NeverAssemblyName: string => PreferredSpecialTypeAssemblyName
+
     internal override val TupleTypeName: string => "System.Tuple"
 
     internal override val UsesStructuralTuples: bool => true

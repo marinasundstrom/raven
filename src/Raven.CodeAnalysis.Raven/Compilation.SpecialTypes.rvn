@@ -38,19 +38,7 @@ public open partial class Compilation : SpecialTypeLookupServices {
 
     internal func LookupSpecialType(services: SpecialTypeLookupServices, specialType: SpecialType) -> NamedTypeSymbol {
         if specialType == SpecialType.Never {
-            let native = Options.TargetPlatform == TargetPlatform.NeoCLR
-            let name = if native then "System.Never" else "Raven.Never"
-            let owner = if native {
-                Options.MetadataImportOptions?.CoreAssemblyName ?? "System.Runtime"
-            } else {
-                "Raven.Core"
-            }
-            let marker = if AssemblyName == owner {
-                GetTypeByMetadataName(name)
-            } else {
-                GetTypeByMetadataName(name, owner)
-            }
-            return marker ?? services.MissingSpecialType
+            return NeverType
         }
         if specialType == SpecialType.System_Unit {
             return services.UnitTypeSymbol

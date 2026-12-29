@@ -113,6 +113,41 @@ public sealed class SpecialTypeLookupTests
         Assert.Same(services.MissingSpecialType, compilation.LookupSpecialType(services, SpecialType.System_Object));
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNetNeverRequiresRavenCoreEvenWithCustomImports(bool available)
+    {
+        var options = CompilationOptions.DotNet.WithMetadataImportOptions(new MetadataImportOptions("Core"));
+        VerifyNever(options, "Raven.Core", "Raven.Never", available);
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(null, true)]
+    [InlineData(null, false)]
+    [InlineData("Core", true)]
+    [InlineData("Core", false)]
+    public void NeoClrNeverRequiresSelectedCore(string? owner, bool available)
+    {
+        var imports = owner is null ? new MetadataImportOptions() : new MetadataImportOptions(owner);
+        var options = CompilationOptions.NeoCLR.WithMetadataImportOptions(imports);
+        VerifyNever(options, owner ?? "System.Runtime", "System.Never", available);
+    }
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrBridgeNeverUsesProfileCore() =>
+        VerifyNever(CompilationOptions.NeoCLR, NeoClrCliProfile.CoreAssemblyName, "System.Never", true);
+
+    private static void VerifyNever(CompilationOptions options, string owner, string name, bool available)
+    {
+        var services = new Services(options);
+        var expected = available ? Named(owner, name) : null;
+        var compilation = Create(services, [("Other", Named("Other", name)), (owner, expected)]);
+        var actual = compilation.GetSpecialType(SpecialType.Never);
+        Assert.Same(expected ?? compilation.ErrorTypeSymbol, actual);
+        Assert.Same(actual, compilation.NeverType);
+    }
+
     private static Compilation Create(Services services, (string Name, NamedTypeSymbol? Type)[] providers, Action<Compilation>? beforeSecond = null)
     {
         var setup = new CompilationSetupTests.Services();

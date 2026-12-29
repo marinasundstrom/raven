@@ -15,6 +15,10 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
     }
     = options
 
+    internal virtual val NeverMetadataName: string => "Raven.Never"
+
+    internal virtual val NeverAssemblyName: string => "Raven.Core"
+
     internal abstract val TupleTypeName: string {
         get;
     }
@@ -218,7 +222,7 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
             SpecialType.System_ValueTuple_T7 =>"${TupleTypeName}`7"
             SpecialType.System_ValueTuple_TRest =>"${TupleTypeName}`8"
             SpecialType.System_Type => "System.Type"
-            SpecialType.Never => if Options.TargetPlatform == TargetPlatform.NeoCLR then "System.Never" else "Raven.Never"
+            SpecialType.Never => NeverMetadataName
             SpecialType.System_Exception => "System.Exception"
             SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine => AsyncStateMachineTypeName
             _ => throw InvalidOperationException("Special type is not supported.")

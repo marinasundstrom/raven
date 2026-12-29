@@ -173,6 +173,16 @@ metadata name `System.ObsoleteAttribute` after attribute resolution. An
 unrelated short name cannot trigger RAV0505 or stop the search. Invalid
 imported tuple signatures still take diagnostic precedence.
 
+**Bottom type lookup.** Both compiler implementations ask the runtime
+contract for the metadata name and assembly of `SpecialType.Never`. The
+.NET default uses `Raven.Never` in `Raven.Core` even with a custom platform
+core. neoCLR uses `System.Never` in the selected import core. The CLI bridge
+selects `NeoCLR.CoreProbe`, and an unspecified import core falls back to
+`System.Runtime`. When compiling the owner itself, lookup includes source
+declarations. For consumers, a reference with a different assembly name
+cannot supply the marker. Selecting a custom core for lookup does not
+extend the public identity predicate below.
+
 **Bottom type identity.** The public `NeverTypeFacts.IsNever(TypeSymbol?)`
 extension recognizes the top-level, non-generic `Raven.Never` in
 `Raven.Core` and `System.Never` in `System.Runtime`. It returns false for

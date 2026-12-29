@@ -14,6 +14,8 @@ internal sealed partial class NeoClrCliRuntimeContract(CompilationOptions option
     internal override string UnionInterfaceTypeName => "System.Runtime.CompilerServices.UnionValue";
     internal override string AsyncStateMachineTypeName => "System.Runtime.CompilerServices.AsyncStateMachine";
     internal override string RecordEquatableTypeName => "System.EquatableTo`1";
+    internal override string NeverMetadataName => "System.Never";
+    internal override string NeverAssemblyName => PreferredSpecialTypeAssemblyName;
     internal override string TupleTypeName => "System.Tuple";
     internal override bool UsesStructuralTuples => true;
     internal override bool UsesModuleDeclarations => true;
