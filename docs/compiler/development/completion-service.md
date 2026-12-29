@@ -51,6 +51,14 @@ A missing identifier gets an empty replacement span. The import lookup
 accepts tabs after `import` and keeps the wildcard separate from symbol
 names, including a declaration literally named `__import_wildcard`.
 
+Import and contextual lookup both check explicit type arguments on a
+qualified name. For example, `System.Collections.Generic.List<int>`
+selects the one-parameter type. Neither `System<int>` nor
+`System.Environment<int>` supplies an import receiver. For ordinary member
+access, a value already resolved in scope takes precedence over a type
+with the same name. When recovering a type parameter, lookup continues
+through enclosing declarations until it finds the matching name.
+
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 

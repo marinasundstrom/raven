@@ -79,6 +79,16 @@ public class ImportCompletionTests
         Assert.DoesNotContain(items, item => item.DisplayText == excluded);
     }
 
+    [Theory]
+    [InlineData("import System.Environment<int>.|")]
+    [InlineData("import System<int>.|")]
+    [InlineData("import Library.Box<int, int, int>.|")]
+    public void ExplicitTypeArgumentsRequireMatchingArity(string source)
+    {
+        Assert.True(TryComplete(source, out var items));
+        Assert.Empty(items);
+    }
+
     [Fact]
     public void UnresolvedReceiverIsHandledWithoutSuggestions()
     {

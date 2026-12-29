@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed completion treating explicitly generic import names as namespaces
+  or types with a different number of type parameters. Ordinary member
+  completion now respects a value that shadows a type, and type parameter
+  lookup checks enclosing declarations when a method has no matching name.
+
 - Fixed member completion suggesting members of a local after its
   declaring block had ended.
 

@@ -31,7 +31,7 @@ internal static class ImportCompletion {
             return false
         }
 
-        let receiver: NamespaceOrTypeSymbol = TryResolveImportNamespaceOrType(compilation, receiverName) else {
+        let receiver: NamespaceOrTypeSymbol = CompletionNameLookup.Root(compilation, receiverName) else {
             completions = ImmutableArray<CompletionItem>.Empty
             return true
         }
@@ -86,80 +86,6 @@ internal static class ImportCompletion {
     private static func IsAtImportCompletionName(qualified: QualifiedNameSyntax, token: SyntaxToken, position: int) -> bool =>
         position >= token.Position || (token.IsMissing && position >= qualified.DotToken.Span.End)
 
-    private static func TryResolveImportNamespaceOrType(compilation: Compilation, name: NameSyntax) -> NamespaceOrTypeSymbol? =>
-        match name {
-            IdentifierNameSyntax identifier => LookupRootMember(compilation, identifier.Identifier.ValueText, 0)
-            QualifiedNameSyntax qualified => TryResolveImportQualifiedNamespaceOrType(compilation, qualified)
-            GenericNameSyntax generic => LookupRootMember(compilation, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count)
-            _ => null
-        }
-
-    private static func TryResolveImportQualifiedNamespaceOrType(compilation: Compilation, qualified: QualifiedNameSyntax) -> NamespaceOrTypeSymbol? {
-        let left: NamespaceOrTypeSymbol = TryResolveImportNamespaceOrType(compilation, qualified.Left) else {
-            return null
-        }
-
-        return match qualified.Right {
-            IdentifierNameSyntax identifier => LookupQualifiedMember(compilation, left, identifier.Identifier.ValueText, 0)
-            GenericNameSyntax generic => LookupQualifiedMember(compilation, left, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count)
-            _ => null
-        }
-    }
-
-    private static func LookupRootMember(compilation: Compilation, name: string, arity: int) -> NamespaceOrTypeSymbol? {
-        if string.IsNullOrWhiteSpace(name) {
-            return null
-        }
-
-        compilation.EnsureSetup()
-        return LookupQualifiedMember(compilation, compilation.GlobalNamespace, name, arity)
-    }
-
-    private static func LookupQualifiedMember(compilation: Compilation, container: NamespaceOrTypeSymbol?, name: string, arity: int) -> NamespaceOrTypeSymbol? {
-        if container is null || string.IsNullOrWhiteSpace(name) {
-            return null
-        }
-
-        if let namespaceSymbol: NamespaceSymbol = container {
-            let directMember: NamespaceOrTypeSymbol? = namespaceSymbol.LookupNamespace(name) as NamespaceOrTypeSymbol
-                ?? SelectTypeMember(namespaceSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), arity)
-                ?? namespaceSymbol.LookupType(name)
-            if directMember is not null {
-                return directMember
-            }
-
-            for member in GetNamespaceCompletionMembers(compilation, namespaceSymbol).OfType<NamespaceOrTypeSymbol>() {
-                if !string.Equals(member.Name, name, StringComparison.Ordinal) {
-                    continue
-                }
-
-                if member is NamedTypeSymbol namedType && namedType.Arity != arity {
-                    continue
-                }
-
-                return member
-            }
-
-            return null
-        }
-
-        if let typeSymbol: TypeSymbol = container {
-            return SelectTypeMember(typeSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), arity)
-        }
-
-        return null
-    }
-
-    private static func SelectTypeMember(candidates: IEnumerable<NamedTypeSymbol>, arity: int) -> NamedTypeSymbol? {
-        for candidate in candidates {
-            if candidate.Arity == arity {
-                return candidate
-            }
-        }
-
-        return null
-    }
-
     private static func BuildImportDirectiveMemberCompletions(compilation: Compilation, nsOrType: NamespaceOrTypeSymbol,
         prefix: string, replacementSpan: TextSpan, enableCharKeyword: bool) -> ImmutableArray<CompletionItem> {
         let completions = ImmutableArray.CreateBuilder<CompletionItem>()
@@ -194,7 +120,7 @@ internal static class ImportCompletion {
         return completions.ToImmutable()
     }
 
-    private static func GetNamespaceCompletionMembers(compilation: Compilation, namespaceSymbol: NamespaceSymbol) -> IEnumerable<Symbol> {
+    static func GetNamespaceCompletionMembers(compilation: Compilation, namespaceSymbol: NamespaceSymbol) -> IEnumerable<Symbol> {
         let includeNamespaceMembers = compilation.Options.AllowNamespaceMembers && compilation.Options.AllowNamespaceMemberImports
         return namespaceSymbol.GetMembers()
             .Concat(compilation.GetNamespaceMembers(namespaceSymbol, includeNamespaceMembers))

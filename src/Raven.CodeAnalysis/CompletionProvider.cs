@@ -118,210 +118,7 @@ public static class CompletionProvider
             return null;
         }
 
-        static bool IsUsableNamespaceOrTypeSymbol(NamespaceOrTypeSymbol symbol)
-            => symbol is not ErrorTypeSymbol and not TypeSymbol { TypeKind: TypeKind.Error };
-
-        static NamespaceOrTypeSymbol? AsUsableNamespaceOrTypeSymbol(Symbol? symbol)
-        {
-            var namespaceOrType = symbol?.UnderlyingSymbol as NamespaceOrTypeSymbol;
-            return namespaceOrType is not null && IsUsableNamespaceOrTypeSymbol(namespaceOrType)
-                ? namespaceOrType
-                : null;
-        }
-
-        NamespaceOrTypeSymbol? TryResolveNamespaceOrType(NameSyntax name)
-        {
-            var resolved = AsUsableNamespaceOrTypeSymbol(receivers.PreferredSymbol(name));
-            if (resolved is not null)
-                return resolved;
-
-            return name switch
-            {
-                IdentifierNameSyntax identifier => TryResolveIdentifierNamespaceOrType(identifier),
-                QualifiedNameSyntax qualified => TryResolveQualifiedNamespaceOrType(qualified),
-                GenericNameSyntax generic => TryResolveGenericNamespaceOrType(generic),
-                _ => null
-            };
-        }
-
-        NamespaceOrTypeSymbol? TryResolveImportNamespaceOrType(NameSyntax name)
-        {
-            return name switch
-            {
-                IdentifierNameSyntax identifier => TryResolveIdentifierNamespaceOrType(identifier),
-                QualifiedNameSyntax qualified => TryResolveImportQualifiedNamespaceOrType(qualified),
-                GenericNameSyntax generic => TryResolveGenericNamespaceOrType(generic),
-                _ => null
-            };
-        }
-
-        NamespaceOrTypeSymbol? TryResolveImportQualifiedNamespaceOrType(QualifiedNameSyntax qualified)
-        {
-            var left = TryResolveImportNamespaceOrType(qualified.Left);
-            if (left is null)
-                return null;
-
-            return qualified.Right switch
-            {
-                IdentifierNameSyntax identifier => LookupQualifiedMember(left, identifier.Identifier.ValueText, arity: 0),
-                GenericNameSyntax generic => LookupQualifiedMember(left, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count),
-                _ => null
-            };
-        }
-
-        NamespaceOrTypeSymbol? TryResolveIdentifierNamespaceOrType(IdentifierNameSyntax identifier)
-        {
-            var name = identifier.Identifier.ValueText;
-            if (string.IsNullOrWhiteSpace(name))
-                return null;
-
-            if (TryResolveEnclosingTypeParameter(identifier, name) is { } typeParameter)
-                return typeParameter;
-
-            return AsUsableNamespaceOrTypeSymbol(binder.LookupType(name))
-                ?? binder.LookupNamespace(name)
-                ?? AsUsableNamespaceOrTypeSymbol(binder.LookupSymbol(name))
-                ?? LookupRootMember(name, arity: 0);
-        }
-
-        TypeParameterSymbol? TryResolveEnclosingTypeParameter(SyntaxNode node, string name)
-        {
-            foreach (var ancestor in node.Ancestors())
-            {
-                switch (ancestor)
-                {
-                    case MethodDeclarationSyntax methodDeclaration
-                        when model.GetDeclaredSymbol(methodDeclaration) is MethodSymbol method:
-                        return method.TypeParameters.FirstOrDefault(typeParameter => typeParameter.Name == name);
-
-                    case FunctionStatementSyntax functionStatement
-                        when model.GetDeclaredSymbol(functionStatement) is MethodSymbol function:
-                        return function.TypeParameters.FirstOrDefault(typeParameter => typeParameter.Name == name);
-
-                    case TypeDeclarationSyntax typeDeclaration
-                        when model.GetDeclaredSymbol(typeDeclaration) is NamedTypeSymbol type:
-                        return type.TypeParameters.FirstOrDefault(typeParameter => typeParameter.Name == name);
-
-                    case InterfaceDeclarationSyntax interfaceDeclaration
-                        when model.GetDeclaredSymbol(interfaceDeclaration) is NamedTypeSymbol @interface:
-                        return @interface.TypeParameters.FirstOrDefault(typeParameter => typeParameter.Name == name);
-                }
-            }
-
-            return null;
-        }
-
-        NamespaceOrTypeSymbol? TryResolveQualifiedNamespaceOrType(QualifiedNameSyntax qualified)
-        {
-            var left = TryResolveNamespaceOrType(qualified.Left);
-            if (left is null)
-                return TryResolveRootNamespaceOrType(qualified);
-
-            var member = qualified.Right switch
-            {
-                IdentifierNameSyntax identifier => LookupQualifiedMember(left, identifier.Identifier.ValueText, arity: 0),
-                GenericNameSyntax generic => LookupQualifiedMember(left, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count),
-                _ => null
-            };
-
-            return member ?? TryResolveRootNamespaceOrType(qualified);
-        }
-
-        NamespaceOrTypeSymbol? TryResolveGenericNamespaceOrType(GenericNameSyntax generic)
-        {
-            var arity = generic.TypeArgumentList.Arguments.Count;
-            var name = generic.Identifier.ValueText;
-
-            var namedType = binder.LookupSymbols(name)
-                .OfType<NamedTypeSymbol>()
-                .FirstOrDefault(candidate => candidate.Arity == arity && IsUsableNamespaceOrTypeSymbol(candidate));
-
-            return namedType
-                ?? AsUsableNamespaceOrTypeSymbol(binder.LookupSymbol(name))
-                ?? LookupRootMember(name, arity);
-        }
-
-        NamespaceOrTypeSymbol? TryResolveRootNamespaceOrType(NameSyntax name)
-        {
-            return name switch
-            {
-                IdentifierNameSyntax identifier => LookupRootMember(identifier.Identifier.ValueText, arity: 0),
-                GenericNameSyntax generic => LookupRootMember(generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count),
-                QualifiedNameSyntax qualified => TryResolveRootQualifiedNamespaceOrType(qualified),
-                _ => null
-            };
-        }
-
-        NamespaceOrTypeSymbol? TryResolveRootQualifiedNamespaceOrType(QualifiedNameSyntax qualified)
-        {
-            var left = TryResolveRootNamespaceOrType(qualified.Left);
-            if (left is null)
-                return null;
-
-            return qualified.Right switch
-            {
-                IdentifierNameSyntax identifier => LookupQualifiedMember(left, identifier.Identifier.ValueText, arity: 0),
-                GenericNameSyntax generic => LookupQualifiedMember(left, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count),
-                _ => null
-            };
-        }
-
-        NamespaceOrTypeSymbol? LookupRootMember(string name, int arity)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-                return null;
-
-            model.Compilation.EnsureSetup();
-
-            return LookupQualifiedMember(model.Compilation.GlobalNamespace, name, arity);
-        }
-
-        NamespaceOrTypeSymbol? LookupQualifiedMember(NamespaceOrTypeSymbol? container, string name, int arity)
-        {
-            if (container is null || string.IsNullOrWhiteSpace(name))
-                return null;
-
-            if (container is NamespaceSymbol namespaceSymbol)
-            {
-                var directMember = (NamespaceOrTypeSymbol?)namespaceSymbol.LookupNamespace(name)
-                    ?? SelectTypeMember(namespaceSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), arity)
-                    ?? (NamespaceOrTypeSymbol?)namespaceSymbol.LookupType(name);
-                if (directMember is not null)
-                    return directMember;
-
-                foreach (var member in GetNamespaceCompletionMembers(namespaceSymbol).OfType<NamespaceOrTypeSymbol>())
-                {
-                    if (!string.Equals(member.Name, name, StringComparison.Ordinal))
-                        continue;
-
-                    if (member is NamedTypeSymbol namedType && namedType.Arity != arity)
-                        continue;
-
-                    return member;
-                }
-
-                return null;
-            }
-
-            if (container is TypeSymbol typeSymbol)
-            {
-                return SelectTypeMember(typeSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), arity);
-            }
-
-            return null;
-        }
-
-        static NamedTypeSymbol? SelectTypeMember(IEnumerable<NamedTypeSymbol> candidates, int arity)
-        {
-            foreach (var candidate in candidates)
-            {
-                if (candidate.Arity == arity)
-                    return candidate;
-            }
-
-            return null;
-        }
-
+        var names = new CompletionNameLookup(receivers);
         var tokenValueText = forceInsertionAtCaret ? string.Empty : GetCompletionPrefix(token);
         var hasExistingArgumentList = token.Parent?.AncestorsAndSelf()
             .OfType<InvocationExpressionSyntax>()
@@ -440,18 +237,6 @@ public static class CompletionProvider
                 Description: SafeToDisplayString(symbol),
                 Symbol: symbol
             ));
-        }
-
-        NamespaceOrTypeSymbol? TryResolveAttributeCompletionReceiver(NameSyntax name)
-        {
-            var metadataName = name.ToString();
-            if (model.Compilation.SymbolLookup.GetNamespace(metadataName) is { } namespaceSymbol)
-                return namespaceSymbol;
-
-            if (TryResolveNamespaceOrType(name) is { } resolved)
-                return resolved;
-
-            return model.Compilation.SymbolLookup.GetTypeByMetadataNameSourceFirst(metadataName);
         }
 
         void AddWildcardImportCompletion(string prefix, TextSpan replacementSpan)
@@ -612,7 +397,7 @@ public static class CompletionProvider
         NamedTypeSymbol? TryResolveAttributeType(AttributeSyntax attribute)
         {
             if (attribute.Name is NameSyntax name &&
-                TryResolveNamespaceOrType(name) is NamedTypeSymbol namedType &&
+                names.Resolve(name) is NamedTypeSymbol namedType &&
                 AttributeCompletion.IsAttributeType(namedType))
             {
                 return namedType;
@@ -786,7 +571,7 @@ public static class CompletionProvider
             {
                 if (IsAtImportCompletionName(qualified, importNameToken, position))
                 {
-                    var symbol = TryResolveImportNamespaceOrType(qualified.Left);
+                    var symbol = names.Resolve(qualified.Left, isImport: true);
                     if (symbol is NamespaceOrTypeSymbol nsOrType)
                     {
                         var prefix = GetCompletionPrefix(importNameToken);
@@ -833,7 +618,7 @@ public static class CompletionProvider
                 var nameToken = aliasSimple.Identifier;
                 if (position >= nameToken.Position)
                 {
-                    var symbol = TryResolveImportNamespaceOrType(qualified.Left);
+                    var symbol = names.Resolve(qualified.Left, isImport: true);
                     if (symbol is NamespaceOrTypeSymbol nsOrType)
                     {
                         var prefix = nameToken.ValueText;
@@ -1022,7 +807,7 @@ public static class CompletionProvider
         {
             IEnumerable<Symbol> candidates = site.Receiver is null
                 ? binder.LookupAvailableSymbols().OfType<NamedTypeSymbol>().Where(IsAccessible)
-                : TryResolveAttributeCompletionReceiver(site.Receiver) switch
+                : names.AttributeReceiver(site.Receiver) switch
                 {
                     NamespaceSymbol ns => GetNamespaceCompletionMembers(ns),
                     { } receiver => receiver.GetMembers().Where(IsAccessible),
@@ -1038,7 +823,7 @@ public static class CompletionProvider
             if (access.OrdinaryAccess is { } ordinary && IsImportLineCompletionContext(ordinary))
             {
                 if (access.Receiver is NameSyntax importReceiver &&
-                    TryResolveImportNamespaceOrType(importReceiver) is { } importSymbol)
+                    names.Resolve(importReceiver, isImport: true) is { } importSymbol)
                 {
                     AddImportDirectiveMemberCompletions(importSymbol, access.Prefix, access.ReplacementSpan);
                 }
@@ -1049,7 +834,7 @@ public static class CompletionProvider
             Symbol? symbol;
             TypeSymbol? type;
             if (access.OrdinaryAccess is not null && access.Receiver is NameSyntax name &&
-                TryResolveNamespaceOrType(name) is { } namespaceOrType)
+                names.Resolve(name) is { } namespaceOrType)
             {
                 symbol = namespaceOrType;
                 type = namespaceOrType as TypeSymbol;
@@ -1070,9 +855,7 @@ public static class CompletionProvider
             (!forceInsertionAtCaret || simple.Identifier.IsMissing))
         {
             var isImportLineCompletion = IsImportLineCompletionContext(qualifiedName);
-            var symbol = (Symbol?)(isImportLineCompletion
-                ? TryResolveImportNamespaceOrType(qualifiedName.Left)
-                : TryResolveNamespaceOrType(qualifiedName.Left));
+            Symbol? symbol = names.Resolve(qualifiedName.Left, isImportLineCompletion);
             var prefix = GetCompletionPrefix(simple.Identifier);
             var nameSpan = isImportLineCompletion
                 ? GetImportCompletionReplacementSpan(simple.Identifier, position)

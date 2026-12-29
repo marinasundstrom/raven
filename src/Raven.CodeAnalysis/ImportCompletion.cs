@@ -35,7 +35,7 @@ internal static class ImportCompletion
             receiverName is null)
             return false;
 
-        var receiver = TryResolveImportNamespaceOrType(compilation, receiverName);
+        var receiver = CompletionNameLookup.Root(compilation, receiverName);
         if (receiver is null)
         {
             completions = ImmutableArray<CompletionItem>.Empty;
@@ -100,92 +100,6 @@ internal static class ImportCompletion
         => position >= token.Position ||
            (token.IsMissing && position >= qualified.DotToken.Span.End);
 
-    private static NamespaceOrTypeSymbol? TryResolveImportNamespaceOrType(Compilation compilation, NameSyntax name)
-    {
-        return name switch
-        {
-            IdentifierNameSyntax identifier => LookupRootMember(compilation, identifier.Identifier.ValueText, 0),
-            QualifiedNameSyntax qualified => TryResolveImportQualifiedNamespaceOrType(compilation, qualified),
-            GenericNameSyntax generic => LookupRootMember(compilation, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count),
-            _ => null
-        };
-    }
-
-    private static NamespaceOrTypeSymbol? TryResolveImportQualifiedNamespaceOrType(Compilation compilation, QualifiedNameSyntax qualified)
-    {
-        var left = TryResolveImportNamespaceOrType(compilation, qualified.Left);
-        if (left is null)
-            return null;
-
-        return qualified.Right switch
-        {
-            IdentifierNameSyntax identifier => LookupQualifiedMember(compilation, left, identifier.Identifier.ValueText, arity: 0),
-            GenericNameSyntax generic => LookupQualifiedMember(compilation, left, generic.Identifier.ValueText, generic.TypeArgumentList.Arguments.Count),
-            _ => null
-        };
-    }
-
-    private static NamespaceOrTypeSymbol? LookupRootMember(
-        Compilation compilation,
-        string name,
-        int arity)
-    {
-        if (string.IsNullOrWhiteSpace(name))
-            return null;
-
-        compilation.EnsureSetup();
-
-        return LookupQualifiedMember(compilation, compilation.GlobalNamespace, name, arity);
-    }
-
-    private static NamespaceOrTypeSymbol? LookupQualifiedMember(
-        Compilation compilation,
-        NamespaceOrTypeSymbol? container,
-        string name,
-        int arity)
-    {
-        if (container is null || string.IsNullOrWhiteSpace(name))
-            return null;
-
-        if (container is NamespaceSymbol namespaceSymbol)
-        {
-            var directMember = (NamespaceOrTypeSymbol?)namespaceSymbol.LookupNamespace(name)
-                ?? SelectTypeMember(namespaceSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), arity)
-                ?? (NamespaceOrTypeSymbol?)namespaceSymbol.LookupType(name);
-            if (directMember is not null)
-                return directMember;
-
-            foreach (var member in GetNamespaceCompletionMembers(compilation, namespaceSymbol).OfType<NamespaceOrTypeSymbol>())
-            {
-                if (!string.Equals(member.Name, name, StringComparison.Ordinal))
-                    continue;
-
-                if (member is NamedTypeSymbol namedType && namedType.Arity != arity)
-                    continue;
-
-                return member;
-            }
-
-            return null;
-        }
-
-        if (container is TypeSymbol typeSymbol)
-            return SelectTypeMember(typeSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), arity);
-
-        return null;
-    }
-
-    private static NamedTypeSymbol? SelectTypeMember(IEnumerable<NamedTypeSymbol> candidates, int arity)
-    {
-        foreach (var candidate in candidates)
-        {
-            if (candidate.Arity == arity)
-                return candidate;
-        }
-
-        return null;
-    }
-
     private static ImmutableArray<CompletionItem> BuildImportDirectiveMemberCompletions(
         Compilation compilation,
         NamespaceOrTypeSymbol nsOrType,
@@ -232,7 +146,7 @@ internal static class ImportCompletion
         return completions.ToImmutable();
     }
 
-    private static IEnumerable<Symbol> GetNamespaceCompletionMembers(Compilation compilation, NamespaceSymbol namespaceSymbol)
+    internal static IEnumerable<Symbol> GetNamespaceCompletionMembers(Compilation compilation, NamespaceSymbol namespaceSymbol)
     {
         var includeNamespaceMembers = compilation.Options.AllowNamespaceMembers &&
                                       compilation.Options.AllowNamespaceMemberImports;

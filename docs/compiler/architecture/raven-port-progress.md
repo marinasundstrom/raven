@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Namespace and type completion lookup (2026-12-29)
+
+Ported scoped lookup for namespace, type, attribute and import receivers.
+The import fast path shares qualified lookup without requiring a semantic
+model. Explicit type arguments require matching arity. Ordinary lookup
+respects value shadowing and searches past unrelated method type parameters.
+The [stabilization notes](syntactic-and-semantic-stabilization.md#qualified-names-during-completion)
+record the two invalid import cases reproduced on the previous Raven component.
+
+On .NET 11, 467 shared cases matched by name. The wider C# suite retained
+all 582 baseline cases and passed 594. The 72-input Raven component passed
+IL verification and ran against the existing hybrid library. No whole-library
+rebuild or native neoCLR execution was part of this check.
+
 ## Member receiver resolution (2026-12-29)
 
 Ported receiver resolution for member completion, including suppressed

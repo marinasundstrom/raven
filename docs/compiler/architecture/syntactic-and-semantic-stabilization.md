@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Qualified names during completion
+
+The Raven import path offered members for `import System<int>.` and
+`import System.Environment<int>.`. It tried a namespace before checking
+type arguments and a type by name after the exact arity lookup failed.
+The import and contextual paths now share qualified lookup. Explicit type
+arguments require a named type with matching arity. This affects editor
+suggestions only.
+
+For ordinary access, a parameter named `Counter` hides the type `Counter`.
+Type parameter recovery inside `Host<T>.Run<U>` searches for `T` on
+the containing type after finding no match on the method.
+
 ## Receiver scope during completion
 
 In `if flag { let hidden = "text" }` followed by `hidden.Le` outside
