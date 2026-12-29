@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Classify macro declaration targets (2026-12-29)
+
+Both implementations use `MacroDeclarationTargets` to determine attached
+targets from parameter types and freestanding invocation positions from
+return types. The ordered target list is immutable and shared across
+lookups. Syntax symbols are still resolved per compilation. The Raven
+declaration dispatcher still needs the macro registration and validation
+steps in `DeclareMacroSymbol`.
+
+On .NET 11 the C# host and a hybrid using both Raven classification entry
+points passed the same 459 macro tests, 30 macro symbol tests and 7,709
+parity tests. The Raven assembly passed IL verification. All 2,845 source
+inputs parsed. Direct semantic checks passed for the classifier, macro
+parameter roles and inheritance helpers.
+
 ## Connect declaration diagnostics to the Raven signature pass (2026-12-29)
 
 Five existing C# semantic model helpers now have Raven counterparts for

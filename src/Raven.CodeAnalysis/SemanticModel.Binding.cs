@@ -372,7 +372,7 @@ public partial class SemanticModel
         if (targetParameters.FirstOrDefault().Syntax is { } targetSyntax)
         {
             var targetParameter = targetParameters[0].Symbol;
-            var target = GetMacroTarget(targetParameter.Type);
+            var target = MacroDeclarationTargets.GetAttachedTarget(Compilation, targetParameter.Type);
             symbol.SetTarget(target, targetParameter);
             if (target == MacroTarget.None)
             {
@@ -389,7 +389,8 @@ public partial class SemanticModel
         }
         else
         {
-            var invocationTargets = GetMacroInvocationTargets(
+            var invocationTargets = MacroDeclarationTargets.GetInvocationTargets(
+                Compilation,
                 symbol.ReturnType,
                 declaration.ReturnType.Type);
             symbol.SetInvocationTargets(invocationTargets);
@@ -544,129 +545,6 @@ public partial class SemanticModel
                     contextParameter.Syntax.TypeAnnotation!.Type.GetLocation());
             }
         }
-    }
-
-    private TypeSymbol GetMacroTargetSyntaxType(MacroTarget target)
-    {
-        var metadataName = target switch
-        {
-            MacroTarget.Type => "Raven.CodeAnalysis.Syntax.BaseTypeDeclarationSyntax",
-            MacroTarget.Method => "Raven.CodeAnalysis.Syntax.MethodDeclarationSyntax",
-            MacroTarget.Property => "Raven.CodeAnalysis.Syntax.PropertyDeclarationSyntax",
-            MacroTarget.Field => "Raven.CodeAnalysis.Syntax.FieldDeclarationSyntax",
-            MacroTarget.Event => "Raven.CodeAnalysis.Syntax.EventDeclarationSyntax",
-            MacroTarget.Parameter => "Raven.CodeAnalysis.Syntax.ParameterSyntax",
-            MacroTarget.Accessor => "Raven.CodeAnalysis.Syntax.AccessorDeclarationSyntax",
-            MacroTarget.Constructor => "Raven.CodeAnalysis.Syntax.ConstructorDeclarationSyntax",
-            _ => "Raven.CodeAnalysis.Syntax.SyntaxNode"
-        };
-
-        return Compilation.GetTypeByMetadataName(metadataName)
-            ?? Compilation.ErrorTypeSymbol;
-    }
-
-    private MacroTarget GetMacroTarget(TypeSymbol type)
-    {
-        var unionCaseType = Compilation.GetTypeByMetadataName(
-            "Raven.CodeAnalysis.Syntax.CaseDeclarationSyntax");
-        if (unionCaseType is not null &&
-            (SymbolEqualityComparer.Default.Equals(type, unionCaseType) ||
-             type.IsDerivedFrom(unionCaseType)))
-        {
-            return MacroTarget.Type;
-        }
-
-        foreach (var target in new[]
-        {
-            MacroTarget.Type,
-            MacroTarget.Method,
-            MacroTarget.Property,
-            MacroTarget.Field,
-            MacroTarget.Event,
-            MacroTarget.Parameter,
-            MacroTarget.Accessor,
-            MacroTarget.Constructor
-        })
-        {
-            var targetType = GetMacroTargetSyntaxType(target);
-            if (SymbolEqualityComparer.Default.Equals(type, targetType) ||
-                type.IsDerivedFrom(targetType))
-            {
-                return target;
-            }
-        }
-
-        return MacroTarget.None;
-    }
-
-    private MacroInvocationTargets GetMacroInvocationTargets(
-        TypeSymbol type,
-        TypeSyntax? syntax = null)
-    {
-        if (MacroParameterRoleFacts.IsExpressionSyntaxFacade(type))
-            return MacroInvocationTargets.Expression;
-
-        if (type is NamedTypeSymbol { TypeArguments.Length: 1 } namedType &&
-            Compilation.GetTypeByMetadataName(
-                "Raven.CodeAnalysis.Syntax.SyntaxList`1") is NamedTypeSymbol syntaxListType &&
-            SymbolEqualityComparer.Default.Equals(
-                namedType.OriginalDefinition,
-                syntaxListType) &&
-            IsMacroSyntaxType(
-                namedType.TypeArguments[0],
-                "Raven.CodeAnalysis.Syntax.MemberDeclarationSyntax"))
-        {
-            return MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember;
-        }
-
-        if (syntax is UnionTypeSyntax && type is NamedTypeSymbol inlineUnion)
-        {
-            var targets = MacroInvocationTargets.None;
-            foreach (var memberType in inlineUnion.TypeArguments)
-                targets |= GetMacroInvocationTargets(memberType);
-
-            return targets;
-        }
-
-        if (type is UnionSymbol union)
-        {
-            var targets = MacroInvocationTargets.None;
-            foreach (var memberType in union.MemberTypes)
-                targets |= GetMacroInvocationTargets(memberType);
-
-            if (targets != MacroInvocationTargets.None)
-                return targets;
-        }
-
-        if (IsExactMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.SyntaxNode"))
-            return MacroInvocationTargets.AllSingleNode;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.ExpressionSyntax"))
-            return MacroInvocationTargets.Expression;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.StatementSyntax"))
-            return MacroInvocationTargets.Statement;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.MemberDeclarationSyntax"))
-            return MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.TypeSyntax"))
-            return MacroInvocationTargets.Type;
-        if (IsMacroSyntaxType(type, "Raven.CodeAnalysis.Syntax.PatternSyntax"))
-            return MacroInvocationTargets.Pattern;
-
-        return MacroInvocationTargets.None;
-    }
-
-    private bool IsMacroSyntaxType(TypeSymbol type, string metadataName)
-    {
-        var categoryType = Compilation.GetTypeByMetadataName(metadataName);
-        return categoryType is not null &&
-            (SymbolEqualityComparer.Default.Equals(type, categoryType) ||
-             type.IsDerivedFrom(categoryType));
-    }
-
-    private bool IsExactMacroSyntaxType(TypeSymbol type, string metadataName)
-    {
-        var categoryType = Compilation.GetTypeByMetadataName(metadataName);
-        return categoryType is not null &&
-            SymbolEqualityComparer.Default.Equals(type, categoryType);
     }
 
     private void ValidateMacroContributionStatements(
