@@ -297,3 +297,59 @@ Shared C# tests execute against both implementations, covering disabled paths,
 record equality, deltas, concurrent increments, binder keys, resets, summaries and
 conditional/readonly metadata. These are compiler-host tests on modern .NET;
 native neoCLR atomic/timing APIs remain a future hosting requirement.
+
+## LINQ code fix allocations
+
+On 2026-12-29, applying the RAV9014 fix for `xs.ElementAt(0)` in a
+16,447-character file saved **33,566 bytes per edit (4.3%)** in C#.
+In the 63-character file the saving was **512 bytes (0.3%)**. These
+are median allocated bytes per operation. This probe measures neither
+elapsed time nor whole-compiler performance.
+
+| Provider | 63 characters | 16,447 characters |
+| --- | ---: | ---: |
+| C# original, two edits | 162,218 | 773,372 |
+| C# trial, one edit starting before the identifier | 169,708 | 713,934 |
+| C# final, one edit starting after the identifier | 161,706 | 739,806 |
+| Raven component, final | 158,492 | 666,172 |
+
+The first trial saved more on the large file but regressed on the small
+one. Leaving the original method name outside the edit avoided that
+regression. An isolated comparison changed only the replacement start
+and the matching replacement text. Small-file allocations fell from
+169,708 to 161,650 bytes before adding the final name check. The experiment
+isolates the effect of the edit range, without identifying which parser
+or workspace allocations account for the difference.
+
+[Raw samples](linq-fix-measurements.csv) include three rounds per case.
+The first four runs follow the table order. The `isolated-` runs compiled
+the provider separately in Debug against one compiler assembly. They
+cover the original, the initial trial, a trial reducing token and separator
+lookups, and the narrower edit respectively. The lookup trial saved only
+480 bytes on the small file and did not resolve the regression.
+
+The C# baseline used the provider from `8c7bafa0d` and the final run used
+`66f5caf7d`. Both Debug builds included the in-progress workspace and
+event fixes. The intermediate trial was uncommitted. The Raven run used
+the 77-source component from the [LINQ port](../architecture/raven-port-progress.md#port-the-linq-error-and-optional-value-fixes-2026-12-29)
+with the self-built library at `0b8c9fe37`, using the same reference
+arrangement as the workspace syntax probe. There was no prior Raven
+provider to benchmark. Compare the C# revisions for the measured change.
+
+Run the Release probe on each .NET 11 compiler assembly. Measurements used
+Apple M1 arm64, SDK 11.0.100 and runtime 11.0.0.
+
+```sh
+dotnet build tools/CompilerTextAllocationProbe -c Release -p:WarningLevel=0 \
+  -p:CompilerPath="$PWD/src/Raven.CodeAnalysis/bin/Debug/net11.0/Raven.CodeAnalysis.dll"
+DOTNET_PROCESSOR_COUNT=2 DOTNET_gcServer=0 DOTNET_TieredCompilation=0 \
+  dotnet tools/CompilerTextAllocationProbe/bin/Release/net11.0/CompilerTextAllocationProbe.dll --linq-fix
+```
+
+The probe supplies the diagnostic, queries the fix and applies it to the
+same original solution each time. It checks the resulting text before
+warmup. The larger file adds 16,384 characters to a trailing comment.
+Each workload warms up for 100 operations, then measures thread-local
+allocation over three batches of 500, with forced collections outside
+the batches. The 17 shared analyzer and action tests passed in both
+implementations on .NET 11.

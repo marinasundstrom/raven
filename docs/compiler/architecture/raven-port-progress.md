@@ -27,7 +27,8 @@ and a trailing comma. The error factory edit starts after the original
 method identifier. Both implementations now use one text change instead
 of copying the entire source twice. The first version replaced the whole
 identifier, which increased allocations on a small document. The narrower
-edit reduced them in both C# workloads.
+edit reduced them in both C# workloads. See the [measurements and raw
+samples](../api/performance.md#linq-code-fix-allocations).
 
 On .NET 11, 17 analyzer and action cases matched in C# and the Raven
 component. All 17 adjacent C# cases and five new cases passed. IL
