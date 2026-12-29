@@ -8,6 +8,41 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class NullableUserDefinedConversionTests
 {
     [Fact]
+    public void NullableReferencesRetainImplicitOperatorForReturnsAndArguments()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Label {
+                static func implicit(value: Label) -> string => "translated"
+            }
+
+            static class Probe {
+                static func Convert(value: Label?) -> string? => value
+
+                static func Pass(value: Label?) -> bool => !string.IsNullOrWhiteSpace(value)
+            }
+            """);
+        var compilation = Compilation.Create("NullableImplicitConversion", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var convert = compilation.GetTypeByMetadataName("Probe")!.GetMembers("Convert").OfType<MethodSymbol>().Single();
+        var conversion = compilation.ClassifyConversion(convert.Parameters[0].Type, convert.ReturnType);
+        Assert.True(conversion.IsUserDefined && conversion.IsImplicit);
+        Assert.False(conversion.IsLifted);
+        Assert.Equal("op_Implicit", conversion.MethodSymbol!.Name);
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        var label = Activator.CreateInstance(loaded.Assembly.GetType("Label")!);
+        foreach (var value in new[] { label, null })
+        {
+            Assert.Equal("translated", probe.GetMethod("Convert")!.Invoke(null, [value]));
+            Assert.Equal(true, probe.GetMethod("Pass")!.Invoke(null, [value]));
+        }
+    }
+
+    [Fact]
     public void NullableXmlAttributeCastUsesImportedOperatorForValueAndNull()
     {
         var tree = SyntaxTree.ParseText("""

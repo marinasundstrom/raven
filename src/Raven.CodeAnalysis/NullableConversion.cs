@@ -49,6 +49,9 @@ internal static class NullableConversion
                 if (from.IsValueType == to.IsValueType)
                 {
                     var inner = host.ClassifyConversion(from, to, includeUserDefined);
+                    // Reference annotations do not lift an operator or skip the call for null.
+                    if (inner.IsUserDefined && from.IsReferenceType && to.IsReferenceType)
+                        return inner;
                     if (inner.Exists)
                         return Lift(inner, inner.IsImplicit, inner.IsIdentity, inner.IsReference || !to.IsValueType);
                 }

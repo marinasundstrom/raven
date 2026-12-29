@@ -8791,6 +8791,15 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### User-defined conversions between annotated references
+
+The shared conversion classifier preserves the selected operator and its
+implicit or explicit direction between nullable references. It reports
+`IsLifted == false`. The .NET emitter calls that operator for both null and
+non-null inputs. The portable backend already selects a direct user call
+when storage types and the target signature contract permit it. This does
+not extend nullable support on native targets.
+
 ### Direct receivers in mutation binding
 
 A field or property accessed directly through `self` already has a stable

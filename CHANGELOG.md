@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed skipped user-defined conversions between nullable references in
+  arguments and returns. These conversions now report `IsLifted == false`.
+
 - Fixed .NET verification failures when constructor deconstruction assigns
   readonly fields through implicit or explicit `self`.
 

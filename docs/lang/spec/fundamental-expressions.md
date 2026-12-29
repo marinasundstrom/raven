@@ -22,6 +22,9 @@ applicability still uses the annotated parameter and return types. For example,
 `(string?)attribute` can call the imported operator for an `XAttribute?` value,
 including null input. An applicable operator controls the conversion result;
 reference annotations do not turn that call into a null-short-circuit operation.
+The same rule applies to implicit conversions in arguments and returns.
+When both reference types have nullable annotations, the selected operator
+still runs for a null input. Nullable value types retain their lifting rules.
 
 When multiple conversion operators apply, Raven prefers implicit operators.
 Within the remaining set, a winner must be at least as good as each alternative

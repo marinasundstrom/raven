@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve user conversions between annotated references (2026-12-29)
+
+PrettyGreenTreePrinter exposed a skipped LocalizableString conversion. The
+seed produced two verifier errors for a reduced argument and return. Both
+classifiers now keep the reference operator unlifted. The portable backend
+already selects compatible user calls directly. No native run was made.
+
+The new null and non-null regression failed before the change. On .NET 11
+both the seed and Raven classifier hybrid verified the reduced image and
+passed four focused tests, 210 adjacent cases and 7,724 parity cases each.
+The separate whole-library run predates this fix.
+
+The document-only check reported RAV0103 on the unchanged named.SpecialType
+access. A three-file reduction without user conversions reproduced missing
+inherited interface members and assignability. Track that independently of
+the conversion fix.
+
 ## Direct self in deconstruction assignments (2026-12-29)
 
 PENamedTypeSymbol exposed four readonly-field verification failures.
