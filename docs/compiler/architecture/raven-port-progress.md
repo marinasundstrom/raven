@@ -20,6 +20,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve macro contracts across the bootstrap boundary (2026-12-29)
+
+Building Raven.Macros with the C# driver for the Raven implementation exposed
+a duplicate host reference during local macro partitioning. The resulting
+GetContext<T> could reject TokenTreeMacroContext at emit time. One successful
+build also bound to the wrong compiler and failed macro fragment lookup.
+
+The explicit-copy regression failed before the fix. All 51 focused .NET 11
+C# tests passed after it, including three contract reference cases, with 49
+also in C# parity. Compiled the Raven metadata helper and the exact reference
+selection method in isolation and checked fallback plus both compiler DLLs.
+The rebuilt plugin's PE references contain only the Raven implementation of
+the compiler. All 12 unused-local analyzer tests passed with that plugin on
+the standalone library from 6e8be086a. That library predates the fix to the
+Raven producer. Requalify the producer on the next updated whole-library build.
+
 ## Run analyzer and code-fix behavior on the standalone Raven library (2026-12-29)
 
 Shared 47 more original test files covering initialization, unused members,

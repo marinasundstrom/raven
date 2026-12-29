@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate macro contract references when building the standard macros
+  for the Raven-written compiler on .NET. Mixing the host and target contracts
+  could break generic constraint checks or produce an unloadable plugin.
+
 - The Raven-written bound tree walker now visits nested pattern operands in
   source order and treats variable expressions as leaves, matching C#.
 

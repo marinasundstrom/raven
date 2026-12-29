@@ -194,7 +194,8 @@ public open partial class Compilation : FunctionExpressionServices, CallbackInfe
             let file: PortableExecutableReference = reference else {
                 continue
             }
-            if string.Equals(file.FilePath, path, StringComparison.OrdinalIgnoreCase) {
+            if string.Equals(file.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+                MacroAssemblyMetadata.IsContractsAssembly(file.FilePath) {
                 return references
             }
         }

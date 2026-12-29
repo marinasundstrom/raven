@@ -233,7 +233,8 @@ public partial class Compilation
         foreach (var reference in references)
         {
             if (reference is PortableExecutableReference file &&
-                string.Equals(file.FilePath, path, StringComparison.OrdinalIgnoreCase))
+                (string.Equals(file.FilePath, path, StringComparison.OrdinalIgnoreCase) ||
+                 MacroAssemblyMetadata.IsContractsAssembly(file.FilePath)))
             {
                 return references;
             }

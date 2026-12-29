@@ -11,6 +11,17 @@ internal static class MacroAssemblyMetadata {
 
     private const CompilerPluginAttributeName: string = "RavenCompilerPluginAttribute"
 
+    // Check only likely candidates. A file name alone does not establish identity.
+    internal static func IsContractsAssembly(path: string) -> bool {
+        let name = Path.GetFileNameWithoutExtension(path)
+        if name != "Raven.CodeAnalysis" && name != "Raven.CodeAnalysis.Raven" {
+            return false
+        }
+
+        let identity = GetAssemblyName(path)
+        return identity == "Raven.CodeAnalysis" || identity == "Raven.CodeAnalysis.Raven"
+    }
+
     static func HasCompilerPluginMarker(assemblyPath: string) -> bool {
         try {
             use stream = File.OpenRead(assemblyPath)

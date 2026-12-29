@@ -1081,6 +1081,11 @@ var ravenCodeAnalysisPath = ResolveAndCopyLocalDependency(
     path => IsAssemblyCompatibleWithTargetFramework(path, version.Moniker),
     copyLocal: false,
     ravenCodeAnalysisCandidates.ToArray());
+
+// The standard plugin can be built for a different compiler than the driver.
+if (string.Equals(assemblyName, "Raven.Macros", StringComparison.OrdinalIgnoreCase))
+    ravenCodeAnalysisPath = additionalRefs.FirstOrDefault(MacroAssemblyMetadata.IsContractsAssembly) ?? ravenCodeAnalysisPath;
+
 var ravenMacrosCandidates = RepositoryDependencyCandidates.Create(
     AppContext.BaseDirectory,
     repositoryRoot,

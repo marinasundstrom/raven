@@ -1043,6 +1043,21 @@ metadata. The shared text bootstrap test compiles the independent text sources
 against framework references alone, loads the resulting assembly and executes
 it. A full rebuild of the compiler library is a separate qualification step.
 
+### Macro contract identity on .NET
+
+Build the standard macro plugin against the compiler that will load it.
+The driver building Raven.Macros honors an explicit compiler reference.
+When a source file mixes local macros and consumer declarations, both
+compilers preserve explicit contract references and supply the host copy
+only when needed. Use the standard Raven.CodeAnalysis.dll or
+Raven.CodeAnalysis.Raven.dll filename. The filename filters candidates
+before the compiler checks the assembly name in PE metadata.
+
+Inspect the emitted plugin's assembly references and run a macro through
+the consuming compiler. A successful build alone can hide a reference to
+the wrong implementation. The two libraries define distinct CLR types even
+when the namespaces and signatures are identical.
+
 ### Optional analyzers in parity tests
 
 Build Raven.Analyzers against the same implementation that runs the test.
