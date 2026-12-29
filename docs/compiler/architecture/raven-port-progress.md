@@ -17,6 +17,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualify the integrated project metadata self-build (2026-12-29)
+
+On .NET SDK 11.0.100 the Raven-built library from `6bfaa20f4` compiled the
+clean `9f1d3bf45` snapshot with 2,918 Raven inputs and 181 references. The
+bootstrap host emitted 7,371,776 bytes in 33m45s. The resulting library
+(SHA-256 `d1d57775dde9ea3f3839436ada1528742bb80bae847f24b92d7e5cb011157b13`)
+passed all 8,236 frozen tests without a component assembly. All 8,172
+C# cases matched. The remaining 64 are Raven-specific. The C# comparison
+assembly is used by differential tests only.
+
+ILVerify reported the same three unverifiable stack allocations as the
+previous build in `AttributeUsageHelper.FormatTargetName`,
+`DecimalConstantMetadata.Attribute` and `LiteralEmission.EmitDecimal`.
+The public and nested-public metadata name comparison found 80 C# names
+absent from the snapshot, down from 103. This includes generated names
+and does not establish member parity.
+
+The new library then compiled the ten Raven files added through `d6bc42103`
+with the component assembly attributes. That component passed ILVerify and
+the same 8,310 tests as the prior component run, including all 8,246 C#
+cases. This was a separate .NET component run. The next full build must
+include these files. Native neoCLR execution remains untested in this run.
+
+For the next workspace slice, keep project loading behind
+`IProjectSystemService`. The current dependency on MSBuild runs through
+`HostServices`, `PersistenceService.EnableFileWatching(RavenWorkspace)`
+and the default project service in `RavenWorkspace`. Separate the watcher
+and default service wiring while preserving the public API when porting
+the in-memory workspace, solution, project and document together.
+
 ## Port bootstrap ownership validation (2026-12-29)
 
 Both readers reject a missing or null disposal interface as invalid manifest
