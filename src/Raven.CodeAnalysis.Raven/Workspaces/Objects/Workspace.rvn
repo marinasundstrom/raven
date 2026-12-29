@@ -44,6 +44,10 @@ public open partial class Workspace {
 
         let change = ComputeChange(oldSolution, newSolution)
         _currentSolution = newSolution
+        lock _compilationGate {
+            RemoveMissingProjects(_projectCompilations, newSolution)
+            RemoveMissingProjects(_analysisProjectCompilations, newSolution)
+        }
         OnWorkspaceChanged(change)
         return true
     }

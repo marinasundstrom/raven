@@ -162,6 +162,9 @@ public class Solution {
             throw InvalidOperationException("Referenced project not found")
         }
 
+        if projInfo.ProjectReferences.Contains(reference) {
+            return self
+        }
         let updatedRefs = projInfo.ProjectReferences.Add(reference)
         return WithProject(projInfo.WithProjectReferences(updatedRefs))
     }

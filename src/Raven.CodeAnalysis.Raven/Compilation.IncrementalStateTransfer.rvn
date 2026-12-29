@@ -15,6 +15,31 @@ public open partial class Compilation {
         Incremental
     }
 
+    internal func InitializeIncrementalStateFrom(previousCompilation: Compilation,
+        plan: IncrementalCompilationPlan) {
+        TransferIncrementalStateFrom(previousCompilation, plan) match {
+            IncrementalReuse.MetadataOnly => {
+                AdoptMetadataReuseFrom(previousCompilation)
+            }
+            IncrementalReuse.Incremental => {
+                AdoptIncrementalReuseFrom(previousCompilation)
+            }
+            _ => {}
+        }
+    }
+
+    internal func AdoptIncrementalReuseFrom(previousCompilation: Compilation) {
+        if TryAdoptDeclarationReuseFrom(previousCompilation) {
+            AdoptMetadataReuseFrom(previousCompilation)
+        }
+    }
+
+    private func AdoptMetadataReuseFrom(previousCompilation: Compilation) {
+        if previousCompilation.IsSetupComplete {
+            _target.AdoptMetadataReuseFrom(previousCompilation._target)
+        }
+    }
+
     internal func TransferIncrementalStateFrom(previousCompilation: Compilation,
         plan: IncrementalCompilationPlan) -> IncrementalReuse {
         ArgumentNullException.ThrowIfNull(previousCompilation, nameof(previousCompilation))

@@ -76,14 +76,11 @@ public class Workspace
         var (kind, projectId, documentId) = ComputeChangeKind(oldSolution, newSolution);
         _currentSolution = newSolution;
 
-        // drop compilation caches for removed projects
-        var removed = _projectCompilations.Keys.Where(id => newSolution.GetProject(id) is null).ToList();
-        foreach (var id in removed)
-            _projectCompilations.Remove(id);
-
-        removed = _analysisProjectCompilations.Keys.Where(id => newSolution.GetProject(id) is null).ToList();
-        foreach (var id in removed)
-            _analysisProjectCompilations.Remove(id);
+        lock (_compilationGate)
+        {
+            RemoveMissingProjects(_projectCompilations, newSolution);
+            RemoveMissingProjects(_analysisProjectCompilations, newSolution);
+        }
 
         RemoveStaleProjectDiagnostics(newSolution);
         RemoveStaleProjectAnalyzerDiagnostics(newSolution);
@@ -91,6 +88,15 @@ public class Workspace
 
         OnWorkspaceChanged(new WorkspaceChangeEventArgs(kind, oldSolution, newSolution, projectId, documentId));
         return true;
+    }
+
+    private static void RemoveMissingProjects(Dictionary<ProjectId, ProjectCompilationState> cache, Solution solution)
+    {
+        foreach (var id in cache.Keys)
+        {
+            if (solution.GetProject(id) is null)
+                cache.Remove(id);
+        }
     }
 
     private void RemoveStaleProjectDiagnostics(Solution solution)
@@ -276,61 +282,56 @@ public class Workspace
         ImmutableArray<(ProjectId ProjectId, Compilation Compilation)> referencedCompilations,
         Dictionary<ProjectId, ProjectCompilationState> compilationCache)
     {
-        state ??= new ProjectCompilationState();
-        var previousCompilation = state.Compilation;
-        var projectReferencesChanged = previousCompilation is not null &&
+        var previousCompilation = state?.Compilation;
+        var projectReferencesChanged = state is not null &&
             !ReferencedCompilationsMatch(state, referencedCompilations);
 
-        var syntaxTrees = new List<SyntaxTree>();
+        var syntaxTrees = new List<SyntaxTree>(project.Info.Documents.Length);
         var reusedSyntaxTrees = ImmutableArray.CreateBuilder<SyntaxTree>();
         var changedSyntaxTrees = ImmutableArray.CreateBuilder<Compilation.IncrementalChangedSyntaxTree>();
-        var documentStates = state.DocumentStates;
-        var presentDocs = new HashSet<DocumentId>();
+        // A failed build must leave the previous compilation and its document versions paired.
+        var documentStates = new Dictionary<DocumentId, DocumentState>(project.Info.Documents.Length);
         var documentSetChanged = false;
 
         foreach (var doc in project.Documents)
         {
-            presentDocs.Add(doc.Id);
-            var tree = doc.SyntaxTree;
-            if (tree is null)
-                continue;
-            if (documentStates.TryGetValue(doc.Id, out var docState) && docState.Version == doc.Version)
+            var docState = state?.DocumentStates.GetValueOrDefault(doc.Id);
+            if (docState is not null && docState.Version == doc.Version)
             {
                 syntaxTrees.Add(docState.SyntaxTree);
                 reusedSyntaxTrees.Add(docState.SyntaxTree);
+                documentStates.Add(doc.Id, docState);
+                continue;
             }
-            else
-            {
-                syntaxTrees.Add(tree);
-                if (docState is not null)
-                {
-                    var (changedOwners, matchedOwners, ownerChanges, blocksSemanticDiagnosticTransfer, requiresFullSemanticRebind) = IncrementalExecutableOwnerAnalyzer.Analyze(docState.SyntaxTree, tree);
-                    changedSyntaxTrees.Add(new Compilation.IncrementalChangedSyntaxTree(
-                        tree,
-                        docState.SyntaxTree,
-                        changedOwners,
-                        matchedOwners,
-                        ownerChanges,
-                        blocksSemanticDiagnosticTransfer,
-                        requiresFullSemanticRebind));
-                }
-                else if (previousCompilation is not null)
-                {
-                    documentSetChanged = true;
-                }
 
-                documentStates[doc.Id] = new DocumentState(doc.Version, tree);
+            var tree = doc.SyntaxTree;
+            if (tree is null)
+                continue;
+
+            syntaxTrees.Add(tree);
+            if (docState is not null)
+            {
+                var (changedOwners, matchedOwners, ownerChanges, blocksSemanticDiagnosticTransfer, requiresFullSemanticRebind) = IncrementalExecutableOwnerAnalyzer.Analyze(docState.SyntaxTree, tree);
+                changedSyntaxTrees.Add(new Compilation.IncrementalChangedSyntaxTree(
+                    tree,
+                    docState.SyntaxTree,
+                    changedOwners,
+                    matchedOwners,
+                    ownerChanges,
+                    blocksSemanticDiagnosticTransfer,
+                    requiresFullSemanticRebind));
             }
+            else if (previousCompilation is not null)
+            {
+                documentSetChanged = true;
+            }
+
+            documentStates.Add(doc.Id, new DocumentState(doc.Version, tree));
         }
 
-        // remove cached documents no longer present
-        var toRemove = documentStates.Keys.Where(id => !presentDocs.Contains(id)).ToList();
-        if (toRemove.Count > 0)
-            documentSetChanged = true;
-        foreach (var id in toRemove)
-            documentStates.Remove(id);
+        documentSetChanged |= state is not null && state.DocumentStates.Count != documentStates.Count;
 
-        var references = new List<MetadataReference>();
+        var references = new List<MetadataReference>(project.MetadataReferences.Count + referencedCompilations.Length);
         references.AddRange(project.MetadataReferences);
 
         foreach (var (_, referencedCompilation) in referencedCompilations)
@@ -396,22 +397,21 @@ public class Workspace
             compilation.InitializeIncrementalStateFrom(previousCompilation, plan);
         }
 
-        state.Version = project.Version;
-        state.Compilation = compilation;
-        state.ReferencedCompilations.Clear();
-        foreach (var (referencedProjectId, referencedCompilation) in referencedCompilations)
-            state.ReferencedCompilations.Add(referencedProjectId, referencedCompilation);
-        compilationCache[project.Id] = state;
-
+        compilationCache[project.Id] = new ProjectCompilationState(
+            project.Version, compilation, documentStates, referencedCompilations);
         return compilation;
     }
 
-    private sealed class ProjectCompilationState
+    private sealed class ProjectCompilationState(
+        VersionStamp version,
+        Compilation compilation,
+        Dictionary<DocumentId, DocumentState> documentStates,
+        ImmutableArray<(ProjectId ProjectId, Compilation Compilation)> referencedCompilations)
     {
-        public VersionStamp Version;
-        public Compilation? Compilation;
-        public Dictionary<DocumentId, DocumentState> DocumentStates { get; } = new();
-        public Dictionary<ProjectId, Compilation> ReferencedCompilations { get; } = new();
+        public VersionStamp Version { get; } = version;
+        public Compilation Compilation { get; } = compilation;
+        public IReadOnlyDictionary<DocumentId, DocumentState> DocumentStates { get; } = documentStates;
+        public ImmutableArray<(ProjectId ProjectId, Compilation Compilation)> ReferencedCompilations { get; } = referencedCompilations;
     }
 
     private ImmutableArray<(ProjectId ProjectId, Compilation Compilation)> GetReferencedCompilations(
@@ -419,6 +419,9 @@ public class Workspace
         HashSet<ProjectId> building,
         Dictionary<ProjectId, ProjectCompilationState> compilationCache)
     {
+        if (project.ProjectReferences.Count == 0)
+            return [];
+
         var references = ImmutableArray.CreateBuilder<(ProjectId, Compilation)>(project.ProjectReferences.Count);
         foreach (var projectReference in project.ProjectReferences)
         {
@@ -436,12 +439,17 @@ public class Workspace
         ProjectCompilationState state,
         ImmutableArray<(ProjectId ProjectId, Compilation Compilation)> referencedCompilations)
     {
-        if (state.ReferencedCompilations.Count != referencedCompilations.Length)
+        var previous = state.ReferencedCompilations;
+        if (previous.Length != referencedCompilations.Length)
             return false;
 
-        return referencedCompilations.All(reference =>
-            state.ReferencedCompilations.TryGetValue(reference.ProjectId, out var previousCompilation) &&
-            ReferenceEquals(previousCompilation, reference.Compilation));
+        for (var i = 0; i < previous.Length; i++)
+        {
+            if (previous[i].ProjectId != referencedCompilations[i].ProjectId ||
+                !ReferenceEquals(previous[i].Compilation, referencedCompilations[i].Compilation))
+                return false;
+        }
+        return true;
     }
 
     private sealed record DocumentState(VersionStamp Version, SyntaxTree SyntaxTree);

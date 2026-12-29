@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Failed workspace rebuilds now preserve the last successful document versions
+  in both compilation caches. Adding the same project reference twice is a no-op.
+
 - Concurrent workspace readers now share one project or document object per
   ID within a solution snapshot. Edits reuse the immutable project index.
 

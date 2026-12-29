@@ -17,6 +17,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port incremental workspace compilation (2026-12-29)
+
+Both workspaces maintain separate build and analysis caches. They publish
+document versions, dependency snapshots and the compilation together after
+a successful rebuild. Duplicate project references leave the solution alone.
+The Raven compilation now applies the reuse plan through the selected target.
+See [workspace snapshots](../workspace-snapshots.md).
+
+On .NET 11 the Raven-built library from `9f1d3bf45` compiled the 2,939-source
+snapshot with 181 references in 28 minutes 52 seconds. The output SHA-256 was
+`7d38f49f035607b41bf950dc5a8cdd21c769b22b28f2e6b54eec950758acd169`.
+The rebuilt library passed all 8,277 matching C# cases and 64 additional
+checks without the workspace component assembly. Eleven cases cover workspace
+compilation, including seven existing cases. Three additional metadata reuse
+cases passed against both implementations with .NET 11 reference assemblies.
+All 181 adjacent C# cases passed. ILVerify reported only the same three
+stack allocation sites in FormatTargetName, Attribute and EmitDecimal as
+the previous self-build. Document semantic queries and diagnostics remain.
+
 ## Port immutable workspace snapshots and change events (2026-12-29)
 
 The in-memory workspace now supports opening files and folders, project and

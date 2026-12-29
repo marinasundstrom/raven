@@ -155,6 +155,9 @@ public sealed class Solution
         if (!_projectInfos.ContainsKey(reference.ProjectId))
             throw new InvalidOperationException("Referenced project not found");
 
+        if (projInfo.ProjectReferences.Contains(reference))
+            return this;
+
         var updatedRefs = projInfo.ProjectReferences.Add(reference);
         projInfo = projInfo.WithProjectReferences(updatedRefs);
         return WithProject(projInfo);

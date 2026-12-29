@@ -1,0 +1,210 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Workspace {
+    private readonly field _compilationGate: object = object()
+
+    private readonly field _projectCompilations: Dictionary<ProjectId, ProjectCompilationState> = Dictionary<ProjectId, ProjectCompilationState>()
+
+    private readonly field _analysisProjectCompilations: Dictionary<ProjectId, ProjectCompilationState> = Dictionary<ProjectId, ProjectCompilationState>()
+
+    private static func RemoveMissingProjects(cache: Dictionary<ProjectId, ProjectCompilationState>, solution: Solution) {
+        for id in cache.Keys {
+            if solution.GetProject(id) is null {
+                cache.Remove(id)
+            }
+        }
+    }
+
+    /// Gets the cached compilation of a project, rebuilding after edits.
+    func GetCompilation(projectId: ProjectId) -> Compilation {
+        let project: Project = CurrentSolution.GetProject(projectId) else {
+            throw ArgumentException("Project not found", nameof(projectId))
+        }
+        return GetCompilation(project)
+    }
+
+    func GetCompilation(project: Project) -> Compilation {
+        ArgumentNullException.ThrowIfNull(project, nameof(project))
+        return GetCompilation(project, HashSet<ProjectId>(), _projectCompilations)
+    }
+
+    func CreateAnalysisCompilation(projectId: ProjectId) -> Compilation {
+        let project: Project = CurrentSolution.GetProject(projectId) else {
+            throw ArgumentException("Project not found", nameof(projectId))
+        }
+        return GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+    }
+
+    private func GetCompilation(project: Project, building: HashSet<ProjectId>,
+        compilationCache: Dictionary<ProjectId, ProjectCompilationState>) -> Compilation {
+        let projectId = project.Id
+        lock _compilationGate {
+            if !building.Add(projectId) {
+                throw InvalidOperationException("Circular project reference detected.")
+            }
+
+            try {
+                let references = GetReferencedCompilations(project, building, compilationCache)
+                if !compilationCache.TryGetValue(projectId, out var state) {
+                    return BuildCompilation(project, null, references, compilationCache)
+                }
+                if state.Version == project.Version && ReferencedCompilationsMatch(state, references) {
+                    return state.Compilation
+                }
+                return BuildCompilation(project, state, references, compilationCache)
+            } finally {
+                building.Remove(projectId)
+            }
+        }
+    }
+
+    private func BuildCompilation(project: Project, state: ProjectCompilationState?,
+        referencedCompilations: ImmutableArray<ReferencedProject>,
+        compilationCache: Dictionary<ProjectId, ProjectCompilationState>) -> Compilation {
+        let previousCompilation = state?.Compilation
+        let projectReferencesChanged = if let previous: ProjectCompilationState = state {
+            !ReferencedCompilationsMatch(previous, referencedCompilations)
+        } else {
+            false
+        }
+        let syntaxTrees = List<SyntaxTree>(project.Info.Documents.Length)
+        let reusedSyntaxTrees = ImmutableArray.CreateBuilder<SyntaxTree>()
+        let changedSyntaxTrees = ImmutableArray.CreateBuilder<Compilation.IncrementalChangedSyntaxTree>()
+
+        // A failed build must leave the previous compilation and its document versions paired.
+        let documentStates = Dictionary<DocumentId, DocumentState>(project.Info.Documents.Length)
+        var documentSetChanged = false
+        for doc in project.Documents {
+            let docState = state?.DocumentStates.GetValueOrDefault(doc.Id)
+            if let cached: DocumentState = docState {
+                if cached.Version == doc.Version {
+                    syntaxTrees.Add(cached.SyntaxTree)
+                    reusedSyntaxTrees.Add(cached.SyntaxTree)
+                    documentStates.Add(doc.Id, cached)
+                    continue
+                }
+            }
+
+            let tree: SyntaxTree = doc.SyntaxTree else {
+                continue
+            }
+            syntaxTrees.Add(tree)
+            if let previous: DocumentState = docState {
+                let changes = IncrementalExecutableOwnerAnalyzer.Analyze(previous.SyntaxTree, tree)
+                changedSyntaxTrees.Add(Compilation.IncrementalChangedSyntaxTree(
+                    tree, previous.SyntaxTree, changes.ChangedOwners, changes.MatchedOwners,
+                    changes.OwnerChanges, changes.BlocksSemanticDiagnosticTransfer, changes.RequiresFullSemanticRebind))
+            } else if previousCompilation is not null {
+                documentSetChanged = true
+            }
+            documentStates.Add(doc.Id, DocumentState(doc.Version, tree))
+        }
+
+        if let previous: ProjectCompilationState = state {
+            documentSetChanged = documentSetChanged || previous.DocumentStates.Count != documentStates.Count
+        }
+
+        let references = List<MetadataReference>(project.MetadataReferences.Count + referencedCompilations.Length)
+        references.AddRange(project.MetadataReferences)
+        for reference in referencedCompilations {
+            references.Add(reference.Compilation.ToMetadataReference())
+        }
+
+        let assemblyName = if string.IsNullOrWhiteSpace(project.AssemblyName) {
+            project.Name
+        } else {
+            project.AssemblyName
+        }
+        var compilation = Compilation.Create(assemblyName, [], references.ToArray(),
+            project.MacroReferences.ToArray(), project.CompilationOptions)
+            .AddSyntaxTreesWithLocalMacros(syntaxTrees.ToArray())
+
+        let generators = project.GeneratorReferences
+            .SelectMany(static func(reference) => reference.GetGenerators())
+            .ToList()
+        if JavaScriptInteropGenerator.HasCandidate(compilation) {
+            generators.Add(JavaScriptInteropGenerator())
+        }
+        if generators.Count > 0 {
+            let ordered = generators.OrderBy(static func(generator) => generator.GetType().FullName, StringComparer.Ordinal).ToArray()
+            let driver = GeneratorDriver.Create(ordered, project.CompilerGeneratedFilesOutputPath)
+                .RunGeneratorsAndUpdateCompilation(compilation, out compilation, out _)
+            let result = driver.GetRunResult()
+            documentSetChanged = documentSetChanged || !result.GeneratedSources.IsEmpty || !result.Diagnostics.IsEmpty
+        }
+
+        if let previous: Compilation = previousCompilation {
+            let plan = Compilation.IncrementalCompilationPlan(reusedSyntaxTrees.ToImmutable(),
+                changedSyntaxTrees.ToImmutable(), documentSetChanged || projectReferencesChanged)
+            if plan.BlocksSemanticDiagnosticTransfer || plan.ChangedSyntaxTrees.Any(static func(tree) => tree.BlocksSemanticDiagnosticTransfer) {
+                let reason = if plan.ChangedSyntaxTrees.Any(static func(tree) =>
+                    tree.CurrentTree.IncrementalParseFallbackReason != IncrementalParseFallbackReason.None) {
+                    "ParserRecovery"
+                } else if documentSetChanged {
+                    "DocumentSetChanged"
+                } else if projectReferencesChanged {
+                    "ProjectReferencesChanged"
+                } else {
+                    "DeclarationShapeChanged"
+                }
+                Services.WorkspaceEventSink?.Report(WorkspaceEvent(
+                    "compilation.incrementalFallback", project.Name, project.FilePath, 0.0,
+                    "reason=${reason}, changedTrees=${plan.ChangedSyntaxTrees.Length}"))
+            }
+            compilation.InitializeIncrementalStateFrom(previous, plan)
+        }
+
+        compilationCache[project.Id] = ProjectCompilationState(project.Version, compilation, documentStates, referencedCompilations)
+        return compilation
+    }
+
+    private class ProjectCompilationState(
+        val Version: VersionStamp,
+        val Compilation: Compilation,
+        val DocumentStates: IReadOnlyDictionary<DocumentId, DocumentState>,
+        val ReferencedCompilations: ImmutableArray<ReferencedProject>
+    )
+
+    private readonly record struct ReferencedProject(ProjectId: ProjectId, Compilation: Compilation)
+
+    private record class DocumentState(Version: VersionStamp, SyntaxTree: SyntaxTree)
+
+    private func GetReferencedCompilations(project: Project, building: HashSet<ProjectId>,
+        compilationCache: Dictionary<ProjectId, ProjectCompilationState>) -> ImmutableArray<ReferencedProject> {
+        if project.ProjectReferences.Count == 0 {
+            return ImmutableArray<ReferencedProject>.Empty
+        }
+        let references = ImmutableArray.CreateBuilder<ReferencedProject>(project.ProjectReferences.Count)
+        for reference in project.ProjectReferences {
+            let dependency: Project = project.Solution.GetProject(reference.ProjectId) else {
+                throw ArgumentException("Project not found", nameof(reference.ProjectId))
+            }
+            references.Add(ReferencedProject(reference.ProjectId, GetCompilation(dependency, building, compilationCache)))
+        }
+        return references.MoveToImmutable()
+    }
+
+    private static func ReferencedCompilationsMatch(state: ProjectCompilationState,
+        referencedCompilations: ImmutableArray<ReferencedProject>) -> bool {
+        let previous = state.ReferencedCompilations
+        if previous.Length != referencedCompilations.Length {
+            return false
+        }
+        var i = 0
+        while i < previous.Length {
+            if previous[i].ProjectId != referencedCompilations[i].ProjectId ||
+                !object.ReferenceEquals(previous[i].Compilation, referencedCompilations[i].Compilation) {
+                return false
+            }
+            i += 1
+        }
+        return true
+    }
+}
