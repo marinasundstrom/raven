@@ -9,6 +9,29 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class IfExpressionTests : DiagnosticTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("sequence", "array")]
+    [InlineData("array", "sequence")]
+    public void InferredInterfaceBranch_AcceptsImplementingValueType(string left, string right)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+            import System.Collections.Immutable.*
+
+            func Pick(flag: bool, sequence: IEnumerable<int>, array: ImmutableArray<int>) -> IEnumerable<int> {
+                let value = if flag { {{left}} } else { {{right}} }
+                return value
+            }
+            """);
+        var compilation = Compilation.Create("InterfaceBranch", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var expression = tree.GetRoot().DescendantNodes().OfType<IfExpressionSyntax>().Single();
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetTypeInfo(expression).Type);
+        Assert.Equal("System.Collections.Generic.IEnumerable`1", type.OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(type.TypeArguments).SpecialType);
+    }
+
     [Theory]
     [InlineData(";")]
     [InlineData("\n0")]

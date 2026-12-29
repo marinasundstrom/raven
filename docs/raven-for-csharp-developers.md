@@ -29,6 +29,12 @@ Records, pattern matching, function-valued dependencies, and top-level code
 are useful in C# too. Choose them for what they model. Their presence alone
 is not a reason to redesign a working application when moving to Raven.
 
+An `if` expression can infer an interface from one branch when the
+other branch returns a struct that implements it. On .NET, for example,
+choosing between an `IEnumerable<int>` and an `ImmutableArray<int>`
+preserves the interface and boxes the array only when selected.
+See [type inference](lang/spec/expressions-and-inference.md#type-inference).
+
 Generic method inference respects declared variance. Passing a non-null string
 alongside `IComparer<string?>` does not by itself make the inferred value type
 nullable; swapping the parameter order preserves the result. See

@@ -67,7 +67,7 @@ internal open partial class BlockBinder : PositionalPatternServices, NominalPatt
         }
 
     func DeconstructLookupServices.InstanceCandidates(input: TypeSymbol) -> IEnumerable<MethodSymbol> {
-        let members: IEnumerable<Symbol> = if let named: NamedTypeSymbol = input {
+        let members = if let named: NamedTypeSymbol = input {
             EnumerateTypeAndBaseMembers(named, "Deconstruct")
         } else {
             input.GetMembers("Deconstruct")

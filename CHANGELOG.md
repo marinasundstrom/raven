@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed RAV1503 when an unannotated `if` expression chooses between an
+  interface and a value type implicitly convertible to that interface.
+
 - Fixed a compiler crash when a property pattern used a namespace as its
   type. Simple and qualified namespace names now produce RAV0103.
 

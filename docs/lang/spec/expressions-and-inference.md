@@ -74,6 +74,13 @@ those results. A shared base class may be abstract: the expression returns an
 existing derived instance rather than constructing the base class. Literal
 branches use or widen from their primitive types as needed.
 
+When one branch already has an interface type and the other produces a
+value type implicitly convertible to that interface, an unannotated
+`if` expression can infer the interface in either branch order. For
+example, on .NET, choosing between `IEnumerable<int>` and
+`ImmutableArray<int>` yields `IEnumerable<int>`. Selecting the array
+branch boxes the value.
+
 Common nominal inference prefers a shared class base more specific than `object`.
 Otherwise, a unique most-specific shared interface is retained with its generic
 arguments. An interface operand satisfies its own contract as well as its inherited

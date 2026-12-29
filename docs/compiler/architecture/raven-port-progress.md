@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Keep an interface branch when the other branch boxes (2026-12-29)
+
+The deconstruction lookup exposed RAV1503 in both branch orders when
+choosing between an interface and an implementing value type. Common
+type inference had already validated the conversion and returned the
+interface operand. Both conditional binders now retain that operand.
+The Raven lookup again infers its member sequence without an annotation.
+Conversion availability remains a target decision.
+
+The C# seed and both hybrids passed 175 focused tests and 7,709 parity
+tests each. The hybrids used Raven for both conditional entry points,
+result inference and the 99 pattern methods. Both assemblies passed
+IL verification. A .NET 11 execution probe checked both branch orders
+and both outcomes with `IEnumerable<int>` and `ImmutableArray<int>`.
+A neoCLR fixture selected a struct or an interface value and called an
+interface method. The interpreter and JIT printed 8 and 6 for each host.
+
 ## Port block pattern binding (2026-12-29)
 
 Thirteen Raven block binder partials now connect the existing pattern

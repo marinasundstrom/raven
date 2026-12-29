@@ -173,6 +173,13 @@ internal static class IfExpressionBinding {
             return inferred
         }
 
+        // Infer returns the interface operand itself when the other branch can convert to it.
+        if inferred?.TypeKind == TypeKind.Interface &&
+            ((right.IsValueType && object.ReferenceEquals(inferred, left)) ||
+             (left.IsValueType && object.ReferenceEquals(inferred, right))) {
+            return inferred
+        }
+
         if ReferenceLike(left) && ReferenceLike(right) {
             if inferred is null || inferred?.SpecialType == SpecialType.System_Object {
                 let nominal = TypeSymbolNormalization.GetBestCommonType([left, right])

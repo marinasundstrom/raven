@@ -158,6 +158,12 @@ internal static class IfExpressionBinding
         if (SymbolEqualityComparer.Default.Equals(left, right))
             return inferred;
 
+        // Infer returns the interface operand itself when the other branch can convert to it.
+        if (inferred?.TypeKind == TypeKind.Interface &&
+            ((right.IsValueType && ReferenceEquals(inferred, left)) ||
+             (left.IsValueType && ReferenceEquals(inferred, right))))
+            return inferred;
+
         if (ReferenceLike(left) && ReferenceLike(right))
         {
             if (inferred is null || inferred.SpecialType == SpecialType.System_Object)
