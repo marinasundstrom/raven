@@ -20,6 +20,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Include macro input and invocation scope checks in parity (2026-12-29)
+
+Linked the missing integration parts of MacroInputSnapshotTests and
+TokenTreeMacroContextTests. These cover incomplete bodies during editing,
+authored token and fragment coordinates, empty slots, and type and symbol
+queries on parsed expressions that depend on the caller's locals.
+
+All 58 cases matched by name in the original C# suite, C# parity project
+and the 6e8be086a Raven library on .NET 11. The tests use in-process macro
+definitions. Loading the separate standard macros assembly is a distinct check.
+
 ## Retire transitional compilation adapters (2026-12-29)
 
 Removed the C# source-symbol and state-machine compatibility partials.
