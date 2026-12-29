@@ -277,6 +277,26 @@ public sealed class RuntimeResolverContractTests
     }
 
     [Fact]
+    public void MetadataParameterUsesTheCachedRuntimeMethodDefinition()
+    {
+        var generator = CreateGenerator();
+        var method = Assert.Single(generator.Compilation.GetTypeByMetadataName("System.Array")!
+            .GetMembers("Empty").OfType<MethodSymbol>());
+        var parameter = Assert.Single(method.TypeParameters);
+        Assert.False(generator.TryGetRuntimeMethod(method, out var missing));
+        Assert.Null(missing);
+
+        // A distinct runtime owner makes fallback to Array.Empty observable.
+        var definition = typeof(Enumerable).GetMethod(nameof(Enumerable.Empty))!;
+        var constructed = definition.MakeGenericMethod(typeof(string));
+        generator.CacheRuntimeMethod(method, constructed);
+        Assert.True(generator.TryGetRuntimeMethod(method, out var cached));
+        Assert.Same(constructed, cached);
+        Assert.True(generator.TryResolveRuntimeTypeParameter(parameter, RuntimeTypeUsage.MethodBody, out var resolved));
+        Assert.Same(Assert.Single(definition.GetGenericArguments()), resolved);
+    }
+
+    [Fact]
     public void BodyResolutionSkipsSignaturePlaceholdersWithoutReplacingConcreteAliases()
     {
         var generator = CreateGenerator();

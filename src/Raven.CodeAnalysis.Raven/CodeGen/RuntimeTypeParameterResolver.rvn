@@ -116,7 +116,7 @@ internal static class RuntimeTypeParameterResolver {
             }
 
             if generator.TryGetRuntimeMethod(method, out let cached) &&
-                MethodParameter(cached, ordinal, usage) is Type parameter {
+                MethodParameter(cached!, ordinal, usage) is Type parameter {
                 return parameter
             }
 

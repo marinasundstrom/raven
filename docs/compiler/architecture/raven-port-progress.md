@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Respect the cached runtime method contract (2026-12-29)
+
+Use an explicit unwrap only on the successful TryGetRuntimeMethod branch
+in the Raven .NET resolver. The nullable output and NotNullWhen(true)
+annotation are correct in both sources. The C# compiler narrows that
+output. Raven deliberately keeps the declared storage type as described
+in [nullability](../../lang/nullability.md#net-metadata-boundaries).
+
+A shared C# regression checks a cache miss, a successful lookup and the
+generic parameter's identity when a constructed method has a different
+runtime owner. The seed and hybrid using the IL-verified Raven resolver
+passed 86 resolver tests, 144 adjacent tests and the same 7,709 parity
+tests on .NET 11. Direct binding of RuntimeTypeParameterResolver.rvn now
+passes. Scoped rechecks have addressed all nine errors from the earlier
+document scan. They do not prove whole-library emission or self-hosting.
+
 ## Preserve optional syntax list semantics in both generators (2026-12-29)
 
 The nullable green constraints slot caused two failures. The generated Raven
