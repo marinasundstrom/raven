@@ -20,6 +20,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port MSBuild evaluation and output resolution (2026-12-29)
+
+Ported SDK registration, project evaluation and output resolution to Raven.
+A new shared test reproduced a C# bug when a referenced project supplied a
+relative TargetPath. Both implementations now resolve it against the declaring
+project's directory. Both also reuse the normalized source list during plugin
+detection. No performance measurement was made for this slice.
+See [project evaluation](../workspace-snapshots.md#msbuild-evaluation-on-the-net-host).
+
+Microsoft.Build 17.7.2 leaves the Project constructor's toolsVersion parameter
+unannotated. C# accepted null there, while Raven rejected the overload with
+RAV1501 and accepted a string. Both versions use ProjectCollection.LoadProject
+and dispose each evaluation's collection. No language rule changed.
+
+On .NET 11, all 8,399 C# cases matched by name in the Raven run, which also
+passed 64 Raven-only cases. The 14 shared evaluation cases include neoCLR
+preset selection on the .NET host. The 38 existing C# integration cases
+passed before and after the change. IL verification passed for the 54-source
+Raven component against the earlier self-built library. Four SDK tests
+initially failed because the temporary harness copied an older StringTools
+assembly. Matching the project runtime exclusions fixed the harness.
+This run did not rebuild the whole library or execute native neoCLR.
+
 ## Port workspace extension loading and generated project inputs (2026-12-29)
 
 The Raven workspace now loads .NET extensions, generates project preludes and

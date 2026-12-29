@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The .NET project loader resolves a referenced project's relative
+  `TargetPath` from that project's directory, including when the compiler
+  runs from a different working directory.
+
 - The .NET project loader retries failed extension loads on later requests.
   Framework attribute generation now checks the workspace's syntax trees,
   including files recognized by a custom provider.

@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Microsoft.Build.Locator.*
+
+internal static class MsBuildLocatorRegistration {
+    private static readonly field Gate: object = object()
+
+    static func EnsureRegistered() {
+        if MSBuildLocator.IsRegistered {
+            return
+        }
+        lock Gate {
+            if MSBuildLocator.IsRegistered {
+                return
+            }
+            let configuredSdkPath = Environment.GetEnvironmentVariable("MSBuildSDKsPath")
+            try {
+                MSBuildLocator.RegisterDefaults()
+            } catch (InvalidOperationException) when MSBuildLocator.IsRegistered {
+                // Another concurrent caller registered the SDK.
+            } finally {
+                if !string.IsNullOrWhiteSpace(configuredSdkPath) {
+                    Environment.SetEnvironmentVariable("MSBuildSDKsPath", configuredSdkPath)
+                }
+            }
+        }
+    }
+}

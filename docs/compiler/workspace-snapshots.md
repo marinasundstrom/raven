@@ -125,3 +125,21 @@ the project's parse options and custom syntax-tree providers. A document
 without a syntax tree cannot contribute an assembly attribute. Invalid
 framework names and projects with explicit metadata import settings skip
 generation. Each generated document has the same source as its on-disk file.
+
+## MSBuild evaluation on the .NET host
+
+The evaluator resolves the requested configuration and target framework before
+reading project items. When either is missing, it first reads the project's
+defaults. Each pass owns its MSBuild project collection and disposes it after
+copying the data the compiler needs. The resulting snapshot includes source
+documents, resource names and visibility, analyzer and generator paths, target
+contracts, evaluation inputs and output paths. The default target remains .NET.
+
+A relative `TargetPath` belongs to the project that declares it. This applies
+both to `MsBuildProjectOutputResolver` and to resolving the output of a
+referenced managed project. Paths are normalized against that project's
+directory even when the host runs from a different directory.
+
+MSBuild registration selects the installed SDK. On a .NET host, the project
+system uses Roslyn syntax to recognize C# compiler-plugin attributes. A comment
+that mentions the attribute does not mark the project as a plugin.

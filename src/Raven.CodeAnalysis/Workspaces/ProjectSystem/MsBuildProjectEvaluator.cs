@@ -22,86 +22,68 @@ internal static class MsBuildProjectEvaluator
         string? requestedTargetFramework = null,
         string? requestedConfiguration = null)
     {
-        string configuration;
-        string targetFramework;
-        if (!string.IsNullOrWhiteSpace(requestedConfiguration) &&
-            !string.IsNullOrWhiteSpace(requestedTargetFramework))
+        projectFilePath = Path.GetFullPath(projectFilePath);
+        var configuration = requestedConfiguration ?? "";
+        var targetFramework = requestedTargetFramework ?? "";
+        if (string.IsNullOrWhiteSpace(configuration) || string.IsNullOrWhiteSpace(targetFramework))
         {
-            configuration = conventions.NormalizeConfiguration(requestedConfiguration);
-            targetFramework = requestedTargetFramework;
-        }
-        else
-        {
-            var initialEvaluation = LoadProject(projectFilePath, globalProperties: null);
-            configuration = string.IsNullOrWhiteSpace(requestedConfiguration)
-                ? GetNormalizedConfiguration(initialEvaluation, conventions)
-                : conventions.NormalizeConfiguration(requestedConfiguration);
-            targetFramework = string.IsNullOrWhiteSpace(requestedTargetFramework)
-                ? GetEffectiveTargetFramework(initialEvaluation)
-                : requestedTargetFramework;
+            using var initialCollection = new ProjectCollection();
+            var initial = initialCollection.LoadProject(projectFilePath);
+            if (string.IsNullOrWhiteSpace(configuration))
+                configuration = GetOptionalProperty(initial, "Configuration") ?? conventions.DefaultConfiguration;
+            if (string.IsNullOrWhiteSpace(targetFramework))
+                targetFramework = GetEffectiveTargetFramework(initial);
         }
 
-        var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        configuration = conventions.NormalizeConfiguration(configuration);
+        var globalProperties = GetGlobalProperties(configuration, targetFramework);
+        globalProperties["ProvideCommandLineArgs"] = "true";
+        using var collection = new ProjectCollection(globalProperties);
+        var project = collection.LoadProject(projectFilePath);
+        if (string.IsNullOrWhiteSpace(targetFramework))
+            targetFramework = GetEffectiveTargetFramework(project);
+
+        return ReadProject(project, projectFilePath, conventions, configuration, targetFramework);
+    }
+
+    private static Dictionary<string, string> GetGlobalProperties(string configuration, string? targetFramework)
+    {
+        var properties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["Configuration"] = configuration,
             ["DesignTimeBuild"] = "true",
             ["BuildingInsideVisualStudio"] = "true",
-            ["SkipCompilerExecution"] = "true",
-            ["ProvideCommandLineArgs"] = "true"
+            ["SkipCompilerExecution"] = "true"
         };
-
         if (!string.IsNullOrWhiteSpace(targetFramework))
-            globalProperties["TargetFramework"] = targetFramework;
+            properties["TargetFramework"] = targetFramework;
+        return properties;
+    }
 
-        var project = LoadProject(projectFilePath, globalProperties);
-        if (string.IsNullOrWhiteSpace(targetFramework))
-            targetFramework = GetEffectiveTargetFramework(project);
-
+    private static MsBuildProjectEvaluationResult ReadProject(MSBuildProject project, string projectFilePath,
+        RavenProjectConventions conventions, string configuration, string targetFramework)
+    {
         var projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory;
-        var documents = project.GetItems("Compile")
-            .Select(item => GetFullPath(projectDirectory, item))
-            .Where(RavenFileExtensions.HasRavenExtension)
-            .Where(static path => File.Exists(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        var sources = ExistingPaths(project, projectDirectory, "Compile");
+        var documents = sources.Where(RavenFileExtensions.HasRavenExtension)
             .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
-            .Select(path =>
+            .Select(static path =>
             {
                 var documentId = DocumentId.CreateNew(ProjectId.CreateNew(SolutionId.CreateNew()));
-                return DocumentInfo.Create(
-                    documentId,
-                    Path.GetFileName(path),
-                    SourceText.From(File.ReadAllText(path)),
-                    path);
+                return DocumentInfo.Create(documentId, Path.GetFileName(path), SourceText.From(File.ReadAllText(path)), path);
             })
+            .ToImmutableArray();
+        var managedSourcePaths = sources
+            .Where(static path => string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase))
             .ToImmutableArray();
 
         var customMetadata = GetOptionalProperty(project, "RavenMetadataFormat") is { } format &&
             !string.Equals(format, "CLI", StringComparison.OrdinalIgnoreCase);
-        if (customMetadata && project.GetItems("Reference").Any(item => string.IsNullOrWhiteSpace(item.GetMetadataValue("HintPath"))))
-            throw new InvalidOperationException("Explicit metadata formats require a HintPath for every Reference.");
-        var metadataReferenceCandidates = project.GetItems("Reference")
-            .Select(item => item.GetMetadataValue("HintPath"))
-            .Where(static value => !string.IsNullOrWhiteSpace(value))
-            .Select(path => Path.IsPathRooted(path!)
-                ? path!
-                : Path.GetFullPath(Path.Combine(projectDirectory, path!)))
-            .Where(path => customMetadata || File.Exists(path));
-        var metadataReferencePaths = (customMetadata ? metadataReferenceCandidates : metadataReferenceCandidates.Distinct(StringComparer.OrdinalIgnoreCase)).ToImmutableArray();
-
+        var metadataReferencePaths = GetMetadataReferences(project, projectDirectory, customMetadata);
         var projectReferencePaths = project.GetItems("ProjectReference")
-            .Where(item => !string.Equals(
-                item.GetMetadataValue("ReferenceOutputAssembly"),
-                "false",
-                StringComparison.OrdinalIgnoreCase))
+            .Where(item => !string.Equals(item.GetMetadataValue("ReferenceOutputAssembly"), "false", StringComparison.OrdinalIgnoreCase))
             .Select(item => GetFullPath(projectDirectory, item))
             .Where(path => customMetadata || File.Exists(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToImmutableArray();
-
-        var managedSourcePaths = project.GetItems("Compile")
-            .Select(item => GetFullPath(projectDirectory, item))
-            .Where(static path => string.Equals(Path.GetExtension(path), ".cs", StringComparison.OrdinalIgnoreCase))
-            .Where(File.Exists)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToImmutableArray();
 
@@ -112,18 +94,8 @@ internal static class MsBuildProjectEvaluator
                 "Reference a project marked with RavenCompilerPlugin using ProjectReference.");
         }
 
-        var analyzerReferencePaths = project.GetItems("Analyzer")
-            .Select(item => GetFullPath(projectDirectory, item))
-            .Where(File.Exists)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToImmutableArray();
-
-        var generatorReferencePaths = project.GetItems("SourceGenerator")
-            .Select(item => GetFullPath(projectDirectory, item))
-            .Where(File.Exists)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToImmutableArray();
-
+        var analyzerReferencePaths = ExistingPaths(project, projectDirectory, "Analyzer");
+        var generatorReferencePaths = ExistingPaths(project, projectDirectory, "SourceGenerator");
         var packageReferences = project.GetItems("PackageReference")
             .Select(item => new PackageReferenceInfo(
                 item.EvaluatedInclude,
@@ -191,30 +163,8 @@ internal static class MsBuildProjectEvaluator
             : ParseFrameworkProjectionMode(
                 GetOptionalProperty(project, "FrameworkProjections") ??
                 GetOptionalProperty(project, "RavenFrameworkProjections") ?? defaults.FrameworkProjectionMode.ToString());
-        var macroOptions = project.GetItems("MacroOption")
-            .Select(item => new
-            {
-                Key = item.EvaluatedInclude.Trim(),
-                Value = item.GetMetadataValue("Value")
-            })
-            .Where(static item => !string.IsNullOrWhiteSpace(item.Key))
-            .GroupBy(static item => item.Key, StringComparer.Ordinal)
-            .ToImmutableDictionary(
-                static group => group.Key,
-                static group => group.Last().Value,
-                StringComparer.Ordinal);
-        var externalConstantValues = project.GetItems("RavenConstant")
-            .Select(item => new
-            {
-                Name = item.EvaluatedInclude.Trim(),
-                Value = item.GetMetadataValue("Value")
-            })
-            .Where(static item => !string.IsNullOrWhiteSpace(item.Name))
-            .GroupBy(static item => item.Name, StringComparer.Ordinal)
-            .ToImmutableDictionary(
-                static group => group.Key,
-                static group => group.Last().Value,
-                StringComparer.Ordinal);
+        var macroOptions = GetItemValues(project, "MacroOption");
+        var externalConstantValues = GetItemValues(project, "RavenConstant");
         var parseOptions = new ParseOptions { Features = macroOptions, EnableCharKeyword = targetPlatform != TargetPlatform.NeoCLR }
             .WithPreprocessorSymbols(
                 ParsePreprocessorSymbols(project.GetPropertyValue("DefineConstants")));
@@ -312,7 +262,7 @@ internal static class MsBuildProjectEvaluator
         var assemblyName = GetPropertyOrDefault(project, "AssemblyName", Path.GetFileNameWithoutExtension(projectFilePath));
         var embeddedResources = GetEmbeddedResources(project, projectDirectory, assemblyName);
         var generateDocumentationByDefault =
-            ParseOutputKind(outputType) == OutputKind.DynamicallyLinkedLibrary &&
+            compilationOptions.OutputKind == OutputKind.DynamicallyLinkedLibrary &&
             (GetBooleanProperty(project, "RavenGenerateDocumentation") ?? true);
         var documentationOptions = new ProjectDocumentationOptions(
             GenerateXmlDocumentation: GetExplicitProjectBooleanProperty(project, "GenerateDocumentationFile") ?? generateDocumentationByDefault,
@@ -336,6 +286,13 @@ internal static class MsBuildProjectEvaluator
             .Select(static path => Path.GetFullPath(path!))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToImmutableArray();
+
+        var properties = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in project.AllEvaluatedProperties)
+        {
+            if (property.Name.StartsWith("Raven", StringComparison.OrdinalIgnoreCase))
+                properties[property.Name] = property.EvaluatedValue;
+        }
 
         return new MsBuildProjectEvaluationResult(
             name,
@@ -366,9 +323,45 @@ internal static class MsBuildProjectEvaluator
                 ? Path.GetFullPath(NormalizePathSeparators(GetOptionalProperty(project, "CompilerGeneratedFilesOutputPath")
                     ?? Path.Combine(intermediateOutputPath, "generated")), projectDirectory)
                 : null,
-            project.AllEvaluatedProperties.Where(p => p.Name.StartsWith("Raven", StringComparison.OrdinalIgnoreCase))
-                .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-                .ToImmutableDictionary(g => g.Key, g => g.Last().EvaluatedValue, StringComparer.OrdinalIgnoreCase));
+            properties.ToImmutable());
+    }
+
+    private static ImmutableArray<string> ExistingPaths(MSBuildProject project, string directory, string itemType)
+        => project.GetItems(itemType).Select(item => GetFullPath(directory, item))
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToImmutableArray();
+
+    private static ImmutableArray<string> GetMetadataReferences(MSBuildProject project, string directory, bool customMetadata)
+    {
+        var paths = ImmutableArray.CreateBuilder<string>();
+        foreach (var item in project.GetItems("Reference"))
+        {
+            var hint = item.GetMetadataValue("HintPath");
+            if (string.IsNullOrWhiteSpace(hint))
+            {
+                if (customMetadata)
+                    throw new InvalidOperationException("Explicit metadata formats require a HintPath for every Reference.");
+                continue;
+            }
+
+            var path = Path.IsPathRooted(hint) ? hint : Path.GetFullPath(Path.Combine(directory, hint));
+            if (customMetadata || File.Exists(path))
+                paths.Add(path);
+        }
+        return customMetadata ? paths.ToImmutable() : paths.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray();
+    }
+
+    private static ImmutableDictionary<string, string> GetItemValues(MSBuildProject project, string itemType)
+    {
+        var values = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        foreach (var item in project.GetItems(itemType))
+        {
+            var key = item.EvaluatedInclude.Trim();
+            if (key.Length > 0)
+                values[key] = item.GetMetadataValue("Value");
+        }
+        return values.ToImmutable();
     }
 
     private static ImmutableArray<ProjectResourceInfo> GetEmbeddedResources(
@@ -435,32 +428,34 @@ internal static class MsBuildProjectEvaluator
         if (!TryReadProjectDocument(projectFilePath, out var document))
             return null;
 
-        if (MsBuildProjectSystemService.IsRavenMsBuildProject(document))
+        if (IsRavenMsBuildProject(document))
             return null;
 
-        var globalProperties = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Configuration"] = configuration,
-            ["DesignTimeBuild"] = "true",
-            ["BuildingInsideVisualStudio"] = "true",
-            ["SkipCompilerExecution"] = "true"
-        };
-
-        if (!string.IsNullOrWhiteSpace(requestedTargetFramework))
-            globalProperties["TargetFramework"] = requestedTargetFramework!;
-
-        var project = LoadProject(projectFilePath, globalProperties);
-        var targetPath = project.GetPropertyValue("TargetPath");
-        return string.IsNullOrWhiteSpace(targetPath) ? null : Path.GetFullPath(targetPath);
+        var properties = GetGlobalProperties(configuration, requestedTargetFramework);
+        using var collection = new ProjectCollection(properties);
+        var project = collection.LoadProject(projectFilePath);
+        var targetPath = GetOptionalProperty(project, "TargetPath");
+        return targetPath is null ? null : Path.GetFullPath(NormalizePathSeparators(targetPath), project.DirectoryPath);
     }
 
-    private static MSBuildProject LoadProject(string projectFilePath, IDictionary<string, string>? globalProperties)
+    internal static bool IsRavenMsBuildProject(XDocument document)
     {
-        var projectCollection = globalProperties is null
-            ? new ProjectCollection()
-            : new ProjectCollection(globalProperties);
+        var root = document.Root;
+        if (root is null || !string.Equals(root.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase))
+            return false;
 
-        return new MSBuildProject(projectFilePath, globalProperties, toolsVersion: null, projectCollection);
+        var sdk = (string?)root.Attribute("Sdk");
+        if (!string.IsNullOrWhiteSpace(sdk) &&
+            sdk.Contains("Raven", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return root.Descendants().Any(static element =>
+            (string.Equals(element.Name.LocalName, "Language", StringComparison.OrdinalIgnoreCase) &&
+             string.Equals(element.Value.Trim(), "Raven", StringComparison.OrdinalIgnoreCase)) ||
+            (string.Equals(element.Name.LocalName, "LanguageTargets", StringComparison.OrdinalIgnoreCase) &&
+             element.Value.Contains("Raven", StringComparison.OrdinalIgnoreCase)));
     }
 
     private static string GetProjectName(MSBuildProject project, string projectFilePath)
@@ -552,9 +547,6 @@ internal static class MsBuildProjectEvaluator
             .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .FirstOrDefault() ?? string.Empty;
     }
-
-    private static string GetNormalizedConfiguration(MSBuildProject project, RavenProjectConventions conventions)
-        => conventions.NormalizeConfiguration(GetPropertyOrDefault(project, "Configuration", conventions.DefaultConfiguration));
 
     private static OptimizationLevel ParseOptimizationLevel(MSBuildProject project, string configuration)
     {

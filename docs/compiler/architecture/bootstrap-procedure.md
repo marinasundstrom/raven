@@ -1040,6 +1040,18 @@ metadata. The shared text bootstrap test compiles the independent text sources
 against framework references alone, loads the resulting assembly and executes
 it. A full rebuild of the compiler library is a separate qualification step.
 
+### Load MSBuild in .NET parity hosts
+
+The Raven project references the same MSBuild, locator and Roslyn packages as
+the seed. Preserve the package runtime exclusions in component harnesses.
+Compile against the MSBuild reference assemblies, then let
+`Microsoft.Build.Locator` resolve MSBuild, its framework and
+`Microsoft.NET.StringTools` from the selected SDK. Copying an older StringTools
+package beside the test host can break SDK property expansion even when plain
+project evaluation succeeds. Include both SDK-style and plain project tests.
+Check `ReferencePath` and the restored runtime assets separately when changing
+how a harness resolves these dependencies.
+
 ### Rebuild the compiler library with itself (.NET only)
 
 Run `scripts/test-compiler-self-build.sh` from the repository. This runs the

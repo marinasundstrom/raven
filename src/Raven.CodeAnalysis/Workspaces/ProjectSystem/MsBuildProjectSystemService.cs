@@ -136,7 +136,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         if (string.Equals(extension, ".rvnproj", StringComparison.OrdinalIgnoreCase))
             return string.Equals(document.Root?.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase);
 
-        return IsRavenMsBuildProject(document);
+        return MsBuildProjectEvaluator.IsRavenMsBuildProject(document);
     }
 
     /// <summary>Validates an explicit metadata project graph and returns dependency-first project paths.
@@ -564,26 +564,6 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         RewriteManagedProjectReferences(root, project, projectDirectory);
 
         projectDocument.Save(filePath);
-    }
-
-    internal static bool IsRavenMsBuildProject(XDocument document)
-    {
-        var root = document.Root;
-        if (root is null || !string.Equals(root.Name.LocalName, "Project", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        var sdk = (string?)root.Attribute("Sdk");
-        if (!string.IsNullOrWhiteSpace(sdk) &&
-            sdk.Contains("Raven", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return root.Descendants().Any(static element =>
-            (string.Equals(element.Name.LocalName, "Language", StringComparison.OrdinalIgnoreCase) &&
-             string.Equals(element.Value.Trim(), "Raven", StringComparison.OrdinalIgnoreCase)) ||
-            (string.Equals(element.Name.LocalName, "LanguageTargets", StringComparison.OrdinalIgnoreCase) &&
-             element.Value.Contains("Raven", StringComparison.OrdinalIgnoreCase)));
     }
 
     private static bool TryReadProjectDocument(string projectFilePath, out XDocument document)
