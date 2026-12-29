@@ -41,20 +41,15 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
         if (context.Node is not CompilationUnitSyntax compilationUnit)
             return;
 
-        var statements = compilationUnit.Members
-            .OfType<GlobalStatementSyntax>()
-            .Select(static global => global.Statement)
-            .ToArray();
-
-        if (statements.Length > 0)
-            AnalyzeStatements(statements, context);
+        AnalyzeStatements(compilationUnit.Members.OfType<GlobalStatementSyntax>()
+            .Select(static global => global.Statement), context);
     }
 
     private static void AnalyzeStatements(
         IEnumerable<StatementSyntax> statements,
         SyntaxNodeAnalysisContext context)
     {
-        var tracked = new Dictionary<LocalSymbol, TrackedDisposable>(SymbolEqualityComparer.Default);
+        var tracked = new Dictionary<LocalSymbol, Location>(SymbolEqualityComparer.Default);
 
         foreach (var statement in statements)
         {
@@ -63,14 +58,13 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
             ApplyStatementEffects(statement, context, tracked);
         }
 
-        foreach (var disposable in tracked.Values.OrderBy(static disposable => disposable.Location.SourceSpan.Start))
-            Report(context, disposable);
+        ReportAndClear(context, tracked);
     }
 
     private static void ApplyStatementEffects(
         StatementSyntax statement,
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
         switch (statement)
         {
@@ -108,7 +102,7 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
     private static void ApplyStatementEffects(
         BlockStatementSyntax? block,
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
         if (block is null)
             return;
@@ -121,7 +115,7 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
         VariableDeclarationSyntax declaration,
         bool isUseDeclaration,
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
         foreach (var declarator in declaration.Declarators)
         {
@@ -137,14 +131,14 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            tracked[local] = new TrackedDisposable(declarator.Identifier.GetLocation());
+            tracked[local] = declarator.Identifier.GetLocation();
         }
     }
 
     private static void TrackAssignment(
         AssignmentStatementSyntax assignment,
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
         if (!TryGetDisposableProducer(assignment.Right, context))
             return;
@@ -161,33 +155,45 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
         if (tracked.TryGetValue(local, out var previous))
             Report(context, previous);
 
-        tracked[local] = new TrackedDisposable(assignment.Left.GetLocation());
+        tracked[local] = assignment.Left.GetLocation();
     }
 
     private static void TrackExpressionStatement(
         ExpressionStatementSyntax expressionStatement,
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
-        if (IsImplicitValueReturnTarget(expressionStatement, context.SemanticModel))
-            return;
-
-        if (TryGetDisposedLocal(expressionStatement.Expression, context.SemanticModel) is { } disposedLocal)
+        var model = context.SemanticModel;
+        var expression = expressionStatement.Expression;
+        if (UnusedExpressionResultAnalyzer.IsImplicitValueReturnTarget(expressionStatement, model))
         {
-            tracked.Remove(disposedLocal);
+            // Returning a local transfers ownership just as an explicit return does.
+            if (tracked.Count != 0 && TryGetLocalSymbol(expression, model) is { } returned)
+                tracked.Remove(returned);
             return;
         }
 
-        if (TryGetDisposableProducer(expressionStatement.Expression, context))
-            Report(context, expressionStatement.Expression.GetLocation());
+        if (model.GetOperation(expression) is not { } operation)
+            return;
+
+        operation = UnwrapParenthesized(operation);
+        if (operation is InvocationOperation invocation && IsDisposeInvocation(invocation))
+        {
+            if (tracked.Count != 0 && TryGetInvocationReceiverLocal(invocation, model) is { } disposed)
+                tracked.Remove(disposed);
+            return;
+        }
+
+        if (TryGetDisposableProducer(operation, context.Compilation))
+            Report(context, expression.GetLocation());
     }
 
     private static void ApplyReturnStatement(
         ReturnStatementSyntax returnStatement,
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
-        if (returnStatement.Expression is { } expression &&
+        if (tracked.Count != 0 && returnStatement.Expression is { } expression &&
             TryGetLocalSymbol(expression, context.SemanticModel) is { } returnedLocal)
         {
             tracked.Remove(returnedLocal);
@@ -198,10 +204,13 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
 
     private static void ReportAndClear(
         SyntaxNodeAnalysisContext context,
-        Dictionary<LocalSymbol, TrackedDisposable> tracked)
+        Dictionary<LocalSymbol, Location> tracked)
     {
-        foreach (var disposable in tracked.Values.OrderBy(static disposable => disposable.Location.SourceSpan.Start))
-            Report(context, disposable);
+        if (tracked.Count == 0)
+            return;
+
+        foreach (var location in tracked.Values.OrderBy(static location => location.SourceSpan.Start))
+            Report(context, location);
 
         tracked.Clear();
     }
@@ -251,32 +260,14 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
                     ? invocation.Type ?? invocation.TargetMethod.ContainingType
                     : invocation.TargetMethod.ReturnType;
 
-                if (!SupportsSyncDispose(compilation, resultType))
-                    return false;
-
-                return true;
+                return SupportsSyncDispose(compilation, resultType);
 
             case ObjectCreationOperation objectCreation:
-                if (!SupportsSyncDispose(compilation, objectCreation.Type))
-                    return false;
-
-                return true;
+                return SupportsSyncDispose(compilation, objectCreation.Type);
 
             default:
                 return false;
         }
-    }
-
-    private static LocalSymbol? TryGetDisposedLocal(
-        ExpressionSyntax expression,
-        SemanticModel semanticModel)
-    {
-        var operation = semanticModel.GetOperation(expression);
-        operation = operation is null ? null : UnwrapParenthesized(operation);
-
-        return operation is InvocationOperation invocation && IsDisposeInvocation(invocation)
-            ? TryGetInvocationReceiverLocal(invocation, semanticModel)
-            : null;
     }
 
     private static LocalSymbol? TryGetInvocationReceiverLocal(
@@ -331,63 +322,6 @@ public sealed class DisposableObjectAnalyzer : DiagnosticAnalyzer
            type.TypeKind != TypeKind.Error &&
            UseDisposalUtilities.SupportsUseDisposal(compilation, type, preferAsync: false);
 
-    private static bool IsImplicitValueReturnTarget(
-        ExpressionStatementSyntax expressionStatement,
-        SemanticModel semanticModel)
-    {
-        if (expressionStatement.Parent is not BlockStatementSyntax block ||
-            block.Statements.Count == 0)
-        {
-            return false;
-        }
-
-        var trailingStatement = block.Statements[^1];
-        if (trailingStatement.SyntaxTree != expressionStatement.SyntaxTree ||
-            trailingStatement.Span != expressionStatement.Span)
-        {
-            return false;
-        }
-
-        return block.Parent switch
-        {
-            BaseMethodDeclarationSyntax method => ReturnsValue(semanticModel.GetDeclaredSymbol(method) as MethodSymbol),
-            FunctionStatementSyntax function => ReturnsValue(semanticModel.GetDeclaredSymbol(function) as MethodSymbol),
-            AccessorDeclarationSyntax accessor => AccessorReturnsValue(accessor, semanticModel),
-            FunctionExpressionSyntax functionExpression => LambdaReturnsValue(functionExpression, semanticModel),
-            _ => false,
-        };
-    }
-
-    private static bool AccessorReturnsValue(AccessorDeclarationSyntax accessor, SemanticModel semanticModel)
-    {
-        if (!string.Equals(accessor.Keyword.Text, "get", StringComparison.Ordinal))
-            return false;
-
-        return accessor.Parent?.Parent is PropertyDeclarationSyntax property &&
-               semanticModel.GetDeclaredSymbol(property) is PropertySymbol propertySymbol &&
-               ReturnsValue(propertySymbol.Type);
-    }
-
-    private static bool LambdaReturnsValue(FunctionExpressionSyntax functionExpression, SemanticModel semanticModel)
-    {
-        var typeInfo = semanticModel.GetTypeInfo(functionExpression);
-        var delegateType = typeInfo.ConvertedType as NamedTypeSymbol ?? typeInfo.Type as NamedTypeSymbol;
-        return ReturnsValue(delegateType?.GetDelegateInvokeMethod()?.ReturnType);
-    }
-
-    private static bool ReturnsValue(MethodSymbol? method)
-        => ReturnsValue(method?.ReturnType);
-
-    private static bool ReturnsValue(TypeSymbol? type)
-        => type is not null &&
-           type.SpecialType is not SpecialType.System_Unit and not SpecialType.System_Void &&
-           type.TypeKind is not TypeKind.Error;
-
-    private static void Report(SyntaxNodeAnalysisContext context, TrackedDisposable disposable)
-        => Report(context, disposable.Location);
-
     private static void Report(SyntaxNodeAnalysisContext context, Location location)
         => context.ReportDiagnostic(Diagnostic.Create(Descriptor, location));
-
-    private sealed record TrackedDisposable(Location Location);
 }

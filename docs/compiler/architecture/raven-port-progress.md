@@ -17,6 +17,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port disposable ownership checks and correct implicit returns (2026-12-29)
+
+The original C# analyzer reported RAV9033 for a returned local and its
+parenthesized form when the return was implicit. Both implementations now
+use the common trailing expression check and release the returned local
+from tracking. Other locals stay tracked. Tracking stores locations directly
+and expression statements reuse their operation lookup.
+
+Two of 16 new shared cases failed before the fix. All 16 now pass against
+both implementations. All eight existing C# verifier cases matched baseline.
+The .NET 11 runs matched 7,886 shared cases and passed another 64 on Raven.
+ILVerify passed on the separately emitted component. The 8ad3f560b
+whole-library build does not include this change.
+
 ## Port unused results, ignored tasks and immutable collection operations (2026-12-29)
 
 Ported RAV9034, RAV9038 and RAV9026. Both implementations classify the

@@ -16,6 +16,12 @@ consuming expressions, including expression-bodied members and lambdas. A value
 used this way is not discarded for `RAV9034` or `RAV9026`. Async task warnings
 still distinguish the callable’s result from an unawaited task in its body.
 
+For `RAV9033`, returning a disposable local transfers responsibility for
+disposal to the caller. An implicit return of the local, including
+`(resource)`, has the same effect as `return resource`. A trailing value in
+a `unit` body does not transfer ownership. Returning a different object
+leaves the original local subject to the check.
+
 ## Configure a rule
 
 Set severity by diagnostic ID in the nearest `.editorconfig`:

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a false `RAV9033` warning when a function implicitly returns a
+  disposable local, including a parenthesized local.
+
 - Fixed spurious .NET nested type ambiguities after importing extensions
   on constructed generic types such as `ImmutableArray<int>.Builder`.
 
