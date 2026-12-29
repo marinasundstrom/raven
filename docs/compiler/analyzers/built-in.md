@@ -34,6 +34,13 @@ disposal to the caller. An implicit return of the local, including
 a `unit` body does not transfer ownership. Returning a different object
 leaves the original local subject to the check.
 
+The opt-in `RAV9004` check suggests changing `var` to `let` only when
+the change is safe for the entire declaration. For example, a later write
+to `y` in `var x = 1, y = 2` also rules out a suggestion for `x` because
+the two variables share a keyword. Passing a variable by `ref` or `out`
+or capturing it in a nested function or lambda prevents the suggestion.
+Each nested function and lambda has its own check for local declarations.
+
 For string concatenations, `RAV9021` highlights the outermost chain that
 needs interpolation. In `text += "Hello " + name` the suggestion applies
 to `"Hello " + name` alone. `RAV9022` marks the individual `+` between two

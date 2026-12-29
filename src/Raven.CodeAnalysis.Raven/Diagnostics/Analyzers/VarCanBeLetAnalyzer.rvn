@@ -1,0 +1,215 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public class VarCanBeLetAnalyzer : DiagnosticAnalyzer {
+    const DiagnosticId: string = "RAV9004"
+
+    private static readonly field Descriptor: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        id: DiagnosticId,
+        title: "Variable can be immutable",
+        description: null,
+        helpLinkUri: string.Empty,
+        messageFormat: "'{0}' is never reassigned. Use let {0}.",
+        category: "Typing",
+        defaultSeverity: DiagnosticSeverity.Warning)
+
+    override func Initialize(context: AnalysisContext) {
+        context.EnableConcurrentExecution()
+        context.RegisterSyntaxNodeAction(AnalyzeBodyOwner,
+            SyntaxKind.MethodDeclaration,
+            SyntaxKind.ConstructorDeclaration,
+            SyntaxKind.OperatorDeclaration,
+            SyntaxKind.ConversionOperatorDeclaration,
+            SyntaxKind.FunctionStatement,
+            SyntaxKind.SimpleFunctionExpression,
+            SyntaxKind.ParenthesizedFunctionExpression)
+        context.RegisterSyntaxNodeAction(AnalyzeCompilationUnit, SyntaxKind.CompilationUnit)
+    }
+
+    private static func AnalyzeBodyOwner(context: SyntaxNodeAnalysisContext) {
+        let body: SyntaxNode = match context.Node {
+            BaseMethodDeclarationSyntax method => (method.Body as SyntaxNode) ?? method.ExpressionBody
+            FunctionStatementSyntax function => (function.Body as SyntaxNode) ?? function.ExpressionBody
+            FunctionExpressionSyntax lambda => (lambda.Body as SyntaxNode) ?? lambda.ExpressionBody
+            _ => null
+        } else {
+            return
+        }
+        if !ContainsVarDeclaration(body) {
+            return
+        }
+
+        let collector = VarRebindingCollector(context.SemanticModel)
+        collector.Visit(body)
+        collector.Report(context)
+    }
+
+    private static func AnalyzeCompilationUnit(context: SyntaxNodeAnalysisContext) {
+        let root: CompilationUnitSyntax = context.Node else {
+            return
+        }
+
+        var collector: VarRebindingCollector? = null
+        for member in root.Members {
+            let statement: GlobalStatementSyntax = member else {
+                continue
+            }
+            if collector is null && ContainsVarDeclaration(statement.Statement) {
+                collector = VarRebindingCollector(context.SemanticModel)
+            }
+            collector?.Visit(statement.Statement)
+        }
+        collector?.Report(context)
+    }
+
+    private static func ContainsVarDeclaration(node: SyntaxNode) -> bool {
+        for child in node.DescendantNodesAndSelf() {
+            if child is LocalDeclarationStatementSyntax local && local.Declaration.BindingKeyword.Kind == SyntaxKind.VarKeyword {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private class VarRebindingCollector(model: SemanticModel) : SyntaxWalker {
+        private readonly field _candidates: Dictionary<LocalSymbol, SyntaxToken> = Dictionary<LocalSymbol, SyntaxToken>(SymbolEqualityComparer.Default)
+
+        private readonly field _names: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+        // The fix replaces one keyword for the entire declaration.
+        private readonly field _excludedBindings: HashSet<int> = HashSet<int>()
+
+        private field _closureDepth: int
+
+        func Report(context: SyntaxNodeAnalysisContext) {
+            for pair in _candidates {
+                let keyword = pair.Value
+                if !_excludedBindings.Contains(keyword.Span.Start) {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptor, keyword.GetLocation(), pair.Key.Name))
+                }
+            }
+        }
+
+        override func DefaultVisit(node: SyntaxNode) {
+            for child in node.ChildNodes() {
+                Visit(child)
+            }
+        }
+
+        override func VisitFunctionStatement(node: FunctionStatementSyntax) => VisitClosure(node)
+
+        override func VisitSimpleFunctionExpression(node: SimpleFunctionExpressionSyntax) => VisitClosure(node)
+
+        override func VisitParenthesizedFunctionExpression(node: ParenthesizedFunctionExpressionSyntax) => VisitClosure(node)
+
+        private func VisitClosure(node: SyntaxNode) {
+            // Nested owners analyze their own declarations. Only look for captures here.
+            if _candidates.Count == 0 {
+                return
+            }
+
+            _closureDepth++
+            DefaultVisit(node)
+            _closureDepth--
+        }
+
+        override func VisitLocalDeclarationStatement(node: LocalDeclarationStatementSyntax) {
+            let keyword = node.Declaration.BindingKeyword
+            if _closureDepth == 0 && keyword.Kind == SyntaxKind.VarKeyword {
+                for declarator in node.Declaration.Declarators {
+                    let local: LocalSymbol = model.GetDeclaredSymbol(declarator) else {
+                        _excludedBindings.Add(keyword.Span.Start)
+                        break
+                    }
+                    _candidates[local] = keyword
+                    _names.Add(local.Name)
+                }
+            }
+
+            base.VisitLocalDeclarationStatement(node)
+        }
+
+        override func VisitIdentifierName(node: IdentifierNameSyntax) {
+            if _closureDepth == 0 || !_names.Contains(node.Identifier.ValueText) ||
+                node.Parent is MemberBindingExpressionSyntax ||
+                node.Parent is MemberAccessExpressionSyntax access && access.Name.Span == node.Span {
+                return
+            }
+
+            ExcludeReference(node)
+        }
+
+        override func VisitAssignmentStatement(node: AssignmentStatementSyntax) {
+            MarkWritten(node.Left)
+            base.VisitAssignmentStatement(node)
+        }
+
+        override func VisitAssignmentExpression(node: AssignmentExpressionSyntax) {
+            MarkWritten(node.Left)
+            base.VisitAssignmentExpression(node)
+        }
+
+        override func VisitPrefixOperatorExpression(node: PrefixOperatorExpressionSyntax) {
+            if node.OperatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken {
+                MarkWritten(node.Expression)
+            }
+            base.VisitPrefixOperatorExpression(node)
+        }
+
+        override func VisitPostfixOperatorExpression(node: PostfixOperatorExpressionSyntax) {
+            if node.OperatorToken.Kind is SyntaxKind.PlusPlusToken or SyntaxKind.MinusMinusToken {
+                MarkWritten(node.Expression)
+            }
+            base.VisitPostfixOperatorExpression(node)
+        }
+
+        override func VisitArgument(node: ArgumentSyntax) {
+            if node.RefKindKeyword.Kind is SyntaxKind.RefKeyword or SyntaxKind.OutKeyword {
+                MarkWritten(node.Expression)
+            }
+            base.VisitArgument(node)
+        }
+
+        private func MarkWritten(target: ExpressionOrPatternSyntax) {
+            if _names.Count == 0 {
+                return
+            }
+
+            if let identifier: IdentifierNameSyntax = target {
+                if _names.Contains(identifier.Identifier.ValueText) {
+                    ExcludeReference(identifier)
+                }
+                return
+            }
+
+            for node in target.DescendantNodesAndSelf() {
+                if node is IdentifierNameSyntax name && _names.Contains(name.Identifier.ValueText) ||
+                    node is SingleVariableDesignationSyntax variable && _names.Contains(variable.Identifier.ValueText) {
+                    for local in DataFlowAnalysisHelpers.GetAssignedLocals(model, target) {
+                        Exclude(local)
+                    }
+                    return
+                }
+            }
+        }
+
+        private func ExcludeReference(node: IdentifierNameSyntax) {
+            let symbol = model.TryLookupVisibleValueSymbol(node) ?? model.GetSymbolInfo(node).Symbol
+            if let local: LocalSymbol = symbol?.UnderlyingSymbol {
+                Exclude(local)
+            }
+        }
+
+        private func Exclude(local: LocalSymbol) {
+            if _candidates.TryGetValue(local, out let keyword) {
+                _excludedBindings.Add(keyword.Span.Start)
+            }
+        }
+    }
+}

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unsafe `RAV9004` suggestions when another variable in the same
+  declaration is reassigned or captured. Nested functions and lambdas now
+  check their own locals once. The check also covers constructors and operators.
+
 - Fixed a duplicate `RAV9021` on `+=` expressions with string concatenation
   on the right. The suggestion highlights the concatenation once.
 

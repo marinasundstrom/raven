@@ -17,6 +17,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port local immutability analysis (2026-12-29)
+
+Ported RAV9004. Six initial C# failures exposed unsafe shared-keyword
+edits, missed constructors, duplicate function diagnostics and captures
+inside nested lambdas. Both implementations analyze declarations once per
+owner. A write or capture excludes every variable sharing the keyword.
+Simple assignments use direct symbol lookup. Compound targets retain the
+data-flow helper. The syntax walker visits index expressions and explicit
+ref/out arguments without resolving the entire invocation.
+
+On .NET 11, 29 shared cases and 13 adjacent C# analyzer and fix tests
+passed. The component built by the self-built compiler from `6bfaa20f4`
+passed ILVerify. All 8,118 C# cases matched the Raven run, which also
+passed 64 Raven-specific tests. This covers the remaining individual
+analyzer from the type comparison. Built-in registration depends on
+workspace Project support.
+
 ## Qualify usage analysis in the self-built compiler (2026-12-29)
 
 The Raven-built compiler from `8ad3f560b` compiled the 2,897 source files
