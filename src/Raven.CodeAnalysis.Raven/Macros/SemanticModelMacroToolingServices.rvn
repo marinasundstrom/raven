@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal class SemanticModelMacroToolingServices(private val semanticModel: SemanticModel) : MacroTokenInfoServices, MacroProjectionServices {
+    val SyntaxTree: SyntaxTree => semanticModel.SyntaxTree
+
+    func TryResolveFreestandingMacro(context: SyntaxNode, name: string, out macro: LoadedFreestandingMacro,
+        out isAmbiguous: bool) -> bool =>
+        ((MacroResolutionServices)semanticModel.Compilation).TryResolveFreestandingMacro(context, name, out macro, out isAmbiguous)
+
+    func CreateTokenTreeContext(invocation: FreestandingMacroInvocation, macro: IMacroDefinition,
+        cancellationToken: CancellationToken) -> TokenTreeMacroContext =>
+        TokenTreeMacroContext(semanticModel.Compilation, semanticModel, invocation, macro, cancellationToken)
+
+    func GetFreestandingMacroExpansion(syntax: SyntaxNode, cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult? =>
+        semanticModel.GetFreestandingMacroExpansion(syntax, cancellationToken)
+
+    func GetFragmentRegions(syntax: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentRegion> =>
+        semanticModel.GetMacroFragmentRegionsCore(syntax, cancellationToken)
+
+    func CreateFragmentLocalSymbol(syntax: SyntaxNode, local: MacroFragmentLocal, span: TextSpan) -> Symbol {
+        let binder = semanticModel.GetBinder(syntax)
+        let owner = binder.ContainingSymbol ?? semanticModel.Compilation.GlobalNamespace
+        return SourceLocalSymbol(local.Name, local.Type, false, owner, owner.ContainingType,
+            (owner as NamespaceSymbol) ?? owner.ContainingNamespace,
+            [Location.Create(semanticModel.SyntaxTree, span)], [])
+    }
+
+    func GetInputFragmentRegions(syntax: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentRegion> =>
+        semanticModel.GetMacroInputSnapshotCore(syntax, cancellationToken).FragmentRegions
+
+    func CreateFragmentContext(syntax: SyntaxNode, cancellationToken: CancellationToken) -> TokenTreeMacroContext =>
+        syntax match {
+            FreestandingMacroExpressionSyntax expression => TokenTreeMacroContext(semanticModel.Compilation, semanticModel, expression, cancellationToken)
+            FreestandingMacroDeclarationSyntax declaration => TokenTreeMacroContext(semanticModel.Compilation, semanticModel, declaration, cancellationToken)
+            FreestandingMacroMemberDeclarationSyntax member => TokenTreeMacroContext(semanticModel.Compilation, semanticModel, member, cancellationToken)
+            _ => throw InvalidOperationException("Unsupported macro fragment carrier.")
+        }
+}

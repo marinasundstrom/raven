@@ -332,33 +332,32 @@ public partial class SemanticModel : MacroLoweringServices
         SyntaxNode syntax,
         CancellationToken cancellationToken)
     {
-        ValidateMacroInvocationSyntax(syntax);
+        ValidateMacroInvocationSyntax(syntax, out var invocation);
 
         using var semanticAccess = EnterSemanticAccess(cancellationToken);
         if (_macroInputSnapshotCache.TryGetValue(syntax, out var cached))
             return cached;
 
-        FreestandingMacroInvocation.TryCreate(syntax, out var invocation);
-
+        var span = invocation.TokenTree is { } tree
+            ? TextSpan.FromBounds(tree.OpenBraceToken.Span.End,
+                tree.CloseBraceToken.IsMissing ? tree.BodyToken.Span.End : tree.CloseBraceToken.SpanStart)
+            : new TextSpan(syntax.Span.End, 0);
         var snapshot = new MacroInputSnapshot(
-            TextSpan.FromBounds(
-                invocation.TokenTree?.OpenBraceToken.Span.End ?? syntax.Span.End,
-                invocation.TokenTree is { } tokenTree
-                    ? tokenTree.CloseBraceToken.IsMissing
-                        ? tokenTree.BodyToken.Span.End
-                        : tokenTree.CloseBraceToken.SpanStart
-                    : syntax.Span.End),
+            span,
             GetMacroTokensCore(syntax, cancellationToken),
             GetMacroFragmentRegionsCore(syntax, cancellationToken));
         return _macroInputSnapshotCache.GetOrAdd(syntax, snapshot);
     }
 
     private void ValidateMacroInvocationSyntax(SyntaxNode syntax)
+        => ValidateMacroInvocationSyntax(syntax, out _);
+
+    private void ValidateMacroInvocationSyntax(SyntaxNode syntax, out FreestandingMacroInvocation invocation)
     {
         ArgumentNullException.ThrowIfNull(syntax);
         if (syntax.SyntaxTree != SyntaxTree)
             throw new ArgumentException("Macro invocation is not part of this semantic model's syntax tree.", nameof(syntax));
-        if (!FreestandingMacroInvocation.TryCreate(syntax, out _))
+        if (!FreestandingMacroInvocation.TryCreate(syntax, out invocation))
             throw new ArgumentException("Syntax is not a freestanding macro carrier.", nameof(syntax));
     }
 

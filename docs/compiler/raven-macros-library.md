@@ -405,16 +405,23 @@ positions; optional names, symbols and projections retain nullable results.
 `MacroCompletionItem` remains a positional record with init-only properties.
 Its replacement span is body-relative, while fragment regions expose both
 body-relative and absolute authored spans. Shared C# implementations exercise
-the Raven provider interfaces and completion-record copy/value behavior. This
-ports the contracts, fragment-region discovery, completion and token-information cores; remaining semantic-model
-editor orchestration services still require their own translation and integration
-coverage.
+the Raven provider interfaces and completion-record copy/value behavior.
+The Raven compilation and semantic model expose token, fragment, snapshot
+and projection queries for expression, declaration and member invocations.
+Nested queries retain the outer resolution context so fragment syntax can
+resolve imports from the authored tree.
 
 ### Input snapshot lookup
 
 `MacroInputSnapshot` is an immutable record containing the authored body span,
 token metadata and fragment regions. Its array fields retain `ImmutableArray`
 equality semantics; the record does not introduce deep sequence comparison.
+
+The body starts immediately after the opening brace and ends just before
+the closing brace. During editing, a missing closing brace leaves the end
+at the end of the body token. An invocation without a token tree has an
+empty span at the end of the invocation. Compilation and semantic model
+queries for the same invocation in the same model share one snapshot.
 
 Token lookup excludes a nonempty token's end position. A zero-width token can
 match its exact position, including the body end. Fragment lookup includes both

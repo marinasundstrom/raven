@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port macro snapshot and projection queries (2026-12-29)
+
+The Raven compilation and semantic model now expose token, region,
+snapshot and projection queries across the three freestanding carriers.
+The tooling adapter supplies macro resolution, contexts and fragment
+locals. Nested queries keep their original resolution context. Both
+implementations reuse the validated invocation and read its token tree
+once when calculating the body span.
+
+On .NET 11 the C# build and a hybrid running 35 Raven entry points and
+helpers with the Raven tooling adapter passed the same 139 focused cases
+and 7,709 parity cases. The original C# build also passed the focused
+set. Six snapshot integration cases passed on all three builds, including
+four new editing and cache identity cases. The extracted Raven assembly
+passed IL verification. The hybrid still uses C# for the underlying macro
+services and other host infrastructure.
+
+All 2,855 Raven inputs parsed. Direct semantic checks found no errors in
+the three new files. The existing MacroFragments file went from 21 to
+10 errors. The remaining diagnostics are in classification, including
+an assignment error to recheck once the classifier types are available.
+
 ## Connect namespace function and extension lookup (2026-12-29)
 
 The Raven compilation now forwards namespace function queries to the

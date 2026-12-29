@@ -175,9 +175,10 @@ public open partial class SemanticModel {
         let snapshot = if nestingDepth == 0 {
             GetMacroInputSnapshotCore(syntax, cancellationToken)
         } else {
+            let services = SemanticModelMacroToolingServices(self)
             MacroInputSnapshot(context.BodySpan,
-                MacroTokenInfoService.GetTokens(self, syntax, resolutionContext, cancellationToken),
-                MacroFragmentRegionService.GetFragmentRegions(self, syntax, resolutionContext, cancellationToken))
+                MacroTokenInfoService.GetTokens(services, syntax, resolutionContext, cancellationToken),
+                MacroFragmentRegionService.GetFragmentRegions(services, syntax, resolutionContext, cancellationToken))
         }
 
         if nestingDepth < MaxMacroFragmentNestingDepth {
@@ -245,7 +246,7 @@ public open partial class SemanticModel {
                 }
 
                 let nestedRegion: MacroFragmentRegion = MacroInputSnapshot.FindFragmentRegion(
-                    MacroFragmentRegionService.GetFragmentRegions(self, nestedInvocation, resolutionContext, cancellationToken),
+                    MacroFragmentRegionService.GetFragmentRegions(SemanticModelMacroToolingServices(self), nestedInvocation, resolutionContext, cancellationToken),
                     position) else {
                     continue
                 }

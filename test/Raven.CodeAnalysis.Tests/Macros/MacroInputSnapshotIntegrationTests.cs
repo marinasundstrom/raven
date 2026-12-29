@@ -12,6 +12,25 @@ namespace Raven.CodeAnalysis.Tests.Macros;
 
 public sealed partial class MacroInputSnapshotTests
 {
+    [Theory]
+    [InlineData("snapshot!()", "")]
+    [InlineData("snapshot!{}", "")]
+    [InlineData("snapshot!{ value }", " value ")]
+    [InlineData("snapshot!{ value", " value")]
+    public void InputSnapshotPreservesBodyBoundsDuringEditing(string invocation, string expectedBody)
+    {
+        var source = "let value = " + invocation;
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("MacroInputBounds",
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)).AddSyntaxTrees(tree);
+        var expression = tree.GetRoot().DescendantNodes().OfType<FreestandingMacroExpressionSyntax>().Single();
+        var snapshot = compilation.GetMacroInputSnapshot(expression);
+
+        var openingBrace = source.IndexOf('{');
+        Assert.Equal(new TextSpan(openingBrace < 0 ? source.Length : openingBrace + 1, expectedBody.Length), snapshot.BodySpan);
+        Assert.Same(snapshot, compilation.GetSemanticModel(tree).GetMacroInputSnapshot(expression));
+    }
+
     [Fact]
     public void GetMacroInputSnapshot_CombinesAuthoredTokensAndFragments()
     {
