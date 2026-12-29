@@ -20,6 +20,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Verify the complete C#-seeded library at 6e8be086a (2026-12-29)
+
+On .NET SDK 11.0.100, the C# seed compiled 3,034 Raven files with 194
+references in 64 minutes. The resulting 7,800,832-byte assembly passed
+all 9,180 cases in the frozen Raven project. Every one of the C# project's
+9,116 passing cases matched by name and multiplicity. The other 64 cases
+are Raven-specific comparisons or ownership checks. All 3,793 source
+and test input digests matched the snapshot.
+
+The same unmodified Raven library passed a separate 686 cases added since
+that snapshot, without the C# compiler or component assemblies in the
+test output. These matched 383 inference and diagnostic cases, 301
+metadata and completion cases and two neoCLR nullable generic metadata
+cases by name. The last two share a file with NullableMetadataBindingTests
+but have their own class name. Include NeoClrNullableGenericMetadataTests
+when selecting that file by class.
+
+ILVerify inspected 39,712 methods. It reported the three known stack
+allocations in FormatTargetName, DecimalConstantMetadata.Attribute and
+LiteralEmission.EmitDecimal. This is first-generation evidence only.
+It predates the walker and Never contract changes. The test host ran on
+.NET 11 and did not execute native neoCLR code.
+
 ## Exercise imported extension methods and external documentation (2026-12-29)
 
 Shared ten original test files and the existing .NET extension fixture.
