@@ -13,6 +13,9 @@ internal interface SourceNamespaceServices {
 }
 
 public open partial class Compilation {
+    internal func GetNamespaceFunctionDeclarations(namespaceSymbol: NamespaceSymbol, name: string) -> ImmutableArray<FunctionStatementSyntax> =>
+        GetNamespaceFunctionDeclarations(self, namespaceSymbol, name)
+
     internal static func GetNamespaceFunctionDeclarations(
         services: SourceNamespaceServices, namespaceSymbol: NamespaceSymbol, name: string) -> ImmutableArray<FunctionStatementSyntax> {
         if string.IsNullOrEmpty(name) {

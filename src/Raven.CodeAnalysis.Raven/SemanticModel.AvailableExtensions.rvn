@@ -4,10 +4,32 @@ import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
+import System.Threading.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    func LookupApplicableExtensionMembers(
+        receiverType: TypeSymbol,
+        contextNode: SyntaxNode? = null,
+        name: string? = null,
+        includePartialMatches: bool = false,
+        kinds: ExtensionMemberKinds = ExtensionMemberKinds.All
+    ) -> ExtensionMemberLookupResult {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if receiverType is null || receiverType.TypeKind == TypeKind.Error {
+            return ExtensionMemberLookupResult.Empty
+        }
+
+        let scope = if let context: SyntaxNode = contextNode {
+            GetExtensionMemberLookupContext(context)
+        } else {
+            SyntaxTree.GetRoot()
+        }
+        let binder = GetBinderForIncrementalSemanticQuery(scope)
+        return ExtensionMemberLookup.Lookup(binder, receiverType, name, includePartialMatches, kinds)
+    }
+
     internal func TryGetAvailableExtensionInvocationCandidates(invocation: InvocationExpressionSyntax,
         out methods: ImmutableArray<MethodSymbol>) -> bool {
         methods = ImmutableArray<MethodSymbol>.Empty

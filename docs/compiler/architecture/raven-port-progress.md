@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect namespace function and extension lookup (2026-12-29)
+
+The Raven compilation now forwards namespace function queries to the
+source index. SemanticModel.LookupApplicableExtensionMembers uses the
+incremental binder for the enclosing namespace or compilation unit,
+including local imports when supplied a context. It preserves the
+receiver, name, partial-match and member-kind filters used by pipe
+queries.
+
+The .NET 11 hybrid ran these two Raven methods alongside the 13 diagnostic
+methods from the preceding slice. The C# and hybrid runs passed the same
+176 lookup cases, 145 diagnostic cases and 7,709 parity cases. The extracted
+methods passed IL verification. All 2,852 Raven inputs parsed and ten
+selected files passed direct semantic checks, including the namespace
+function and pipe callers. The remaining host services are still C#.
+
 ## Connect bootstrap and document diagnostics (2026-12-29)
 
 Raven Compilation now implements the existing compilation, document and
