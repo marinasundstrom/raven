@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-29: Enum member attributes bind to their field declarations. Native emission preserves them on literal field definitions and imports System.Enum receivers across assemblies.
+
 - 2026-12-28: Positional records on neoCLR can bind associated types declared by an interface. A mismatched associated argument now reports the receiver’s declared binding and the supplied type (RAV0481).
 
 - 2026-12-28: The neoCLR native emitter supports computed getters and binary operators on positional record structs.
