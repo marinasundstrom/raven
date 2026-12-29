@@ -6,6 +6,9 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal open partial class BlockBinder : TypeQueryServices, TypeExpressionServices, LiteralBindingServices {
+    private func ResolveTypeSyntaxOrError(typeSyntax: TypeSyntax, refKindHint: RefKind = RefKind.None) -> TypeSymbol =>
+        BindTypeSyntaxAndReport(typeSyntax, refKindHint: refKindHint)
+
     val TypeQueryServices.Scope: Binder => self
 
     func TypeQueryServices.Resolve(syntax: TypeSyntax) -> TypeSymbol => ResolveTypeSyntaxOrError(syntax)

@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port the remaining BlockBinder services (2026-12-29)
+
+The Raven partials now cover branch scopes and conversions, match
+exhaustiveness, sequence patterns, pipelines, `with` updates and type
+resolution. Both sources inline the single-use pipeline type argument
+helper. The C# binder no longer carries unused private by-ref and
+expression-tree helpers. Overload resolution retains its expression-tree
+logic.
+
+A comparison against the 45 abstract member names on BlockDeclarationBinder
+caught a missing statement-block reachability override. The new override
+uses a control-flow region for `let … else` failure blocks. Coalescing
+fallbacks retain their separate expression-block check.
+
+The .NET 11 harness verified 629 methods across 58 partials in its main
+group. A separate audit of the linked BlockBinder found 672 of 678 declared
+entry points routed directly to Raven, excluding generated helpers and
+harness adapters. Raven expression dispatch calls its own private helpers
+for object initializer queries, receiver binding and discards. The C# host
+still supplies the constructor and both current-assignment accessors.
+Their Raven definitions are present but need whole-type validation.
+Both Raven assemblies passed IL verification and type loading. The C#
+reference and both hybrids passed identical sets of 762 focused, 555
+adjacent, 102 guard and coalescing, and 7,709 broader parity tests. The
+focused, adjacent and broader sets also matched the pre-change baseline.
+Whole-library self-hosting and native execution remain unverified here.
+
 ## Port expression services and type queries (2026-12-29)
 
 `BlockBinder.ExpressionServices.rvn` connects freestanding macro expansion,

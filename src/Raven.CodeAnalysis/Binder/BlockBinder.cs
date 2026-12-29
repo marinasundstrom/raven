@@ -96,12 +96,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         return false;
     }
 
-    private ImmutableArray<TypeSymbol>? TryBindTypeArguments(GenericNameSyntax generic)
-    {
-        var types = MethodCandidates.TypeArguments(this, generic);
-        return types.IsDefault ? null : types;
-    }
-
     internal ImmutableArray<LocalSymbol> GetDeclaredLocalsForTesting()
         => _declarationState.DeclaredLocals;
 
@@ -431,7 +425,11 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         _ => BindExpression(expression)
     };
 
-    ImmutableArray<TypeSymbol>? PipelineServices.TypeArguments(GenericNameSyntax generic) => TryBindTypeArguments(generic);
+    ImmutableArray<TypeSymbol>? PipelineServices.TypeArguments(GenericNameSyntax generic)
+    {
+        var types = MethodCandidates.TypeArguments(this, generic);
+        return types.IsDefault ? null : types;
+    }
 
     BoundExpression PipelineServices.Group(BoundExpression? receiver, ImmutableArray<MethodSymbol> methods,
         Location location) => BindMethodGroup(receiver, methods, location);
@@ -485,10 +483,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         int elementIndex)
         => SequencePatternTypes.PatternElement(this, valueType.GetNonNullableType(), elementType,
             elementWidths, elementKinds, restIndex, elementIndex);
-
-    private static bool RequiresByRefType(TypeSyntax typeSyntax, RefKind refKindHint)
-        => refKindHint is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter ||
-           typeSyntax is ByRefTypeSyntax;
 
     private TypeSymbol ResolveTypeSyntaxOrError(TypeSyntax typeSyntax, RefKind refKindHint = RefKind.None)
     {
