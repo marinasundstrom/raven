@@ -673,6 +673,33 @@ freezing C# development, require:
 - a retained C# compiler artifact and source revision capable of rebuilding the
   accepted Raven compiler, with exact dependency and toolchain provenance.
 
+### Validate both implementations on the integrated main branch
+
+After the library port, stabilization and pre-merge parity checks, merge the
+port into main with both source trees intact. Repeat qualification on the
+actual merged revision before starting the compatibility layer or idiomatic
+rewrite. Both compilers run on .NET for this gate. Keep .NET the default.
+Use the same source, references, options and target library revision within
+each row. Exercise the C# test corpus against each implementation.
+
+| Output target | C# implementation | Raven implementation |
+| --- | --- | --- |
+| .NET | Build and run the reference programs on .NET | Build and run those same programs on .NET, including the self-rebuild |
+| neoCLR | Emit native assemblies and run the interpreter and JIT fixtures | Emit from the same sources and run the same native fixtures |
+
+Compare diagnostics and locations, symbol and operation results, public
+metadata, cross-assembly consumption and observable behavior within each row.
+Swap producer and consumer implementations to expose reader/writer mismatches.
+Compare shared language behavior across rows and keep intentional target
+differences explicit. A failure from both implementations on neoCLR still
+needs investigation in the target, metadata library or runtime.
+
+Record the merged commit, compiler and runtime identities, fixture results,
+skips and remaining gaps. Resolve unexpected differences in both source trees
+where applicable and rerun affected rows. A single green row, a bridge run
+or a successful self-build alone cannot establish this gate. Keep both
+implementations maintained through qualification.
+
 ## 5. Build the compatibility layer before freezing C#
 
 The shared compiler should read as if it uses the neoCLR class library.
