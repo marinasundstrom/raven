@@ -7,7 +7,16 @@ For configurable guidance reported by the analyzers bundled with Raven, see
 [Built-in analyzers](analyzers/built-in.md). Compiler diagnostics define
 language validity; analyzer diagnostics define project-selectable policy.
 
+## RAV1507 — explicit conversion available
+
+The code fix casts the complete expression named by the diagnostic.
+For example, narrowing the sum of two doubles to an integer produces
+`(int)(x + y)`. Casting only `x` would leave a double result.
+
 ## RAV1508 — redundant explicit cast
+
+The fix removes the cast prefix and keeps comments before the operand.
+It skips a prefix that contains comments or directives.
 
 The remove-cast fix needs more than an implicit conversion. For example,
 `let x: double = (double)1` still declares a double after removing the cast.

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The explicit cast fix now groups compound expressions so the conversion
+  applies to the whole value. Removing a redundant cast retains comments
+  before its operand.
+
 - Adding an inferred return type to a nested function now annotates the
   function identified by the diagnostic and leaves its enclosing method alone.
 

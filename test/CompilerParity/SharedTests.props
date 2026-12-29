@@ -36,6 +36,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnionCaseActionTests.cs" Link="Diagnostics/UnionCaseActionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/UnionCaseSuggestionContractTests.cs" Link="Diagnostics/UnionCaseSuggestionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberDesignContractTests.cs" Link="Diagnostics/MemberDesignContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/ConversionCastActionTests.cs" Link="Diagnostics/ConversionCastActionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/MemberModifierActionTests.cs" Link="Diagnostics/MemberModifierActionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Diagnostics/StringConcatenationContractTests.cs" Link="Diagnostics/StringConcatenationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/StringConcatenationActionsTests.cs" Link="Workspaces/StringConcatenationActionsTests.cs" />

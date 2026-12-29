@@ -26,71 +26,50 @@ public sealed class ConversionCastCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
+        var root = context.Document.SyntaxTree?.GetRoot(context.CancellationToken);
+        var span = diagnostic.Location.SourceSpan;
+        var expression = root?.FindNode(span)?.FirstAncestorOrSelf<ExpressionSyntax>();
+        if (expression is null || expression.Span != span)
+            return;
+
         if (string.Equals(diagnostic.Id, CompilerDiagnostics.ExplicitConversionExists.Id, StringComparison.OrdinalIgnoreCase))
+            RegisterAddExplicitCastFix(context, expression);
+        else if (string.Equals(diagnostic.Id, CompilerDiagnostics.RedundantExplicitCast.Id, StringComparison.OrdinalIgnoreCase)
+            && expression is CastExpressionSyntax cast)
+            RegisterRemoveRedundantCastFix(context, cast);
+    }
+
+    private static void RegisterAddExplicitCastFix(CodeFixContext context, ExpressionSyntax expression)
+    {
+        var args = context.Diagnostic.GetMessageArgs();
+        if (args.Length < 2 || expression is CastExpressionSyntax || args[1] is not string targetType || string.IsNullOrWhiteSpace(targetType))
+            return;
+
+        var span = expression.Span;
+        var prefix = $"({targetType})";
+        var change = expression is IdentifierNameSyntax or LiteralExpressionSyntax or ParenthesizedExpressionSyntax or
+            InvocationExpressionSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax
+            ? new TextChange(new TextSpan(span.Start, 0), prefix)
+            : new TextChange(span, prefix + "(" + context.Document.Text.GetSubText(span) + ")");
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            $"Add explicit cast to '{targetType}'", context.Document.Id, change, $"{AddCastEquivalenceKey}:{targetType}"));
+    }
+
+    private static void RegisterRemoveRedundantCastFix(CodeFixContext context, CastExpressionSyntax cast)
+    {
+        var text = context.Document.Text;
+        var start = cast.Span.Start;
+        var end = cast.CloseParenToken.Span.End;
+        for (var i = start; i < end; i++)
         {
-            RegisterAddExplicitCastFix(context, diagnostic);
-            return;
+            if (text[i] is '/' or '#')
+                return;
         }
+        while (end < text.Length && text[end] is ' ' or '\t')
+            end++;
 
-        if (string.Equals(diagnostic.Id, CompilerDiagnostics.RedundantExplicitCast.Id, StringComparison.OrdinalIgnoreCase))
-            RegisterRemoveRedundantCastFix(context, diagnostic);
-    }
-
-    private static void RegisterAddExplicitCastFix(CodeFixContext context, Diagnostic diagnostic)
-    {
-        var args = diagnostic.GetMessageArgs();
-        if (args.Length < 2 || args[1] is not string targetType || string.IsNullOrWhiteSpace(targetType))
-            return;
-
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
-            return;
-
-        var expression = FindExpressionAtDiagnostic(root, diagnostic.Location.SourceSpan);
-        if (expression is null || expression is CastExpressionSyntax)
-            return;
-
-        var replacement = $"({targetType}){expression}";
-        var change = new TextChange(expression.Span, replacement);
-
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                $"Add explicit cast to '{targetType}'",
-                context.Document.Id,
-                change,
-                $"{AddCastEquivalenceKey}:{targetType}"));
-    }
-
-    private static void RegisterRemoveRedundantCastFix(CodeFixContext context, Diagnostic diagnostic)
-    {
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
-            return;
-
-        var castExpression = root.FindNode(diagnostic.Location.SourceSpan)
-            ?.FirstAncestorOrSelf<CastExpressionSyntax>();
-        if (castExpression is null)
-            return;
-
-        var innerText = castExpression.Expression.ToString();
-        var change = new TextChange(castExpression.Span, innerText);
-
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                "Remove redundant explicit cast",
-                context.Document.Id,
-                change,
-                RemoveCastEquivalenceKey));
-    }
-
-    private static ExpressionSyntax? FindExpressionAtDiagnostic(SyntaxNode root, TextSpan span)
-    {
-        var node = root.FindNode(span, getInnermostNodeForTie: true);
-        if (node is ExpressionSyntax expression)
-            return expression;
-
-        return node?.FirstAncestorOrSelf<ExpressionSyntax>();
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove redundant explicit cast", context.Document.Id,
+            new TextChange(TextSpan.FromBounds(start, end), string.Empty), RemoveCastEquivalenceKey));
     }
 }

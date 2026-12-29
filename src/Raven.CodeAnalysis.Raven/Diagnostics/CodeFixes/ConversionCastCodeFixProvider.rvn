@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class ConversionCastCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> = [
+        CompilerDiagnostics.ExplicitConversionExists.Id,
+        CompilerDiagnostics.RedundantExplicitCast.Id
+    ]
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !diagnostic.Location.IsInSource {
+            return
+        }
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let span = diagnostic.Location.SourceSpan
+        let node: SyntaxNode = root.FindNode(span) else {
+            return
+        }
+        let expression: ExpressionSyntax = node.FirstAncestorOrSelf<ExpressionSyntax>() else {
+            return
+        }
+        if expression.Span != span {
+            return
+        }
+
+        if string.Equals(diagnostic.Id, CompilerDiagnostics.ExplicitConversionExists.Id, StringComparison.OrdinalIgnoreCase) {
+            RegisterAddExplicitCastFix(context, expression)
+        } else if string.Equals(diagnostic.Id, CompilerDiagnostics.RedundantExplicitCast.Id, StringComparison.OrdinalIgnoreCase) {
+            if let cast: CastExpressionSyntax = expression {
+                RegisterRemoveRedundantCastFix(context, cast)
+            }
+        }
+    }
+
+    private static func RegisterAddExplicitCastFix(context: CodeFixContext, expression: ExpressionSyntax) {
+        let args = context.Diagnostic.GetMessageArgs()
+        if args.Length < 2 || expression is CastExpressionSyntax {
+            return
+        }
+        let targetType: string = args[1] else {
+            return
+        }
+        if string.IsNullOrWhiteSpace(targetType) {
+            return
+        }
+
+        let span = expression.Span
+        let prefix = "(${targetType})"
+        let change = if expression is IdentifierNameSyntax or LiteralExpressionSyntax or ParenthesizedExpressionSyntax or
+            InvocationExpressionSyntax or MemberAccessExpressionSyntax or ElementAccessExpressionSyntax {
+            TextChange(TextSpan(span.Start, 0), prefix)
+        } else {
+            TextChange(span, prefix + "(" + context.Document.Text.GetSubText(span) + ")")
+        }
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Add explicit cast to '${targetType}'", context.Document.Id, change,
+            "${nameof(ConversionCastCodeFixProvider)}.AddCast:${targetType}"))
+    }
+
+    private static func RegisterRemoveRedundantCastFix(context: CodeFixContext, cast: CastExpressionSyntax) {
+        let text = context.Document.Text
+        let start = cast.Span.Start
+        var end = cast.CloseParenToken.Span.End
+        for i in start..end {
+            if text[i] is '/' or '#' {
+                return
+            }
+        }
+        while end < text.Length && text[end] is ' ' or '\t' {
+            end += 1
+        }
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove redundant explicit cast", context.Document.Id,
+            TextChange(TextSpan.FromBounds(start, end), string.Empty),
+            "${nameof(ConversionCastCodeFixProvider)}.RemoveCast"))
+    }
+}

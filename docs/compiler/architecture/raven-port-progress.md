@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port explicit conversion fixes (2026-12-29)
+
+Four shared tests reproduced incorrect edits in C#. Adding a cast to
+a sum cast only the first operand. Removing a redundant cast discarded
+a comment before the operand. Both providers now use the diagnostic's
+exact expression span and keep the original operand text. The tests
+recompile the edited tree to check conversion diagnostics and errors.
+
+On .NET 11 the six shared cases passed in C# and the Raven component.
+Both existing code fix tests passed again as part of 37 adjacent C#
+cases including conversion and constant narrowing diagnostics. IL
+verification passed for the 83-source component against the previous
+self-build.
+
 ## Port inferred return type edits (2026-12-29)
 
 Two new C# tests showed that a local function returning an integer
