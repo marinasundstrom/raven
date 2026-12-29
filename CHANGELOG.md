@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Expression-body conversion now finds the nearest local function when the
+  selection is inside a method.
+
 - Converting a conditional to a match now selects the nearest nested conditional
   and preserves CRLF line endings. Canceled requests stop before invoking providers.
 

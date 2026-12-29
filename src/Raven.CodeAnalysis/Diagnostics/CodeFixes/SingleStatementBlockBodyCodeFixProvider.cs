@@ -23,7 +23,7 @@ public sealed class SingleStatementBlockBodyCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
+        var syntaxTree = context.Document.SyntaxTree;
         var root = syntaxTree?.GetRoot(context.CancellationToken);
         if (root is null)
             return;
@@ -47,20 +47,19 @@ public sealed class SingleStatementBlockBodyCodeFixProvider : CodeFixProvider
 
     internal static BlockStatementSyntax? TryGetBodyBlock(SyntaxNode node)
     {
-        return node switch
+        for (SyntaxNode? current = node; current is not null; current = current.Parent)
         {
-            MethodDeclarationSyntax method => method.Body,
-            FunctionStatementSyntax function => function.Body,
-            AccessorDeclarationSyntax accessor => accessor.Body,
-            ConstructorDeclarationSyntax constructor => constructor.Body,
-            OperatorDeclarationSyntax op => op.Body,
-            ConversionOperatorDeclarationSyntax conversion => conversion.Body,
-            _ => node.FirstAncestorOrSelf<MethodDeclarationSyntax>()?.Body
-                ?? node.FirstAncestorOrSelf<FunctionStatementSyntax>()?.Body
-                ?? node.FirstAncestorOrSelf<AccessorDeclarationSyntax>()?.Body
-                ?? node.FirstAncestorOrSelf<ConstructorDeclarationSyntax>()?.Body
-                ?? node.FirstAncestorOrSelf<OperatorDeclarationSyntax>()?.Body
-                ?? node.FirstAncestorOrSelf<ConversionOperatorDeclarationSyntax>()?.Body
-        };
+            switch (current)
+            {
+                case MethodDeclarationSyntax method: return method.Body;
+                case FunctionStatementSyntax function: return function.Body;
+                case AccessorDeclarationSyntax accessor: return accessor.Body;
+                case ConstructorDeclarationSyntax constructor: return constructor.Body;
+                case OperatorDeclarationSyntax op: return op.Body;
+                case ConversionOperatorDeclarationSyntax conversion: return conversion.Body;
+            }
+        }
+
+        return null;
     }
 }

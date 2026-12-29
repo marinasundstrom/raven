@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -21,17 +22,20 @@ public sealed class RedundantAccessorDeclarationCodeFixProvider : CodeFixProvide
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var span = diagnostic.Location.SourceSpan;
-        var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult().ToString();
-        if (span.Start > 0 && sourceText[span.Start - 1] == ' ')
-            span = new TextSpan(span.Start - 1, span.Length + 1);
-
-        var change = new TextChange(span, string.Empty);
+        var change = CreateChange(context.Document.Text, diagnostic.Location.SourceSpan);
         context.RegisterCodeFix(
             CodeAction.CreateTextChange(
                 "Remove redundant accessor list",
                 context.Document.Id,
                 change,
                 EquivalenceKey));
+    }
+
+    internal static TextChange CreateChange(SourceText text, TextSpan span)
+    {
+        if (span.Start > 0 && text[span.Start - 1] == ' ')
+            span = new TextSpan(span.Start - 1, span.Length + 1);
+
+        return new TextChange(span, string.Empty);
     }
 }

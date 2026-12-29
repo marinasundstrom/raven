@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class RedundantAccessorDeclarationCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(RedundantAccessorDeclarationAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, RedundantAccessorDeclarationAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let change = CreateChange(context.Document.Text, diagnostic.Location.SourceSpan)
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove redundant accessor list", context.Document.Id, change, nameof(RedundantAccessorDeclarationCodeFixProvider)))
+    }
+
+    internal static func CreateChange(text: SourceText, span: TextSpan) -> TextChange {
+        let removal = if span.Start > 0 && text[span.Start - 1] == ' ' {
+            TextSpan(span.Start - 1, span.Length + 1)
+        } else {
+            span
+        }
+        return TextChange(removal, string.Empty)
+    }
+}

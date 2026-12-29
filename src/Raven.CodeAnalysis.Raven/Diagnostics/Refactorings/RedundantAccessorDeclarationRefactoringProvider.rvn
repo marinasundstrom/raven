@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class RedundantAccessorDeclarationRefactoringProvider : CodeRefactoringProvider {
+    override func RegisterRefactorings(context: CodeRefactoringContext) {
+        if !RefactoringSelectionHelper.TryGetSelectedNode(context, out _, out _, out var selected) {
+            return
+        }
+        let node: SyntaxNode = selected else {
+            return
+        }
+
+        let list: AccessorListSyntax = node.FirstAncestorOrSelf<AccessorListSyntax>() else {
+            return
+        }
+        if !RefactoringSelectionHelper.IntersectsSelection(context, list.Span) {
+            return
+        }
+
+        let redundant = match list.Parent {
+            PropertyDeclarationSyntax property => RedundantAccessorDeclarationAnalyzer.IsRedundant(property.BindingKeyword.Kind, list)
+            IndexerDeclarationSyntax indexer => RedundantAccessorDeclarationAnalyzer.IsRedundant(indexer.BindingKeyword.Kind, list)
+            _ => false
+        }
+        if !redundant {
+            return
+        }
+
+        context.RegisterRefactoring(CodeAction.CreateTextChange(
+            "Remove redundant accessor list", context.Document.Id,
+            RedundantAccessorDeclarationCodeFixProvider.CreateChange(context.Document.Text, list.Span)))
+    }
+}

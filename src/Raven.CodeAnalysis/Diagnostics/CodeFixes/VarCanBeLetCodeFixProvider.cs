@@ -23,15 +23,14 @@ public sealed class VarCanBeLetCodeFixProvider : CodeFixProvider
         if (!diagnostic.Location.IsInSource)
             return;
 
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
+        var syntaxTree = context.Document.SyntaxTree;
         var root = syntaxTree?.GetRoot(context.CancellationToken);
         if (root is null)
             return;
 
         var span = diagnostic.Location.SourceSpan;
         var node = root.FindNode(span, getInnermostNodeForTie: true);
-        var declaration = node?.FirstAncestorOrSelf<VariableDeclarationSyntax>()
-            ?? node?.FirstAncestorOrSelf<VariableDeclaratorSyntax>()?.FirstAncestorOrSelf<VariableDeclarationSyntax>();
+        var declaration = node?.FirstAncestorOrSelf<VariableDeclarationSyntax>();
         if (declaration is null)
             return;
 

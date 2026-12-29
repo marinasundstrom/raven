@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class VarCanBeLetCodeFixProvider : CodeFixProvider {
+    private static readonly field FixableIds: ImmutableArray<string> =
+        ImmutableArray.Create<string>(VarCanBeLetAnalyzer.DiagnosticId)
+
+    override val FixableDiagnosticIds: IEnumerable<string> => FixableIds
+
+    override func GetFixAllProvider() -> FixAllProvider => WellKnownFixAllProviders.BatchFixer
+
+    override func RegisterCodeFixes(context: CodeFixContext) {
+        let diagnostic = context.Diagnostic
+        if !string.Equals(diagnostic.Id, VarCanBeLetAnalyzer.DiagnosticId, StringComparison.OrdinalIgnoreCase) ||
+            !diagnostic.Location.IsInSource {
+            return
+        }
+
+        let root: SyntaxNode = context.Document.SyntaxTree?.GetRoot(context.CancellationToken) else {
+            return
+        }
+        let node = root.FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true)
+        let declaration: VariableDeclarationSyntax = node.FirstAncestorOrSelf<VariableDeclarationSyntax>() else {
+            return
+        }
+        if !declaration.BindingKeyword.IsKind(SyntaxKind.VarKeyword) {
+            return
+        }
+
+        let change = TextChange(declaration.BindingKeyword.Span, "let")
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Replace 'var' with 'let'", context.Document.Id, change, nameof(VarCanBeLetCodeFixProvider)))
+    }
+}

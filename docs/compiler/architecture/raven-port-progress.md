@@ -17,6 +17,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port expression-body, redundant accessor and var-to-let fixes (2026-12-29)
+
+Ported three syntax fixes and the matching expression-body and redundant
+accessor refactorings. The C# regression selected the containing method
+instead of the nested function. Both versions now walk the ancestors once,
+reuse the document syntax tree and remove redundant accessor lists without
+materializing the full text. Raven still needs a typed guard to narrow an
+out value annotated with `NotNullWhen(true)` after a successful lookup.
+
+On .NET 11, all eight focused cases passed in both implementations, including
+two existing workspace cases. C# passed 8,309 shared and 28 adjacent cases.
+The Raven component passed ILVerify, 8,298 matching cases and 64 additional
+checks against the dc52fddb0 snapshot workspace. The eleven incremental
+compilation cases ran separately on the whole-library build.
+
 ## Port selection-based refactorings and conditional conversion (2026-12-29)
 
 Ported workspace refactoring discovery, selection and if-to-match conversion.
