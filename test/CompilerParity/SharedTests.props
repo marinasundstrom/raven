@@ -550,6 +550,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.Assets.cs" Link="ProjectFileNuGetReferenceTests.Assets.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectFileNuGetReferenceTests.Cache.cs" Link="ProjectFileNuGetReferenceTests.Cache.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/NuGetFrameworkPackResolverTests.cs" Link="NuGetFrameworkPackResolverTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildMetadataProjectGraphTests.cs" Link="MsBuildMetadataProjectGraphTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.Cache.cs" Link="MsBuildProjectSystemServiceTests.Cache.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/MsBuildProjectSystemServiceTests.Evaluation.cs" Link="MsBuildProjectSystemServiceTests.Evaluation.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerConfigurationRecoveryTests.cs" Link="AnalyzerConfigurationRecoveryTests.cs" />

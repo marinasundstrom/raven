@@ -8927,6 +8927,13 @@ It does not import dependency sources or inject host CLI references. Each projec
 keeps its own explicit primitive-core, retained-seed and ownership configuration.
 Object/async selection may name artifacts supplied transitively by the graph.
 
+The shared [metadata graph](workspace-snapshots.md#explicit-metadata-project-graphs)
+checks platform identity even when both projects name the same metadata format.
+The .NET-hosted `NeoCLRGraphRejectsDotNetDependencyWithMatchingFormat` test
+uses a test provider and verifies rejection and recovery after a project edit.
+Native artifact loading, signature validation and execution require separate
+neoCLR integration checks.
+
 Publication remains atomic per assembly, not a transaction across the whole graph.
 A later failure may leave earlier successful dependency builds; it cannot replace
 the failing project's output. Package/framework resolution, incremental builds,

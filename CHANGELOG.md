@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Explicit metadata project graphs now report a missing referenced project
+  with its path in `FileNotFoundException.FileName`. Metadata watch discovery
+  reuses project evaluations within a request and asks the provider for each
+  project's inputs once.
+
 - The .NET project loader no longer selects an excluded lower bound or
   mistakes an upper bound for a minimum version in the NuGet global cache.
   These ranges use NuGet restore when allowed. Nested restore now escapes

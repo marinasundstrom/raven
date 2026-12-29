@@ -160,6 +160,29 @@ SHA-256 bytes directly preserves detection of same-length edits with unchanged
 timestamps and avoids allocating hexadecimal strings. This check still reads
 the files. It cannot discover new files matched by a glob until reevaluation.
 
+### Explicit metadata project graphs
+
+The MSBuild service delegates build ordering, reference collection and
+watch input discovery to `MsBuildMetadataProjectGraph`. Build order is
+dependency-first. A shared dependency appears once, and the root is last.
+A missing project reports its path before MSBuild evaluates it. Projects
+must agree on the metadata format and target platform. Dependencies must
+produce libraries. Package and framework references require a different
+loading path. Compiler plugins run on the host and stay outside this order.
+
+Each traversal reuses evaluations by project path, framework and configuration.
+Plugin classification uses the parent's effective settings. Each dependency's
+own metadata evaluation uses the service's requested settings. When these
+differ, the two evaluations are intentionally distinct. A later request
+checks the evaluation cache again so edits are visible.
+
+Build ordering reads no output assemblies. Reference collection validates
+dependency artifacts through the provider before loading. Watch discovery
+uses the same graph without requiring outputs to exist. It includes metadata
+references, dependency outputs, XML and Raven documentation sidecars, project
+and imported build files, provider inputs and host plugin inputs. The provider
+receives each explicit project's absolute path once per watch request.
+
 ### NuGet assets on the .NET host
 
 When the workspace requests a target framework without a runtime identifier,

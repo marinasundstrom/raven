@@ -28,6 +28,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     private readonly string[] _compilerSupportReferencePaths;
     private readonly ProjectSystemPerformanceInstrumentation _performanceInstrumentation;
     private readonly MsBuildProjectEvaluationCache _evaluationCache;
+    private readonly MsBuildMetadataProjectGraph _metadataGraph;
 
     public MsBuildProjectSystemService()
         : this(RavenProjectConventions.Default, resolvePackageReferences: true)
@@ -113,6 +114,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
         _projectReferenceLoadMode = projectReferenceLoadMode;
         _performanceInstrumentation = performanceInstrumentation;
         _evaluationCache = new(_conventions, performanceInstrumentation);
+        _metadataGraph = new(_evaluationCache, metadataProvider, requestedTargetFramework, requestedConfiguration);
         _compilerSupportReferencePaths = compilerSupportReferencePaths?
             .Where(static path => !string.IsNullOrWhiteSpace(path))
             .Select(Path.GetFullPath)
@@ -141,82 +143,10 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     /// <summary>Validates an explicit metadata project graph and returns dependency-first project paths.
     /// This evaluates projects only; it neither builds nor loads their artifacts.</summary>
     public IReadOnlyList<string> GetMetadataProjectBuildOrder(string projectFilePath)
-    {
-        MsBuildLocatorRegistration.EnsureRegistered();
-        var ordered = new List<string>();
-        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (!File.Exists(projectFilePath)) throw new FileNotFoundException("Project file not found.", projectFilePath);
-        var root = _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
-        void Visit(string path)
-        {
-            path = Path.GetFullPath(path);
-            if (visited.Contains(path)) return;
-            if (!active.Add(path)) throw new InvalidOperationException("Cyclic project reference: " + path);
-            if (!File.Exists(path)) throw new FileNotFoundException("Referenced project file not found.", path);
-            var evaluation = _evaluationCache.Evaluate(path, _requestedTargetFramework, _requestedConfiguration);
-            if (_metadataProvider is null ||
-                !string.Equals(evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"), _metadataProvider.MetadataFormat, StringComparison.OrdinalIgnoreCase) ||
-                evaluation.CompilationOptions.TargetPlatform != root.CompilationOptions.TargetPlatform)
-                throw new NotSupportedException("Project reference requires the same explicit metadata target: " + path);
-            if (!evaluation.PackageReferences.IsEmpty || !evaluation.FrameworkReferences.IsEmpty)
-                throw new NotSupportedException("Explicit metadata projects do not support PackageReference or FrameworkReference: " + path);
-            if (!string.Equals(path, Path.GetFullPath(projectFilePath), StringComparison.OrdinalIgnoreCase) &&
-                evaluation.CompilationOptions.OutputKind != OutputKind.DynamicallyLinkedLibrary)
-                throw new NotSupportedException("Project reference must produce a library: " + path);
-            foreach (var dependency in evaluation.ProjectReferencePaths)
-                if (!_evaluationCache.Evaluate(dependency, evaluation.TargetFramework, evaluation.Configuration).IsCompilerPlugin)
-                    Visit(dependency);
-            active.Remove(path);
-            visited.Add(path);
-            ordered.Add(path);
-        }
-        Visit(projectFilePath);
-        return ordered;
-    }
-
-    private string[] GetExplicitMetadataReferences(string projectFilePath, bool validateArtifacts)
-    {
-        var root = Path.GetFullPath(projectFilePath);
-        var paths = new List<string>();
-        foreach (var path in GetMetadataProjectBuildOrder(root))
-        {
-            var evaluation = _evaluationCache.Evaluate(path, _requestedTargetFramework, _requestedConfiguration);
-            if (evaluation.MetadataReferencePaths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != evaluation.MetadataReferencePaths.Length)
-                throw new InvalidDataException("Duplicate explicit metadata reference in project: " + path);
-            paths.AddRange(evaluation.MetadataReferencePaths);
-            if (string.Equals(path, root, StringComparison.OrdinalIgnoreCase)) continue;
-            var output = _metadataProvider!.GetOutputPath(path, evaluation.AssemblyName);
-            if (validateArtifacts) _metadataProvider.ValidateProjectArtifact(output, evaluation.AssemblyName);
-            paths.Add(output);
-        }
-        return paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    }
+        => _metadataGraph.GetBuildOrder(projectFilePath);
 
     public IReadOnlyList<string> GetMetadataInputPaths(string projectFilePath)
-    {
-        var evaluation = _evaluationCache.Evaluate(projectFilePath, _requestedTargetFramework, _requestedConfiguration);
-        var explicitTarget = _metadataProvider is not null && string.Equals(
-            evaluation.TargetProperties.GetValueOrDefault("RavenMetadataFormat"), _metadataProvider.MetadataFormat, StringComparison.OrdinalIgnoreCase);
-        var references = explicitTarget ? GetExplicitMetadataReferences(projectFilePath, false) : evaluation.MetadataReferencePaths.ToArray();
-        var graphInputs = explicitTarget ? GetMetadataProjectBuildOrder(projectFilePath).SelectMany(path =>
-        {
-            var inputEvaluation = _evaluationCache.Evaluate(path, _requestedTargetFramework, _requestedConfiguration);
-            var hostInputs = inputEvaluation.ProjectReferencePaths
-                .Select(dependency => _evaluationCache.Evaluate(dependency, inputEvaluation.TargetFramework, inputEvaluation.Configuration))
-                .Where(plugin => plugin.IsCompilerPlugin)
-                .SelectMany(plugin => plugin.EvaluationInputPaths.Concat(GetCompilerPluginRebuildInputs(plugin)));
-            return _metadataProvider!.GetInputPaths(path, inputEvaluation.TargetProperties).Append(path).Concat(hostInputs)
-                .Concat(inputEvaluation.EvaluationInputPaths.Where(input =>
-                    input.EndsWith(".props", StringComparison.OrdinalIgnoreCase) || input.EndsWith(".targets", StringComparison.OrdinalIgnoreCase)));
-        }) : [];
-        return references.Concat(graphInputs).Concat(references.SelectMany(path =>
-        {
-            var docs = Path.ChangeExtension(path, ".docs");
-            return new[] { Path.ChangeExtension(path, ".xml"), docs };
-        })).Concat(_metadataProvider?.GetInputPaths(projectFilePath, evaluation.TargetProperties) ?? [])
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    }
+        => _metadataGraph.GetInputPaths(projectFilePath);
 
     public IReadOnlyList<string> GetProjectReferencePaths(string projectFilePath)
     {
@@ -277,7 +207,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
                 throw new NotSupportedException($"Project metadata format '{format}' requires a matching host adapter.");
 
             targetMetadata = _metadataProvider.Load(projectFilePath, evaluation.AssemblyName, evaluation.CompilationOptions,
-                evaluation.TargetProperties, GetExplicitMetadataReferences(projectFilePath, true));
+                evaluation.TargetProperties, _metadataGraph.GetReferences(projectFilePath, evaluation));
         }
         var projectId = ProjectId.CreateNew(solution.Id);
         solution = solution.AddProject(
@@ -798,30 +728,7 @@ public sealed class MsBuildProjectSystemService : IProjectSystemService
     }
 
     internal static IEnumerable<string> GetCompilerPluginRebuildInputs(MsBuildProjectEvaluationResult evaluation)
-    {
-        foreach (var document in evaluation.Documents)
-        {
-            if (!string.IsNullOrWhiteSpace(document.FilePath))
-                yield return document.FilePath!;
-        }
-
-        foreach (var metadataReferencePath in evaluation.MetadataReferencePaths)
-            yield return metadataReferencePath;
-
-        foreach (var projectReferencePath in evaluation.ProjectReferencePaths)
-        {
-            yield return projectReferencePath;
-
-            var referencedOutput = MsBuildProjectEvaluator.TryResolveReferencedProjectOutputPath(
-                projectReferencePath,
-                evaluation.Configuration,
-                evaluation.TargetFramework);
-
-            if (!string.IsNullOrWhiteSpace(referencedOutput))
-                yield return referencedOutput!;
-        }
-
-    }
+        => MsBuildMetadataProjectGraph.GetCompilerPluginRebuildInputs(evaluation);
 
     internal static bool NeedsRebuild(string projectFilePath, string outputPath, IEnumerable<string?> sourcePaths)
     {

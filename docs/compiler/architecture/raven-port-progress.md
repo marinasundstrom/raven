@@ -20,6 +20,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port explicit MSBuild metadata graph traversal (2026-12-29)
+
+Extracted metadata graph discovery from the C# project service and ported
+it to Raven. Build ordering, artifact validation and watch discovery use
+the same traversal rules. A watch request now walks the graph once and
+reuses evaluations within that request. The diamond fixture checks four
+evaluation requests for four projects with one framework/configuration.
+Missing dependencies report their path before MSBuild evaluation.
+See [metadata graphs](../workspace-snapshots.md#explicit-metadata-project-graphs).
+No timing or allocation benchmark was run.
+
+Raven uses explicit captures for nullable Path.ChangeExtension results.
+[Conditional flow attributes](../../lang/nullability.md) such as
+NotNullIfNotNull intentionally do not refine the result in Raven.
+
+On .NET 11, 13 shared graph cases cover dependency order, watched inputs,
+cache refresh, host plugins, artifact checks, cycles, missing projects,
+unsupported dependencies and a neoCLR target mismatch followed by repair.
+The provider is a test double. All 18 C# service integration cases passed
+before and after extraction. The full Raven run matched 8,444 C# cases by
+name and passed 64 additional cases. The 59-source component passed IL
+verification against the earlier self-built library. This did not rebuild
+the whole library or execute native neoCLR. Loading the workspace solution
+and building compiler plugins remain separate porting steps.
+
 ## Port NuGet global-cache lookup and restore (2026-12-29)
 
 Completed the .NET workspace NuGet resolver. The C# baseline selected a
