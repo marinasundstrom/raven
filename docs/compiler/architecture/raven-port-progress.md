@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualify the enum member binder merge (2026-12-29)
+
+Integrated `4c774f626` from the published port branch. The previous
+compiler rejected a field-only attribute on an enum member with RAV0502.
+The .NET 11 reference, Raven enum binder hybrid and rebuilt hybrid passed
+the same 158 focused tests and 7,709 parity tests. Both Raven assemblies
+passed IL verification. The harness checked that the semantic model
+constructs the Raven enum binder.
+
+All three builds produced the same two labels through native neoCLR
+reflection on the interpreter and JIT. The [JIT probe requires explicit
+reflection roots](../neoclr-cli-bridge.md#enum-member-attributes-on-neoclr).
+This check used one assembly and a .NET compiler host.
+
 ## Port freestanding macro binding (2026-12-29)
 
 `FreestandingMacroBinding` binds expression and statement replacements,

@@ -76,6 +76,25 @@ public class EnumDeclarationSemanticTests : CompilationTestBase
     }
 
     [Fact]
+    public void FieldOnlyAttributeBindsToEnumMember()
+    {
+        const string source = """
+import System.*
+[AttributeUsage(AttributeTargets.Field)]
+class LabelAttribute : Attribute { }
+enum Status {
+    [Label] Ready
+    Waiting
+}
+""";
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var member = tree.GetRoot().DescendantNodes().OfType<EnumMemberDeclarationSyntax>().First();
+        var symbol = Assert.IsAssignableFrom<FieldSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(member));
+        Assert.Equal("LabelAttribute", Assert.Single(symbol.GetAttributes()).AttributeClass?.Name);
+    }
+
+    [Fact]
     public void EnumMembers_UseUnderlyingTypeAndAutoIncrement()
     {
         const string source = """

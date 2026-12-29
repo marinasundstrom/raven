@@ -25952,3 +25952,14 @@ The compiler executes it on .NET and binds its expanded calls against neoCLR's
 System.Runtime. The standard .NET macro uses the .NET Stopwatch and a finally
 block. The neoCLR demo reports on normal fall-through because its emitter
 does not yet lower general try/finally statements.
+
+## Enum member attributes on neoCLR
+
+The binder resolves an enum member as a constant field for attribute target checking. The native emitter writes its attributes to the literal field definition. The matching neoCLR metadata writer retains these field tokens in the native type origin. A method taking the imported System.Enum base can receive a boxed enum from another assembly. The runtime contract configuration stays the same. [Cross-assembly localization consumer](https://github.com/marinasundstrom/neoCLR/tree/main/extensions/Neo.Localization/test/EnumDisplayChecks)
+
+The enum field reflection probe on the compiler port used a boxed
+`System.Enum` receiver and read constructor arguments from two attributed
+members. A third member had no attributes. The interpreter returned both
+labels directly. The JIT required explicit enum field and custom attribute
+retention through `--reflection-roots`. Without those roots the metadata
+was trimmed. DAM2004 still warns about dynamic dispatch with roots enabled.
