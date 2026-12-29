@@ -102,7 +102,12 @@ internal open partial class BlockBinder : FreestandingMacroServices, NullCoalesc
 
     private func ConvertMethodGroupToDelegate(methodGroup: BoundMethodGroupExpression, targetType: TypeSymbol,
         syntax: SyntaxNode?) -> BoundExpression {
-        let named: NamedTypeSymbol = targetType else {
+        let target = if targetType is NullableTypeSymbol { UnderlyingType: NamedTypeSymbol { TypeKind: TypeKind.Delegate } underlying } {
+            underlying
+        } else {
+            targetType
+        }
+        let named: NamedTypeSymbol = target else {
             return methodGroup
         }
 

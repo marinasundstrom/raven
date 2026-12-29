@@ -97,11 +97,8 @@ internal static class ImplicitMemberBinding
                 ?? UnionCaseValueBinding.FromType(nested, type as NamedTypeSymbol)
                 ?? new BoundTypeExpression(nested);
 
-        if (first is EventSymbol && !allowEventAccess)
-        {
-            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(first.Name, location);
-            return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound);
-        }
+        if (first is EventSymbol evt && !allowEventAccess)
+            return InvocationCalleeBinding.ReadEvent(host, evt, null, location);
 
         host.UseMember(first, location);
         return new BoundMemberAccessExpression(new BoundTypeExpression(type), first);

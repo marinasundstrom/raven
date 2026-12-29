@@ -20,6 +20,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bind nullable delegate targets and event reads (2026-12-29)
+
+The Raven workspace watcher's constructor and disposal exposed a delegate
+mismatch. Method groups were being converted to an inferred Action instead
+of the declared nullable EventHandler delegate. Both binders now select
+the declared delegate. Reading a field-like event from its declaring type
+uses its backing field. An invalid read reports RAV0201 instead of reaching
+the rewriter with an unsupported event symbol. Invocation diagnostics
+remain separate.
+
+The six new .NET 11 cases exercise nullable and ordinary subscriptions
+and removals, bare and qualified reads, and invalid reads. All passed
+on the C# host and the freshly emitted Raven compiler library. The 110
+adjacent C# cases include all eight prior event tests. The change is in
+shared binding. Neither native neoCLR execution nor other .NET runtimes
+were tested in this slice.
+
 ## Port explicit conversion fixes (2026-12-29)
 
 Four shared tests reproduced incorrect edits in C#. Adding a cast to

@@ -33,6 +33,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   and preserve CRLF line endings. Both skip edits that would remove comments
   or directives around the expression.
 
+- Method groups assigned to nullable delegate targets now use the declared
+  delegate type, including event subscriptions and removals. Declaring types
+  can read their field-like events without an emission failure. Invalid event
+  reads report `RAV0201`.
+
 - Workspace builds of Raven compiler plugins now use separate temporary
   outputs for each build. Failed emission leaves the previous DLL and PDB
   in place. Nested managed plugin builds resolve MSBuild from the selected

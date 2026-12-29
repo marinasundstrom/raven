@@ -140,6 +140,9 @@ internal static class IdentifierBinding {
                     }
                     return BoundPropertyAccess(property)
                 }
+                if candidate is EventSymbol evt && !allowEventAccess {
+                    return InvocationCalleeBinding.ReadEvent(host, evt, null, location)
+                }
                 return BoundMemberAccessExpression(null, candidate)
             }
             _ => {

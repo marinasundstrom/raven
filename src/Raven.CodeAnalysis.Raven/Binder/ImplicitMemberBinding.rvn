@@ -110,9 +110,8 @@ internal static class ImplicitMemberBinding {
                 ?? BoundTypeExpression(nested)
         }
 
-        if member is EventSymbol && !allowEventAccess {
-            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(member.Name, location)
-            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
+        if member is EventSymbol evt && !allowEventAccess {
+            return InvocationCalleeBinding.ReadEvent(host, evt, null, location)
         }
 
         host.UseMember(member, location)

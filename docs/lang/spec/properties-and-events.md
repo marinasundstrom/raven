@@ -209,6 +209,12 @@ and the add accessor. The same rule applies to removal with `-=`. Both
 direct and conditional event access reject plain assignment and other
 compound operators (`RAV0201`).
 
+A method name used as a handler converts to the declared delegate type.
+A nullable annotation permits a null handler but does not change the
+delegate constructed for a method. For example, subscribing to an event
+of type `System.EventHandler<System.EventArgs>?` creates a
+`System.EventHandler<System.EventArgs>` delegate.
+
 ### Custom event accessors
 
 Custom events supply `add` and `remove` accessors, which receive the implicit
@@ -228,8 +234,9 @@ class Button {
 A field-like event in a concrete class normally gets a hidden backing field
 and synthesized `add`/`remove` accessors. A [partial event declaration](inheritance-and-partial-types.md)
 instead gets its accessors from the implementation part. Auto-events are the only
-events that can be invoked directly, and invocation is only permitted inside
-the declaring type:
+events whose delegate value can be read or invoked directly. Both operations
+are restricted to the declaring type. Reading the value of a custom event
+or reading an event from outside its declaring type reports `RAV0201`.
 
 ```raven
 class Button {

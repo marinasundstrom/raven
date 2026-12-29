@@ -115,6 +115,7 @@ internal static class IdentifierBinding
                     FieldSymbol field => new BoundFieldAccess(field),
                     PropertySymbol property when MemberWriteAccess.FieldOnly(property) is { } storage => new BoundFieldAccess(storage),
                     PropertySymbol property => new BoundPropertyAccess(property),
+                    EventSymbol evt when !allowEventAccess => InvocationCalleeBinding.ReadEvent(host, evt, null, location),
                     _ => new BoundMemberAccessExpression(null, symbol)
                 };
             default:

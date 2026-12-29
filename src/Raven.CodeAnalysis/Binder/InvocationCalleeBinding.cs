@@ -97,6 +97,12 @@ internal static class InvocationCalleeBinding
 
     internal static BoundExpression EventReceiver(InvocationCalleeServices host, EventSymbol symbol, BoundMemberAccessExpression access, SyntaxNode syntax)
     {
+        return ReadEvent(host, symbol, access.Receiver, syntax.GetLocation(), invocation: true);
+    }
+
+    internal static BoundExpression ReadEvent(InvocationCalleeServices host, EventSymbol symbol,
+        BoundExpression? receiver, Location location, bool invocation = false)
+    {
         var owner = host.Scope.ContainingSymbol switch
         {
             MethodSymbol method => method.ContainingType,
@@ -104,12 +110,13 @@ internal static class InvocationCalleeBinding
             _ => null
         };
 
-        if (owner is null || !SymbolEqualityComparer.Default.Equals(owner, symbol.ContainingType))
-            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(symbol.Name, syntax.GetLocation());
+        if (owner is null || !SymbolEqualityComparer.Default.Equals(owner, symbol.ContainingType) ||
+            (!invocation && symbol is not SourceEventSymbol { BackingField: SourceFieldSymbol }))
+            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(symbol.Name, location);
         else if (symbol is SourceEventSymbol { BackingField: SourceFieldSymbol storage })
-            return new BoundFieldAccess(access.Receiver, storage);
+            return new BoundFieldAccess(receiver, storage);
         else
-            host.Scope.Diagnostics.ReportEventCannotBeInvoked(symbol.Name, syntax.GetLocation());
+            host.Scope.Diagnostics.ReportEventCannotBeInvoked(symbol.Name, location);
 
         return new BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound);
     }

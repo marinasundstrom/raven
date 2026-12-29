@@ -67,11 +67,8 @@ internal static class MemberAccessBinding
             first ??= symbol;
             if (symbol is MethodSymbol)
                 continue;
-            if (symbol is EventSymbol && !allowEventAccess)
-            {
-                host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(symbol.Name, location);
-                return Error(host, BoundExpressionReason.NotFound);
-            }
+            if (symbol is EventSymbol evt && !allowEventAccess)
+                return InvocationCalleeBinding.ReadEvent(host, evt, receiver, location);
             if (!host.Scope.IsSymbolAccessible(symbol))
                 break;
             if (owner is not null && symbol is TypeSymbol nested)

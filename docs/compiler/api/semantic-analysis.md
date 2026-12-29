@@ -1090,6 +1090,12 @@ regardless of syntax tree order. A partial definition contributes no backing
 field. Event hiding checks ignore inaccessible inherited events. An invalid
 override reports its override diagnostic without a second hiding warning.
 
+A method group converted to a nullable delegate uses the underlying delegate
+for overload selection and delegate creation. This preserves the declared
+handler type on both add and remove. Inside the declaring type, an ordinary
+read of a field-like event binds to its backing storage. Subscription still
+uses the event accessors. A custom event has no readable delegate value.
+
 Preliminary named-type lookup checks enclosing namespaces after the current
 scope and its effective imports, without jumping from the current scope directly
 to global types. This includes implicit namespace levels in dotted declarations.

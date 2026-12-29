@@ -252,6 +252,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
 
     private BoundExpression ConvertMethodGroupToDelegate(BoundMethodGroupExpression methodGroup, TypeSymbol targetType, SyntaxNode? syntax)
     {
+        if (targetType is NullableTypeSymbol { UnderlyingType: NamedTypeSymbol { TypeKind: TypeKind.Delegate } underlying })
+            targetType = underlying;
+
         if (targetType is NamedTypeSymbol nominal && Compilation.GetNominalCallableTarget(nominal) is { } signature)
         {
             var function = ConvertMethodGroupToDelegate(methodGroup, signature, syntax);

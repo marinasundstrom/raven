@@ -111,18 +111,24 @@ internal static class InvocationCalleeBinding {
 
     internal static func EventReceiver(host: InvocationCalleeServices, symbol: EventSymbol,
         access: BoundMemberAccessExpression, syntax: SyntaxNode) -> BoundExpression {
+        return ReadEvent(host, symbol, access.Receiver, syntax.GetLocation(), true)
+    }
+
+    internal static func ReadEvent(host: InvocationCalleeServices, symbol: EventSymbol,
+        receiver: BoundExpression?, location: Location, invocation: bool = false) -> BoundExpression {
         let owner: NamedTypeSymbol? = match host.Scope.ContainingSymbol {
             MethodSymbol method => method.ContainingType
             NamedTypeSymbol type => type
             _ => null
         }
 
-        if owner == null || !SymbolEqualityComparer.Default.Equals(owner, symbol.ContainingType) {
-            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(symbol.Name, syntax.GetLocation())
+        if owner == null || !SymbolEqualityComparer.Default.Equals(owner, symbol.ContainingType) ||
+            (!invocation && symbol is not SourceEventSymbol { BackingField: SourceFieldSymbol }) {
+            host.Scope.Diagnostics.ReportEventCanOnlyBeUsedWithPlusOrMinus(symbol.Name, location)
         } else if symbol is SourceEventSymbol { BackingField: SourceFieldSymbol storage } {
-            return BoundFieldAccess(access.Receiver, storage)
+            return BoundFieldAccess(receiver, storage)
         } else {
-            host.Scope.Diagnostics.ReportEventCannotBeInvoked(symbol.Name, syntax.GetLocation())
+            host.Scope.Diagnostics.ReportEventCannotBeInvoked(symbol.Name, location)
         }
 
         return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
