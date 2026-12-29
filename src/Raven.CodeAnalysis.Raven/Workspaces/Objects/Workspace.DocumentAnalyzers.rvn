@@ -58,6 +58,13 @@ public open partial class Workspace {
         analyzerOptions: CompilationWithAnalyzersOptions? = null, allowBusySkip: bool = false,
         semanticAccessAlreadyHeld: bool = false,
         cancellationToken: CancellationToken = default) -> AnalyzerDiagnosticsResult {
+        return AnalyzeDocumentSnapshot(document, compilation, analyzerOptions, allowBusySkip,
+            semanticAccessAlreadyHeld, cancellationToken, default)
+    }
+
+    private func AnalyzeDocumentSnapshot(document: Document, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?, allowBusySkip: bool, semanticAccessAlreadyHeld: bool,
+        cancellationToken: CancellationToken, projections: ImmutableArray<SyntaxTree>) -> AnalyzerDiagnosticsResult {
         ArgumentNullException.ThrowIfNull(document, nameof(document))
         ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
         cancellationToken.ThrowIfCancellationRequested()
@@ -75,7 +82,7 @@ public open partial class Workspace {
             return AnalyzerDiagnosticsResult(cached, true)
         }
 
-        let trees = compilation.GetDocumentSemanticTrees(tree)
+        let trees = if projections.IsDefault { compilation.GetDocumentSemanticTrees(tree) } else { projections }
         if trees.IsEmpty {
             throw InvalidOperationException("Document syntax tree is not part of the compilation.")
         }

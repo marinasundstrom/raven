@@ -76,3 +76,21 @@ and suppression reporting mode distinguish entries. Build and analysis
 compilations therefore have separate results. Late completion of work on an old
 snapshot cannot replace results for the current compilation or root the old
 compilation through the cache.
+
+## Project diagnostic queries
+
+`Workspace.GetDiagnostics` runs each enabled analyzer over the compilation.
+A caller preparing to emit can supply its existing compilation. The internal
+`GetProjectAnalyzerDiagnostics` path coordinates compilation actions and
+reuses document analyzer results. It visits each owned projection of a source
+document and processes generated trees without workspace documents separately.
+Documents without a syntax tree, such as text notes, are skipped.
+
+Both paths check cancellation before resolving project IDs, reading cached
+results and publishing new results. Each compilation has its own weakly keyed
+cache. Entries distinguish the project ID, version and query path. The direct
+path caches only default requests. The coordinated path also distinguishes
+whether suppressed diagnostics are included. Neither caches incomplete runs.
+A busy-skip request reserves semantic access before analysis, returns an
+unsuccessful result if access is unavailable and releases acquired leases in
+reverse order. The caller can retry after access becomes available.

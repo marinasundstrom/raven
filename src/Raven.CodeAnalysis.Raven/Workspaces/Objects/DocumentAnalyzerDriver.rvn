@@ -797,7 +797,7 @@ internal class DocumentAnalyzerDriver {
             elapsedMilliseconds,
             detail))
 
-    private static func ShouldRunAnalyzer(
+    internal static func ShouldRunAnalyzer(
         analyzer: DiagnosticAnalyzer,
         options: CompilationOptions) -> bool {
         return !AnalyzerOptionUtilities.IsAnalyzerDisabled(analyzer.GetType(), options.DisabledAnalyzers) &&

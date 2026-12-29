@@ -838,7 +838,7 @@ internal sealed class DocumentAnalyzerDriver
             elapsedMilliseconds,
             detail));
 
-    private static bool ShouldRunAnalyzer(
+    internal static bool ShouldRunAnalyzer(
         DiagnosticAnalyzer analyzer,
         CompilationOptions options)
     {

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Workspace project diagnostics now honor cancellation on cache hits. Project
+  analyzer queries skip non-source documents instead of failing when a file
+  has no syntax tree.
+
 - Canceled workspace document analyzer requests now stop even when the
   workspace already has a cached result.
 

@@ -20,6 +20,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port project diagnostics and analyzer scheduling (2026-12-29)
+
+Both implementations now support direct project analysis, reuse of an emitting
+compilation and coordinated workspace analysis. The coordinator reuses document
+results, runs compilation callbacks once, and includes generated trees. Project
+caches follow compilation lifetime and distinguish direct and coordinated
+queries. Passing resolved projections to the document worker avoids repeating
+the lookup. See [project queries](../workspace-snapshots.md#project-diagnostic-queries).
+
+Four canceled requests returned cached results on the original C# implementation.
+A project with a text note also failed because the coordinator required a syntax
+tree for every document. Both implementations now honor cancellation and skip
+non-source files. The shared tests also exercise busy access, retries, suppression
+and configuration changes.
+
+On .NET 11, 8,354 shared cases matched by name on C# and the 47-source Raven
+workspace component against the previous self-built library. The 64 additional
+Raven checks, component IL verification and 74 adjacent C# cases passed.
+Another 15 generated-source cases passed separately on both implementations
+and were added to the shared suite. Native execution and a new whole-library
+self-build were outside this run.
+
 ## Port cached document analyzer queries (2026-12-29)
 
 The ID and existing-compilation overloads share a single implementation in

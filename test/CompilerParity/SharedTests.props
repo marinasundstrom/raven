@@ -543,6 +543,9 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentSemanticContractTests.cs" Link="DocumentSemanticContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/WorkspaceDocumentDiagnosticsTests.cs" Link="WorkspaceDocumentDiagnosticsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DocumentAnalyzerQueryTests.cs" Link="DocumentAnalyzerQueryTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/ProjectAnalyzerQueryTests.cs" Link="ProjectAnalyzerQueryTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AnalyzerConfigurationRecoveryTests.cs" Link="AnalyzerConfigurationRecoveryTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/GeneratedSourceAnalyzerTests.cs" Link="GeneratedSourceAnalyzerTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/AdhocWorkspaceFileLoadingTests.cs" Link="AdhocWorkspaceFileLoadingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/BootstrapOwnershipContractTests.cs" Link="BootstrapOwnershipContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/ErasedValueOwnershipTests.cs" Link="ErasedValueOwnershipTests.cs" />

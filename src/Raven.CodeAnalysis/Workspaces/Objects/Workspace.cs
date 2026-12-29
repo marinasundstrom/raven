@@ -23,8 +23,7 @@ public class Workspace
     private readonly object _compilationGate = new();
     private readonly Dictionary<ProjectId, ProjectCompilationState> _projectCompilations = new();
     private readonly Dictionary<ProjectId, ProjectCompilationState> _analysisProjectCompilations = new();
-    private readonly ConcurrentDictionary<ProjectDiagnosticsCacheKey, ImmutableArray<Diagnostic>> _projectDiagnosticsCache = new();
-    private readonly ConcurrentDictionary<ProjectAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>> _projectAnalyzerDiagnosticsCache = new();
+    private readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<ProjectDiagnosticsCacheKey, ImmutableArray<Diagnostic>>> _projectDiagnosticsCache = new();
     // A late result for an old compilation cannot keep that compilation alive.
     private readonly ConditionalWeakTable<Compilation, ConcurrentDictionary<DocumentAnalyzerDiagnosticsCacheKey, ImmutableArray<Diagnostic>>> _documentAnalyzerDiagnosticsCache = new();
 
@@ -84,9 +83,6 @@ public class Workspace
             RemoveMissingProjects(_analysisProjectCompilations, newSolution);
         }
 
-        RemoveStaleProjectDiagnostics(newSolution);
-        RemoveStaleProjectAnalyzerDiagnostics(newSolution);
-
         OnWorkspaceChanged(new WorkspaceChangeEventArgs(kind, oldSolution, newSolution, projectId, documentId));
         return true;
     }
@@ -97,26 +93,6 @@ public class Workspace
         {
             if (solution.GetProject(id) is null)
                 cache.Remove(id);
-        }
-    }
-
-    private void RemoveStaleProjectDiagnostics(Solution solution)
-    {
-        foreach (var key in _projectDiagnosticsCache.Keys)
-        {
-            var project = solution.GetProject(key.ProjectId);
-            if (project is null || project.Version != key.Version)
-                _projectDiagnosticsCache.TryRemove(key, out _);
-        }
-    }
-
-    private void RemoveStaleProjectAnalyzerDiagnostics(Solution solution)
-    {
-        foreach (var key in _projectAnalyzerDiagnosticsCache.Keys)
-        {
-            var project = solution.GetProject(key.ProjectId);
-            if (project is null || project.Version != key.Version)
-                _projectAnalyzerDiagnosticsCache.TryRemove(key, out _);
         }
     }
 
@@ -179,7 +155,7 @@ public class Workspace
         var project = solution.GetProject(projectId)
             ?? throw new ArgumentException("Project not found", nameof(projectId));
 
-        return CreateAnalysisCompilation(project, new HashSet<ProjectId>());
+        return GetCompilation(project, new HashSet<ProjectId>(), _analysisProjectCompilations);
     }
 
     private Compilation GetCompilation(ProjectId projectId, HashSet<ProjectId> building)
@@ -228,30 +204,6 @@ public class Workspace
             {
                 building.Remove(projectId);
             }
-        }
-    }
-
-    private Compilation CreateAnalysisCompilation(Project project, HashSet<ProjectId> building)
-    {
-        ArgumentNullException.ThrowIfNull(project);
-
-        var compilation = GetCompilation(project, building, _analysisProjectCompilations);
-        RemoveSupersededDiagnosticCaches(project.Id, compilation);
-        return compilation;
-    }
-
-    private void RemoveSupersededDiagnosticCaches(ProjectId projectId, Compilation compilation)
-    {
-        foreach (var key in _projectDiagnosticsCache.Keys)
-        {
-            if (key.ProjectId == projectId && !ReferenceEquals(key.Compilation, compilation))
-                _projectDiagnosticsCache.TryRemove(key, out _);
-        }
-
-        foreach (var key in _projectAnalyzerDiagnosticsCache.Keys)
-        {
-            if (key.ProjectId == projectId && !ReferenceEquals(key.Compilation, compilation))
-                _projectAnalyzerDiagnosticsCache.TryRemove(key, out _);
         }
     }
 
@@ -434,15 +386,14 @@ public class Workspace
     private sealed record DocumentState(VersionStamp Version, SyntaxTree SyntaxTree);
 
     private readonly record struct ProjectDiagnosticsCacheKey(
-        ProjectId ProjectId,
-        VersionStamp Version,
-        Compilation Compilation);
+        ProjectId ProjectId, VersionStamp Version, bool Coordinated, bool ReportSuppressedDiagnostics);
 
-    private readonly record struct ProjectAnalyzerDiagnosticsCacheKey(
-        ProjectId ProjectId,
-        VersionStamp Version,
-        Compilation Compilation,
-        bool ReportSuppressedDiagnostics);
+    private Project GetDiagnosticProject(ProjectId projectId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return CurrentSolution.GetProject(projectId)
+            ?? throw new ArgumentException("Project not found", nameof(projectId));
+    }
 
     private readonly record struct DocumentAnalyzerDiagnosticsCacheKey(
         DocumentId DocumentId,
@@ -458,11 +409,9 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
-        var solution = CurrentSolution;
-        var project = solution.GetProject(projectId)
-            ?? throw new ArgumentException("Project not found", nameof(projectId));
+        var project = GetDiagnosticProject(projectId, cancellationToken);
 
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
+        var compilation = GetCompilation(project, new HashSet<ProjectId>(), _analysisProjectCompilations);
         return GetDiagnostics(project, compilation, analyzerOptions, cancellationToken);
     }
 
@@ -474,9 +423,11 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
-        var cacheKey = new ProjectDiagnosticsCacheKey(project.Id, project.Version, compilation);
+        cancellationToken.ThrowIfCancellationRequested();
+        var cacheKey = new ProjectDiagnosticsCacheKey(project.Id, project.Version, Coordinated: false, ReportSuppressedDiagnostics: false);
+        var cache = _projectDiagnosticsCache.GetOrCreateValue(compilation);
         if (analyzerOptions is null &&
-            _projectDiagnosticsCache.TryGetValue(cacheKey, out var cachedDiagnostics))
+            cache.TryGetValue(cacheKey, out var cachedDiagnostics))
         {
             return cachedDiagnostics;
         }
@@ -484,8 +435,9 @@ public class Workspace
         var succeeded = true;
         var diagnostics = compilation.GetDiagnostics(analyzerOptions, cancellationToken).ToHashSet();
 
-        if (project.CompilationOptions?.RunAnalyzers != false)
+        if (project.CompilationOptions?.RunAnalyzers != false && project.AnalyzerReferences.Count > 0)
         {
+            var options = project.CompilationOptions ?? new CompilationOptions();
             foreach (var reference in project.AnalyzerReferences)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -494,7 +446,7 @@ public class Workspace
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    if (!ShouldRunAnalyzer(analyzer, project.CompilationOptions, analyzerOptions))
+                    if (!DocumentAnalyzerDriver.ShouldRunAnalyzer(analyzer, options))
                         continue;
 
                     var isInternalAnalyzer = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer);
@@ -521,7 +473,7 @@ public class Workspace
                         cancellationToken.ThrowIfCancellationRequested();
                         AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternalAnalyzer);
 
-                        var mapped = compilation.ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false);
+                        var mapped = compilation.ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
                         if (mapped is not null)
                             diagnostics.Add(mapped);
                     }
@@ -530,8 +482,9 @@ public class Workspace
         }
 
         var result = diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+        cancellationToken.ThrowIfCancellationRequested();
         if (succeeded && analyzerOptions is null)
-            _projectDiagnosticsCache[cacheKey] = result;
+            cache[cacheKey] = result;
 
         return result;
     }
@@ -541,12 +494,10 @@ public class Workspace
         CompilationWithAnalyzersOptions? analyzerOptions = null,
         CancellationToken cancellationToken = default)
     {
-        var solution = CurrentSolution;
-        var project = solution.GetProject(projectId)
-            ?? throw new ArgumentException("Project not found", nameof(projectId));
+        var project = GetDiagnosticProject(projectId, cancellationToken);
 
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
-        return GetProjectAnalyzerResult(project, compilation, analyzerOptions, cancellationToken).Diagnostics;
+        var compilation = GetCompilation(project, new HashSet<ProjectId>(), _analysisProjectCompilations);
+        return CollectProjectDiagnostics(project, compilation, analyzerOptions, cancellationToken).Diagnostics;
     }
 
     internal ImmutableArray<Diagnostic> GetProjectAnalyzerDiagnostics(
@@ -565,14 +516,12 @@ public class Workspace
     {
         ArgumentNullException.ThrowIfNull(compilation);
 
-        var solution = CurrentSolution;
-        var project = solution.GetProject(projectId)
-            ?? throw new ArgumentException("Project not found", nameof(projectId));
+        var project = GetDiagnosticProject(projectId, cancellationToken);
 
         if (!allowBusySkip)
-            return GetProjectAnalyzerResult(project, compilation, analyzerOptions, cancellationToken);
+            return CollectProjectDiagnostics(project, compilation, analyzerOptions, cancellationToken);
 
-        var leases = new List<IDisposable>();
+        var leases = new List<IDisposable>(compilation.SyntaxTrees.Length);
         try
         {
             // Compiler diagnostics and analyzer callbacks can both enter semantic access.
@@ -585,7 +534,7 @@ public class Workspace
                 leases.Add(lease);
             }
 
-            return GetProjectAnalyzerResult(project, compilation, analyzerOptions, cancellationToken, allowBusySkip: true);
+            return CollectProjectDiagnostics(project, compilation, analyzerOptions, cancellationToken, allowBusySkip: true);
         }
         finally
         {
@@ -594,19 +543,18 @@ public class Workspace
         }
     }
 
-    private AnalyzerDiagnosticsResult GetProjectAnalyzerResult(
+    private AnalyzerDiagnosticsResult CollectProjectDiagnostics(
         Project project,
         Compilation compilation,
         CompilationWithAnalyzersOptions? analyzerOptions,
         CancellationToken cancellationToken,
         bool allowBusySkip = false)
     {
-        var cacheKey = new ProjectAnalyzerDiagnosticsCacheKey(
-            project.Id,
-            project.Version,
-            compilation,
-            analyzerOptions?.ReportSuppressedDiagnostics ?? false);
-        if (_projectAnalyzerDiagnosticsCache.TryGetValue(cacheKey, out var cachedDiagnostics))
+        cancellationToken.ThrowIfCancellationRequested();
+        var cacheKey = new ProjectDiagnosticsCacheKey(
+            project.Id, project.Version, Coordinated: true, analyzerOptions?.ReportSuppressedDiagnostics ?? false);
+        var cache = _projectDiagnosticsCache.GetOrCreateValue(compilation);
+        if (cache.TryGetValue(cacheKey, out var cachedDiagnostics))
         {
             Services.WorkspaceEventSink?.Report(new WorkspaceEvent(
                 "projectAnalyzer.cacheHit",
@@ -625,14 +573,9 @@ public class Workspace
             0,
             $"projectVersion={project.Version}"));
 
-        var diagnostics = new HashSet<Diagnostic>();
+        var diagnostics = compilation.GetDiagnostics(analyzerOptions, cancellationToken).ToHashSet();
         var succeeded = true;
-        AddDiagnostics(
-            diagnostics,
-            compilation.GetDiagnostics(analyzerOptions, cancellationToken),
-            cancellationToken);
-
-        if (project.CompilationOptions?.RunAnalyzers != false)
+        if (project.CompilationOptions?.RunAnalyzers != false && project.AnalyzerReferences.Count > 0)
         {
             succeeded = RunProjectCompilationAnalyzerActions(
                 project,
@@ -645,9 +588,12 @@ public class Workspace
             foreach (var document in project.Documents.OrderBy(static document => document.FilePath, StringComparer.OrdinalIgnoreCase))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                analyzedTrees.UnionWith(GetCompilationSyntaxTrees(document, compilation));
-                var documentResult = GetDocumentAnalyzerResult(document, compilation, analyzerOptions,
-                    allowBusySkip: allowBusySkip, semanticAccessAlreadyHeld: false, cancellationToken);
+                if (document.SyntaxTree is not { } authored)
+                    continue;
+                var trees = compilation.GetDocumentSemanticTrees(authored);
+                analyzedTrees.UnionWith(trees);
+                var documentResult = AnalyzeDocumentSnapshot(document, compilation, analyzerOptions,
+                    allowBusySkip, semanticAccessAlreadyHeld: false, cancellationToken, trees);
                 succeeded &= documentResult.Succeeded;
                 AddDiagnostics(diagnostics, documentResult.Diagnostics, cancellationToken);
             }
@@ -670,10 +616,11 @@ public class Workspace
         var result = diagnostics
             .OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance)
             .ToImmutableArray();
+        cancellationToken.ThrowIfCancellationRequested();
         if (!succeeded)
             return new(result, Succeeded: false);
 
-        _projectAnalyzerDiagnosticsCache[cacheKey] = result;
+        cache[cacheKey] = result;
 
         Services.WorkspaceEventSink?.Report(new WorkspaceEvent(
             "projectAnalyzer.cacheStore",
@@ -693,6 +640,7 @@ public class Workspace
         CancellationToken cancellationToken)
     {
         var succeeded = true;
+        var options = project.CompilationOptions ?? new CompilationOptions();
         foreach (var reference in project.AnalyzerReferences)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -701,7 +649,7 @@ public class Workspace
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                if (!ShouldRunAnalyzer(analyzer, project.CompilationOptions, analyzerOptions))
+                if (!DocumentAnalyzerDriver.ShouldRunAnalyzer(analyzer, options))
                 {
                     continue;
                 }
@@ -714,68 +662,60 @@ public class Workspace
                 if (analyzer.CompilationActions.Count == 0)
                     continue;
 
-                var analyzerTimestamp = Stopwatch.GetTimestamp();
-                var analyzerName = analyzer.GetType().FullName ?? analyzer.GetType().Name;
-                var isInternalAnalyzer = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer);
-                var analyzerDiagnostics = new HashSet<Diagnostic>();
-
-                void ReportDiagnostic(Diagnostic diagnostic)
-                {
-                    if (!analyzer.ShouldReportDiagnostic(diagnostic, compilation))
-                        return;
-                    AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternalAnalyzer);
-
-                    var mapped = compilation.ApplyCompilationOptions(
-                        AnalyzerDiagnosticProperties.WithAnalyzerOrigin(diagnostic, analyzer),
-                        analyzerOptions?.ReportSuppressedDiagnostics ?? false,
-                        cancellationToken);
-                    if (mapped is not null)
-                        analyzerDiagnostics.Add(mapped);
-                }
-
-                try
-                {
-                    foreach (var action in analyzer.CompilationActions)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        action(new CompilationAnalysisContext(
-                            compilation,
-                            syntaxTree: null,
-                            ReportDiagnostic,
-                            cancellationToken));
-                    }
-
-                    AddDiagnostics(diagnostics, analyzerDiagnostics, cancellationToken);
-                    Services.WorkspaceEventSink?.Report(new WorkspaceEvent(
-                        "projectAnalyzer.compilationAction",
-                        project.Name,
-                        project.FilePath,
-                        Stopwatch.GetElapsedTime(analyzerTimestamp).TotalMilliseconds,
-                        $"analyzer={analyzerName}, diagnostics={analyzerDiagnostics.Count}, outcome=completed"));
-                }
-                catch (OperationCanceledException)
-                {
-                    Services.WorkspaceEventSink?.Report(new WorkspaceEvent(
-                        "projectAnalyzer.compilationAction",
-                        project.Name,
-                        project.FilePath,
-                        Stopwatch.GetElapsedTime(analyzerTimestamp).TotalMilliseconds,
-                        $"analyzer={analyzerName}, diagnostics={analyzerDiagnostics.Count}, outcome=canceled"));
-                    throw;
-                }
-                catch (Exception ex)
-                {
+                if (!RunCompilationActions(analyzer, project, compilation, diagnostics, analyzerOptions, cancellationToken))
                     succeeded = false;
-                    Services.WorkspaceEventSink?.Report(new WorkspaceEvent(
-                        "projectAnalyzer.compilationAction",
-                        project.Name,
-                        project.FilePath,
-                        Stopwatch.GetElapsedTime(analyzerTimestamp).TotalMilliseconds,
-                        $"analyzer={analyzerName}, diagnostics={analyzerDiagnostics.Count}, outcome=failed, exception={ex.GetType().Name}"));
-                }
             }
         }
         return succeeded;
+    }
+
+    private bool RunCompilationActions(DiagnosticAnalyzer analyzer, Project project, Compilation compilation,
+        HashSet<Diagnostic> diagnostics, CompilationWithAnalyzersOptions? analyzerOptions, CancellationToken cancellationToken)
+    {
+        var start = Stopwatch.GetTimestamp();
+        var analyzerName = analyzer.GetType().FullName ?? analyzer.GetType().Name;
+        var isInternal = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer);
+        var reported = new HashSet<Diagnostic>();
+
+        void ReportDiagnostic(Diagnostic diagnostic)
+        {
+            if (!analyzer.ShouldReportDiagnostic(diagnostic, compilation))
+                return;
+            AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternal);
+            if (compilation.ApplyCompilationOptions(AnalyzerDiagnosticProperties.WithAnalyzerOrigin(diagnostic, analyzer),
+                analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken) is { } mapped)
+                reported.Add(mapped);
+        }
+
+        void ReportOutcome(string outcome)
+        {
+            Services.WorkspaceEventSink?.Report(new WorkspaceEvent("projectAnalyzer.compilationAction",
+                project.Name, project.FilePath, Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                $"analyzer={analyzerName}, diagnostics={reported.Count}, outcome={outcome}"));
+        }
+
+        try
+        {
+            var context = new CompilationAnalysisContext(compilation, null, ReportDiagnostic, cancellationToken);
+            foreach (var action in analyzer.CompilationActions)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                action(context);
+            }
+            AddDiagnostics(diagnostics, reported, cancellationToken);
+            ReportOutcome("completed");
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            ReportOutcome("canceled");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            ReportOutcome($"failed, exception={ex.GetType().Name}");
+            return false;
+        }
     }
 
     private static void AddDiagnostics(
@@ -797,7 +737,7 @@ public class Workspace
         CancellationToken cancellationToken = default)
     {
         var (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken);
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
+        var compilation = GetCompilation(project, new HashSet<ProjectId>(), _analysisProjectCompilations);
         return compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken);
     }
 
@@ -825,7 +765,7 @@ public class Workspace
         CancellationToken cancellationToken = default)
     {
         var (project, tree) = GetDiagnosticInput(projectId, documentId, cancellationToken);
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
+        var compilation = GetCompilation(project, new HashSet<ProjectId>(), _analysisProjectCompilations);
         var diagnostics = compilation.GetDocumentDiagnostics(tree, analyzerOptions, cancellationToken);
         if (!compilation.Options.RunAnalyzers || project.AnalyzerReferences.Count == 0)
             return diagnostics;
@@ -871,7 +811,7 @@ public class Workspace
         if (project.CompilationOptions?.RunAnalyzers == false)
             return new([], Succeeded: true);
 
-        var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
+        var compilation = GetCompilation(project, new HashSet<ProjectId>(), _analysisProjectCompilations);
         return GetDocumentAnalyzerResult(document, compilation, analyzerOptions, false, false, cancellationToken);
     }
 
@@ -892,6 +832,14 @@ public class Workspace
         bool semanticAccessAlreadyHeld = false,
         CancellationToken cancellationToken = default)
     {
+        return AnalyzeDocumentSnapshot(document, compilation, analyzerOptions, allowBusySkip,
+            semanticAccessAlreadyHeld, cancellationToken, default);
+    }
+
+    private AnalyzerDiagnosticsResult AnalyzeDocumentSnapshot(Document document, Compilation compilation,
+        CompilationWithAnalyzersOptions? analyzerOptions, bool allowBusySkip, bool semanticAccessAlreadyHeld,
+        CancellationToken cancellationToken, ImmutableArray<SyntaxTree> projections)
+    {
         ArgumentNullException.ThrowIfNull(document);
         ArgumentNullException.ThrowIfNull(compilation);
 
@@ -910,7 +858,9 @@ public class Workspace
             return new(cached, Succeeded: true);
         }
 
-        var trees = GetCompilationSyntaxTrees(document, compilation);
+        var trees = projections.IsDefault ? compilation.GetDocumentSemanticTrees(tree) : projections;
+        if (trees.IsEmpty)
+            throw new InvalidOperationException("Document syntax tree is not part of the compilation.");
         if (project.CompilationOptions?.RunAnalyzers == false)
             return new([], Succeeded: true);
 
@@ -968,32 +918,6 @@ public class Workspace
 
         return new AnalyzerDiagnosticsResult(
             diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray(), succeeded);
-    }
-
-    private static ImmutableArray<SyntaxTree> GetCompilationSyntaxTrees(
-        Document document,
-        Compilation compilation)
-    {
-        var authoredTree = document.SyntaxTree
-            ?? throw new InvalidOperationException("Document does not have a syntax tree.");
-        var trees = compilation.GetDocumentSemanticTrees(authoredTree);
-        if (trees.IsEmpty)
-            throw new InvalidOperationException("Document syntax tree is not part of the compilation.");
-
-        return trees;
-    }
-
-    private static bool ShouldRunAnalyzer(
-        DiagnosticAnalyzer analyzer,
-        CompilationOptions? compilationOptions,
-        CompilationWithAnalyzersOptions? analyzerOptions)
-    {
-        _ = analyzerOptions;
-
-        var options = compilationOptions ?? new CompilationOptions();
-        return !AnalyzerOptionUtilities.IsAnalyzerDisabled(analyzer.GetType(), options.DisabledAnalyzers) &&
-            (analyzer is not ICompilationOptionsAwareAnalyzer awareAnalyzer ||
-             awareAnalyzer.ShouldAnalyze(options));
     }
 
     public ImmutableArray<Diagnostic> GetDocumentSyntaxDiagnostics(

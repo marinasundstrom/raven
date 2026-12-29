@@ -1,0 +1,261 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import System.Threading.*
+import Raven.CodeAnalysis.Diagnostics.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Workspace {
+    private readonly record struct ProjectDiagnosticsCacheKey(
+        ProjectId: ProjectId, Version: VersionStamp, Coordinated: bool, ReportSuppressedDiagnostics: bool)
+
+    private readonly field _projectDiagnosticsCache: ConditionalWeakTable<Compilation, ConcurrentDictionary<ProjectDiagnosticsCacheKey, ImmutableArray<Diagnostic>>> =
+        ConditionalWeakTable<Compilation, ConcurrentDictionary<ProjectDiagnosticsCacheKey, ImmutableArray<Diagnostic>>>()
+
+    private func GetDiagnosticProject(projectId: ProjectId, cancellationToken: CancellationToken) -> Project {
+        cancellationToken.ThrowIfCancellationRequested()
+        let project: Project = CurrentSolution.GetProject(projectId) else {
+            throw ArgumentException("Project not found", nameof(projectId))
+        }
+        return project
+    }
+
+    func GetDiagnostics(projectId: ProjectId, analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        let project = GetDiagnosticProject(projectId, cancellationToken)
+        let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+        return GetDiagnostics(project, compilation, analyzerOptions, cancellationToken)
+    }
+
+    // One-shot callers already own the compilation they will emit.
+    internal func GetDiagnostics(project: Project, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        cancellationToken.ThrowIfCancellationRequested()
+        let key = ProjectDiagnosticsCacheKey(project.Id, project.Version, false, false)
+        let cache = _projectDiagnosticsCache.GetOrCreateValue(compilation)
+        if analyzerOptions is null && cache.TryGetValue(key, out var cached) {
+            return cached
+        }
+
+        let compilerDiagnostics = compilation.GetDiagnostics(analyzerOptions, cancellationToken)
+        var succeeded = true
+        let diagnostics = compilerDiagnostics.ToHashSet()
+        if project.CompilationOptions?.RunAnalyzers != false && project.AnalyzerReferences.Count > 0 {
+            let options = project.CompilationOptions ?? CompilationOptions()
+            for reference in project.AnalyzerReferences {
+                cancellationToken.ThrowIfCancellationRequested()
+                for analyzer in reference.GetAnalyzers() {
+                    cancellationToken.ThrowIfCancellationRequested()
+                    if !DocumentAnalyzerDriver.ShouldRunAnalyzer(analyzer, options) {
+                        continue
+                    }
+
+                    var analysis: AnalyzerDiagnosticsResult = default
+                    try {
+                        analysis = analyzer.AnalyzeWithResult(compilation, null, cancellationToken)
+                    } catch (OperationCanceledException) {
+                        throw
+                    } catch (Exception) {
+                        succeeded = false
+                        continue
+                    }
+                    succeeded = succeeded && analysis.Succeeded
+                    let isInternal = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer)
+                    for diagnostic in analysis.Diagnostics {
+                        cancellationToken.ThrowIfCancellationRequested()
+                        AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternal)
+                        if let mapped: Diagnostic = compilation.ApplyCompilationOptions(diagnostic,
+                            analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken) {
+                            diagnostics.Add(mapped)
+                        }
+                    }
+                }
+            }
+        }
+        let result = diagnostics.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
+
+        cancellationToken.ThrowIfCancellationRequested()
+        if succeeded && analyzerOptions is null {
+            cache[key] = result
+        }
+        return result
+    }
+
+    internal func GetProjectAnalyzerDiagnostics(projectId: ProjectId,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        let project = GetDiagnosticProject(projectId, cancellationToken)
+        let compilation = GetCompilation(project, HashSet<ProjectId>(), _analysisProjectCompilations)
+        return CollectProjectDiagnostics(project, compilation, analyzerOptions, cancellationToken, false).Diagnostics
+    }
+
+    internal func GetProjectAnalyzerDiagnostics(projectId: ProjectId, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        return GetProjectAnalyzerResult(projectId, compilation, analyzerOptions, cancellationToken).Diagnostics
+    }
+
+    internal func GetProjectAnalyzerResult(projectId: ProjectId, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions? = null, cancellationToken: CancellationToken = default,
+        allowBusySkip: bool = false) -> AnalyzerDiagnosticsResult {
+        ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
+        let project = GetDiagnosticProject(projectId, cancellationToken)
+        if !allowBusySkip {
+            return CollectProjectDiagnostics(project, compilation, analyzerOptions, cancellationToken, false)
+        }
+
+        // Reserve semantic access before compiler diagnostics or callbacks can block.
+        let leases = List<IDisposable>(compilation.SyntaxTrees.Length)
+        try {
+            for tree in compilation.SyntaxTrees {
+                let lease: IDisposable = compilation.GetSemanticModel(tree).TryEnterSemanticAccess(cancellationToken) else {
+                    return AnalyzerDiagnosticsResult([], false)
+                }
+                leases.Add(lease)
+            }
+            return CollectProjectDiagnostics(project, compilation, analyzerOptions, cancellationToken, true)
+        } finally {
+            var i = leases.Count
+            while i > 0 {
+                i -= 1
+                leases[i].Dispose()
+            }
+        }
+    }
+
+    private func CollectProjectDiagnostics(project: Project, compilation: Compilation,
+        analyzerOptions: CompilationWithAnalyzersOptions?, cancellationToken: CancellationToken,
+        allowBusySkip: bool) -> AnalyzerDiagnosticsResult {
+        cancellationToken.ThrowIfCancellationRequested()
+        let key = ProjectDiagnosticsCacheKey(project.Id, project.Version, true,
+            analyzerOptions?.ReportSuppressedDiagnostics ?? false)
+        let cache = _projectDiagnosticsCache.GetOrCreateValue(compilation)
+        let sink = Services.WorkspaceEventSink
+        if cache.TryGetValue(key, out var cached) {
+            sink?.Report(WorkspaceEvent("projectAnalyzer.cacheHit", project.Name, project.FilePath, 0.0,
+                "diagnostics=${cached.Length}"))
+            return AnalyzerDiagnosticsResult(cached, true)
+        }
+
+        let start = Stopwatch.GetTimestamp()
+        sink?.Report(WorkspaceEvent("projectAnalyzer.cacheMiss", project.Name, project.FilePath, 0.0,
+            "projectVersion=${project.Version}"))
+        let diagnostics = compilation.GetDiagnostics(analyzerOptions, cancellationToken).ToHashSet()
+        var succeeded = true
+        if project.CompilationOptions?.RunAnalyzers != false && project.AnalyzerReferences.Count > 0 {
+            succeeded = RunProjectCompilationAnalyzerActions(project, compilation, diagnostics, analyzerOptions, cancellationToken)
+            let analyzed = HashSet<SyntaxTree>(ReferenceEqualityComparer.Instance)
+            for document in project.Documents.OrderBy(static func(doc) => doc.FilePath, StringComparer.OrdinalIgnoreCase) {
+                cancellationToken.ThrowIfCancellationRequested()
+                let authored: SyntaxTree = document.SyntaxTree else {
+                    continue
+                }
+                let trees = compilation.GetDocumentSemanticTrees(authored)
+                analyzed.UnionWith(trees)
+                let analysis = AnalyzeDocumentSnapshot(document, compilation, analyzerOptions, allowBusySkip,
+                    false, cancellationToken, trees)
+                succeeded = succeeded && analysis.Succeeded
+                AddDiagnostics(diagnostics, analysis.Diagnostics, cancellationToken)
+            }
+
+            // Generated trees have no workspace document.
+            for tree in compilation.SyntaxTrees {
+                cancellationToken.ThrowIfCancellationRequested()
+                if !analyzed.Add(tree) {
+                    continue
+                }
+                let analysis = DocumentAnalyzerDriver.RunWithResult(project.Info, tree, compilation,
+                    analyzerOptions, sink, cancellationToken, allowBusySkip)
+                succeeded = succeeded && analysis.Succeeded
+                AddDiagnostics(diagnostics, analysis.Diagnostics, cancellationToken)
+            }
+        }
+        let result = diagnostics.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
+
+        cancellationToken.ThrowIfCancellationRequested()
+        if succeeded {
+            cache[key] = result
+            sink?.Report(WorkspaceEvent("projectAnalyzer.cacheStore", project.Name, project.FilePath,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds, "diagnostics=${result.Length}"))
+        }
+        return AnalyzerDiagnosticsResult(result, succeeded)
+    }
+
+    private func RunProjectCompilationAnalyzerActions(project: Project, compilation: Compilation,
+        diagnostics: HashSet<Diagnostic>, analyzerOptions: CompilationWithAnalyzersOptions?,
+        cancellationToken: CancellationToken) -> bool {
+        var succeeded = true
+        let options = project.CompilationOptions ?? CompilationOptions()
+        for reference in project.AnalyzerReferences {
+            cancellationToken.ThrowIfCancellationRequested()
+            for analyzer in reference.GetAnalyzers().OrderBy(static func(item) => item.GetType().FullName, StringComparer.Ordinal) {
+                cancellationToken.ThrowIfCancellationRequested()
+                if !DocumentAnalyzerDriver.ShouldRunAnalyzer(analyzer, options) {
+                    continue
+                }
+                if !analyzer.TryEnsureInitialized() {
+                    succeeded = false
+                    continue
+                }
+                if analyzer.CompilationActions.Count == 0 {
+                    continue
+                }
+                if !RunCompilationActions(analyzer, project, compilation, diagnostics, analyzerOptions, cancellationToken) {
+                    succeeded = false
+                }
+            }
+        }
+        return succeeded
+    }
+
+    private func RunCompilationActions(analyzer: DiagnosticAnalyzer, project: Project, compilation: Compilation,
+        diagnostics: HashSet<Diagnostic>, analyzerOptions: CompilationWithAnalyzersOptions?,
+        cancellationToken: CancellationToken) -> bool {
+        let start = Stopwatch.GetTimestamp()
+        let analyzerName = analyzer.GetType().FullName ?? analyzer.GetType().Name
+        let isInternal = AnalyzerDiagnosticIdValidator.IsInternalAnalyzer(analyzer)
+        let reported = HashSet<Diagnostic>()
+
+        func ReportDiagnostic(diagnostic: Diagnostic) {
+            if !analyzer.ShouldReportDiagnostic(diagnostic, compilation) {
+                return
+            }
+            AnalyzerDiagnosticIdValidator.Validate(analyzer, diagnostic, isInternal)
+            if let mapped: Diagnostic = compilation.ApplyCompilationOptions(
+                AnalyzerDiagnosticProperties.WithAnalyzerOrigin(diagnostic, analyzer),
+                analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken) {
+                reported.Add(mapped)
+            }
+        }
+
+        func ReportOutcome(outcome: string) {
+            Services.WorkspaceEventSink?.Report(WorkspaceEvent("projectAnalyzer.compilationAction",
+                project.Name, project.FilePath, Stopwatch.GetElapsedTime(start).TotalMilliseconds,
+                "analyzer=${analyzerName}, diagnostics=${reported.Count}, outcome=${outcome}"))
+        }
+
+        try {
+            let context = CompilationAnalysisContext(compilation, null, ReportDiagnostic, cancellationToken)
+            for action in analyzer.CompilationActions {
+                cancellationToken.ThrowIfCancellationRequested()
+                action(context)
+            }
+            AddDiagnostics(diagnostics, reported, cancellationToken)
+            ReportOutcome("completed")
+            return true
+        } catch (OperationCanceledException) {
+            ReportOutcome("canceled")
+            throw
+        } catch (Exception ex) {
+            ReportOutcome("failed, exception=${ex.GetType().Name}")
+            return false
+        }
+    }
+}
