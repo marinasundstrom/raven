@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import Raven.CodeAnalysis.Text.*
+
+internal static class CodeFixLine {
+    static func GetLineStart(text: SourceText, position: int) -> int =>
+        position - text.GetLineAndColumn(position).column + 1
+
+    static func GetIndentEnd(text: SourceText, start: int, end: int) -> int {
+        var index = start
+        while index < end && text[index] is ' ' or '\t' {
+            index += 1
+        }
+        return index
+    }
+
+    static func GetNewline(text: SourceText, line: int) -> string {
+        if line > 0 {
+            if text[line - 1] == '\r' {
+                return "\r"
+            }
+            return if line > 1 && text[line - 2] == '\r' { "\r\n" } else { "\n" }
+        }
+        var index = 0
+        while index < text.Length && text[index] is not ('\r' or '\n') {
+            index += 1
+        }
+        if index == text.Length || text[index] == '\n' {
+            return "\n"
+        }
+        return if index + 1 < text.Length && text[index + 1] == '\n' { "\r\n" } else { "\r" }
+    }
+}

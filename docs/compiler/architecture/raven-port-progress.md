@@ -20,6 +20,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port match exhaustiveness actions (2026-12-29)
+
+The provider edits the nearest enclosing prefix or postfix expression or
+statement. It inserts arms before an inline closing brace and preserves
+comments and adjacent code on removal. An outdated redundant-arm report
+cannot remove a catch-all still covering multiple cases. Both providers
+look up the matched type and index projected closed hierarchy leaves once
+per action. Match and interface insertion share line and indentation helpers.
+
+Six original C# failures reproduced the wrong insertion target or text
+loss. Sixteen shared action cases cover the edits, including nullable
+hierarchies, record patterns, enums and unions. Successful edits are
+recompiled. On .NET 11 all 63 focused cases matched by name, and all
+88 adjacent C# cases passed. The Raven compiler built the 24-input
+component against the updated runtime-reference snapshot. It passed IL
+verification. This was component validation without native execution.
+
 ## Tolerate vanished runtime discoveries on .NET (2026-12-29)
 
 The interface parity run uncovered a race between runtime compilation

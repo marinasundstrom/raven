@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Match fixes now add missing arms inside inline and nested matches,
+  preserve local indentation and line endings, and keep comments and
+  closing braces when removing a redundant catch-all.
+
 - .NET runtime compilation and scripting now tolerate a temporary host
   assembly disappearing after discovery but before metadata loading.
   Explicitly requested references still report missing files at load time.

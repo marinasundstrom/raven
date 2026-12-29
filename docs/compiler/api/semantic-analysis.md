@@ -756,6 +756,14 @@ integral values. The binder's redundant-fallback diagnostic separately checks
 runtime coverage by preceding arms. Code fixes must use that diagnostic rather
 than infer reachability from `IsExhaustive` alone.
 
+The match code fix locates the nearest enclosing match separately in
+the document and semantic model. It groups missing cases into one edit,
+using the local line ending and existing arm indentation. Given a
+redundant catch-all diagnostic, it rechecks the remaining cases. If one
+specific case remains, it can replace the pattern and retain the body.
+If several cases remain or the missing pattern is `_`, it leaves the
+catch-all in place. Removing a redundant arm preserves neighboring text.
+
 `MatchExhaustivenessInfo` and `MatchExhaustivenessOptions` are readonly record
 structs. Result equality compares both flags and the missing cases in order
 using ordinal string equality. A default missing-case array remains distinct

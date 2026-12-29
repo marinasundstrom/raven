@@ -147,13 +147,13 @@ public class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider {
         text: SourceText, declaration: BaseTypeDeclarationSyntax, missing: IEnumerable<Symbol>
     ) -> TextChange? {
         let close = declaration.CloseBraceToken.Span.Start
-        let line = GetLineStart(text, close)
-        let indentEnd = GetIndentEnd(text, line, close)
+        let line = CodeFixLine.GetLineStart(text, close)
+        let indentEnd = CodeFixLine.GetIndentEnd(text, line, close)
         let ownLine = indentEnd == close
         let position = if ownLine { line } else { close }
         let indent = text.ToString(TextSpan.FromBounds(line, indentEnd))
         let memberIndent = indent + "    "
-        let newline = GetNewline(text, line)
+        let newline = CodeFixLine.GetNewline(text, line)
         let generated = HashSet<string>(StringComparer.Ordinal)
         let builder = StringBuilder()
         for member in missing {
@@ -188,34 +188,6 @@ public class ImplementInterfaceMembersCodeFixProvider : CodeFixProvider {
             }
         }
         return false
-    }
-
-    private static func GetLineStart(text: SourceText, position: int) -> int =>
-        position - text.GetLineAndColumn(position).column + 1
-
-    private static func GetIndentEnd(text: SourceText, start: int, end: int) -> int {
-        var index = start
-        while index < end && text[index] is ' ' or '\t' {
-            index += 1
-        }
-        return index
-    }
-
-    private static func GetNewline(text: SourceText, line: int) -> string {
-        if line > 0 {
-            if text[line - 1] == '\r' {
-                return "\r"
-            }
-            return if line > 1 && text[line - 2] == '\r' { "\r\n" } else { "\n" }
-        }
-        var index = 0
-        while index < text.Length && text[index] is not ('\r' or '\n') {
-            index += 1
-        }
-        if index == text.Length || text[index] == '\n' {
-            return "\n"
-        }
-        return if index + 1 < text.Length && text[index + 1] == '\n' { "\r\n" } else { "\r" }
     }
 
     private static func GenerateMethod(method: MethodSymbol) -> string {
