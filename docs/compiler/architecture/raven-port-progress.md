@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Direct self in deconstruction assignments (2026-12-29)
+
+PENamedTypeSymbol exposed four readonly-field verification failures.
+A two-field constructor using implicit and explicit self reproduced two.
+Both binders now leave these stable receivers intact and skip the temporary
+and rewrite. Other destinations retain their capture order.
+
+A shared receiver regression failed before the change. The seed and Raven
+mutation hybrid each passed 14 binding tests, 390 adjacent tests and the
+same 7,724 parity cases on .NET 11. Both verified the reduced image.
+MutationBinding.rvn bound cleanly among 2,869 inputs. The ongoing whole
+build predates this change. No native neoCLR execution was involved.
+
 ## Struct receiver capture on .NET (2026-12-29)
 
 Both SyntaxTriviaList.Remove overloads exposed an address stored into a

@@ -10,6 +10,23 @@ public sealed class MutationBindingTests
     private readonly Services _services = new();
     private readonly SyntaxNode _syntax = SyntaxFactory.IdentifierName("value");
 
+    [Fact]
+    public void DeconstructionPreservesSelfAsTheFieldReceiver()
+    {
+        var type = Named("A", "Example.Container");
+        Set(type, "get_IsReferenceType", true);
+        var field = Make<FieldSymbol>(SymbolKind.Field, "Value");
+        Set(field, "get_Type", type);
+        var receiver = new BoundSelfExpression(type);
+        var assignment = new BoundFieldAssignmentExpression(receiver, field, Literal(type), type);
+        var captures = new List<BoundStatement>();
+
+        var store = MutationBinding.CaptureAssignment(_services, assignment, _syntax, captures);
+
+        Assert.Same(receiver, Assert.IsType<BoundFieldAssignmentExpression>(store).Receiver);
+        Assert.Empty(captures);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

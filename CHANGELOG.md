@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed .NET verification failures when constructor deconstruction assigns
+  readonly fields through implicit or explicit `self`.
+
 - Fixed invalid .NET IL when a lambda captures a struct receiver and reads
   its fields after the enclosing call returns.
 

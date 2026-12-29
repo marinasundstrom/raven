@@ -35,12 +35,13 @@ internal class MutationBinding(services: MutationBindingServices, syntax: Syntax
 
     private static func StabilizeCore(host: MutationBindingServices, result: BoundExpression,
         target: BoundExpression?, location: SyntaxNode, captures: List<BoundStatement>?) -> BoundExpression {
-        // Locals, parameters and static members need no captures or rewrite state.
+        // Keep self direct so constructors can initialize readonly fields without an alias.
         let storage: BoundExpression = target else {
             return result
         }
         if result is BoundErrorExpression || storage is not (BoundArrayAccessExpression or BoundIndexerAccessExpression
-            or BoundFieldAccess { Receiver: not null } or BoundMemberAccessExpression { Receiver: not null }) {
+            or BoundFieldAccess { Receiver: not (null or BoundSelfExpression) }
+            or BoundMemberAccessExpression { Receiver: not (null or BoundSelfExpression) }) {
             return result
         }
 

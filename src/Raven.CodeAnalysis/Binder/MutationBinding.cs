@@ -45,9 +45,10 @@ internal sealed class MutationBinding : BoundTreeRewriter
     private static BoundExpression StabilizeCore(MutationBindingServices services, BoundExpression result,
         BoundExpression? target, SyntaxNode syntax, List<BoundStatement>? captures)
     {
-        // Locals, parameters and static members need no captures or rewrite state.
+        // Keep self direct so constructors can initialize readonly fields without an alias.
         if (result is BoundErrorExpression || target is not (BoundArrayAccessExpression or BoundIndexerAccessExpression
-            or BoundFieldAccess { Receiver: not null } or BoundMemberAccessExpression { Receiver: not null }))
+            or BoundFieldAccess { Receiver: not (null or BoundSelfExpression) }
+            or BoundMemberAccessExpression { Receiver: not (null or BoundSelfExpression) }))
             return result;
 
         var binding = new MutationBinding(services, syntax, captures);

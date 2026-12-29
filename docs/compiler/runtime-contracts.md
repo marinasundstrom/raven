@@ -8791,6 +8791,14 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### Direct receivers in mutation binding
+
+A field or property accessed directly through `self` already has a stable
+receiver. The shared binder keeps that receiver intact when preparing
+deconstruction stores. In a .NET constructor this lets the verifier recognize
+writes to readonly fields. Other reference receivers and indices still need
+their original evaluation order and single evaluation.
+
 ### Struct receivers in .NET closures
 
 Both shared method closures and individual delegate closures store a struct
