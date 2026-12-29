@@ -62,6 +62,7 @@ its stable semantic context.
 `RegisterSymbolAction(Action<SymbolAnalysisContext>, params SymbolKind[])`
 : Runs for declared symbols whose `SymbolKind` matches one of the requested kinds. Use this
   for declaration-owned checks such as parameters, methods, properties, fields, and types.
+  A registration for `SymbolKind.Field` includes enum members in declaration order.
   Symbol actions let the workspace use declaration identity as the scheduling and
   invalidation unit instead of asking each analyzer to rediscover declarations from syntax.
 

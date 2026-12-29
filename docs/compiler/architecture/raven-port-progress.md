@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Include enum constants in analyzer field actions (2026-12-29)
+
+The semantic model exposed enum constants as fields but the shared
+declaration filter skipped them. Both enumerators now consider enum
+members when field actions are registered. No target-specific metadata
+changes are required.
+
+The shared regression returned no symbols on both previous hosts. The
+updated .NET 11 C# and hybrid hosts returned Red and Blue in source order.
+Both passed the same three enumerator cases, 64 analyzer tests and 7,724
+parity tests. The emitted Raven iterator passed IL verification.
+Direct binding against Raven sources passed without a compiler seed reference.
+
 ## Port analyzer symbol enumeration (2026-12-29)
 
 The Raven iterator filters declaration syntax by requested symbol kind

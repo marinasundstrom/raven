@@ -33,6 +33,18 @@ public sealed class AnalyzerSymbolEnumeratorTests
         Assert.ThrowsAny<OperationCanceledException>(() => symbols.MoveNext());
     }
 
+    [Fact]
+    public void FieldActionsIncludeEnumConstantsInDeclarationOrder()
+    {
+        var tree = SyntaxTree.ParseText("enum Color { Red = 1, Blue = 2 }");
+        var compilation = Compilation.Create("EnumFields", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var symbols = AnalyzerSymbolEnumerator.EnumerateSymbols(tree, compilation.GetSemanticModel(tree),
+            ImmutableHashSet.Create(SymbolKind.Field), CancellationToken.None);
+
+        Assert.Equal(["Red", "Blue"], symbols.Select(symbol => symbol.Name));
+    }
+
     private static (SyntaxTree Tree, SemanticModel Model) CreateModel()
     {
         var tree = SyntaxTree.ParseText("""

@@ -769,6 +769,8 @@ internal static class AnalyzerSymbolEnumerator
                 => symbolKinds.Contains(SymbolKind.Property),
             EventDeclarationSyntax
                 => symbolKinds.Contains(SymbolKind.Event),
+            EnumMemberDeclarationSyntax
+                => symbolKinds.Contains(SymbolKind.Field),
             VariableDeclaratorSyntax declarator when declarator.Parent?.Parent is FieldDeclarationSyntax or ConstDeclarationSyntax
                 => symbolKinds.Contains(SymbolKind.Field),
             ParameterSyntax
