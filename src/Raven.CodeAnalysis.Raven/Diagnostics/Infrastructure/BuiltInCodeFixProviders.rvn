@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.Collections.Immutable.*
+
+public static class BuiltInCodeFixProviders {
+    static func CreateDefault() -> ImmutableArray<CodeFixProvider> => [
+        ImplementInterfaceMembersCodeFixProvider(),
+        MissingReturnTypeAnnotationCodeFixProvider(),
+        VarCanBeLetCodeFixProvider(),
+        MemberCanBePrivateCodeFixProvider(),
+        MemberCanBeStaticCodeFixProvider(),
+        UnusedPropertyCodeFixProvider(),
+        PreferOptionOverNullableCodeFixProvider(),
+        PreferDuLinqExtensionsCodeFixProvider(),
+        PreferIsNullOverEqualityCodeFixProvider(),
+        ConversionCastCodeFixProvider(),
+        MatchExhaustivenessCodeFixProvider(),
+        RemoveRedundantImportCodeFixProvider(),
+        PragmaWarningSuppressionCodeFixProvider()
+    ]
+}

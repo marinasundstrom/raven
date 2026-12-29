@@ -20,6 +20,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Register the built-in code fixes (2026-12-29)
+
+The Raven registry returns the same 13 providers in the same order as
+C#. The shared registration test checks their concrete types, that each
+declares fixable diagnostics, and that each uses the batch fixer. The
+registry preserves the curated list. Discovering every provider in the
+assembly would include fixes outside this default set.
+
+All 20 selected workspace action cases matched and passed on both
+implementations. ILVerify passed on the 77-input Raven component using
+the same temporary hybrid .NET 11 host as CompletionService. The wider
+C# run passed 58 cases, retaining all 57 baseline cases. The ongoing
+whole-library completion build predates this registry.
+
 ## Port CompletionService and share the reference pack fixture (2026-12-29)
 
 The Raven service implements both synchronous and asynchronous overloads,
