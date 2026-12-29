@@ -22,6 +22,10 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Token widths and whitespace preservation (2026-12-30)
+
+Replaced the commented tokenizer scaffold with five token width and trivia cases and three nested block round trips covering blank lines and line endings. On .NET 11 the original suite, C# parity host and standalone Raven library from `6e8be086a` passed the same 1,973 syntax cases, including all eight additions.
+
 ## Run the complete syntax test directory on both implementations (2026-12-30)
 
 Replaced 64 explicit file links with a recursive include. Both evaluated
