@@ -10,12 +10,43 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
+    internal void EnsureIndexedInterfaceHeader(InterfaceDeclarationSyntax declaration, SourceNamedTypeSymbol type)
+    {
+        if (MemberSignaturesDeclared || !type.Interfaces.IsDefaultOrEmpty || !_partialTypeHeadersBeingBound.Add(type))
+            return;
+
+        try
+        {
+            // Conversion and member lookup need the base list even before signatures are requested.
+            if (GetBinderForIncrementalSemanticQuery(declaration) is InterfaceDeclarationBinder binder)
+            {
+                var bases = ResolveInterfaceBaseTypes(declaration, binder);
+                if (!bases.IsDefaultOrEmpty)
+                    type.SetInterfaces(TypeDeclarationBinder.MergeInterfaceSets(type.Interfaces, bases));
+            }
+        }
+        finally
+        {
+            _partialTypeHeadersBeingBound.Remove(type);
+        }
+    }
+
     internal bool TryEnsureSourceTypeMemberSignatureDeclared(
         NamedTypeSymbol receiverType,
         string memberName,
         out NamedTypeSymbol ensuredReceiverType)
     {
         EnsureSourceBaseHeaderDeclared(receiverType);
+        if (receiverType.TypeKind == TypeKind.Interface && !Compilation.SourceDeclarationsComplete &&
+            GetSourceReceiver(receiverType) is not null)
+        {
+            foreach (var inherited in receiverType.AllInterfaces)
+            {
+                TryEnsureSourceTypeValueMemberSignatureDeclared(inherited, memberName, out _, out _);
+                TryEnsureSourceTypeMethodSignaturesDeclared(inherited, memberName, out _, out _);
+            }
+        }
+
         ensuredReceiverType = receiverType;
         var ensured = false;
 

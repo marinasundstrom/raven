@@ -588,6 +588,8 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
             // Type lookup must not bind unrelated member signatures: resolving a
             // parameter type can otherwise re-enter override binding while the
             // original method signature is still being constructed.
+            if (declaration is InterfaceDeclarationSyntax { BaseList: not null } contract)
+                model.EnsureIndexedInterfaceHeader(contract, declaredType);
             type = declaredType;
             return true;
         }

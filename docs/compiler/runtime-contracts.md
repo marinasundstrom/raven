@@ -8791,6 +8791,15 @@ lowering already handles type parameters explicitly for interface conversions
 when the target supports boxing and reference conversion. No metadata image
 format or constraint rules change.
 
+### Indexed interface headers in document diagnostics
+
+A document can refer to an interface declared in another syntax tree before
+that tree's member signatures are complete. Indexed lookup resolves its base
+list under the existing header reentrancy guard. Exact member lookup requests
+the named property, event or method signatures from the inherited interfaces.
+Conversions see the same interface hierarchy. This work stays within the
+compiler and leaves unrelated documents unbound.
+
 ### Union payload field lookup
 
 When resolving a union case, prefer its exact generated field name, including

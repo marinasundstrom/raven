@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Demand-driven interface inheritance across documents (2026-12-29)
+
+The unchanged NullableConversion source also failed its isolated document
+check at named.SpecialType. Three reduced C# tests reproduced missing
+inherited properties, methods and conversions to the base interface. Both
+compilers now bind the indexed interface's base list with the existing
+reentrancy guard and request inherited signatures by name.
+
+The seed and Raven lookup hybrid passed all three regressions, 114 adjacent
+tests and the same 7,724 parity cases each on .NET 11. The tests verify
+unrelated signatures remain deferred. The changed Raven files and
+NullableConversion.rvn bound without errors among 2,869 inputs. A separate
+generic inheritance probe also bound cleanly. The whole-image run predates
+these changes. Native neoCLR was not executed.
+
 ## Distinguish union payloads before legacy fallback (2026-12-29)
 
 Inspection of a variable-size stack allocation in UnionFieldUtilities

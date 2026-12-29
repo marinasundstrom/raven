@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis
 import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
 
 public open partial class Compilation : CompilationLookupServices, NamespaceLookupServices {
     private field _symbolLookup: CompilationSymbolLookup?
@@ -77,6 +78,9 @@ public open partial class Compilation : CompilationLookupServices, NamespaceLook
             }
 
             // Binding unrelated signatures here can re-enter override binding.
+            if declaration is InterfaceDeclarationSyntax { BaseList: not null } contract {
+                model.EnsureIndexedInterfaceHeader(contract, declaredType)
+            }
             type = declaredType
             return true
         }
