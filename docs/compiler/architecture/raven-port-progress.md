@@ -17,6 +17,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port nullable declaration suggestions (2026-12-29)
+
+RAV9012 now selects the declaration type in a single registration.
+Both implementations unwrap the nullable payload directly. The old
+recursive collection built a list and checked for duplicates despite
+following only one underlying type. Events and delegate-constrained
+lambda parameters remain excluded.
+
+All 13 new cases passed before and after the C# cleanup and on the
+Raven component. They include nullable type parameters, indexers and
+unresolved types. The five existing C# analyzer tests and 12 code fix
+tests passed. The .NET 11 compiler self-built at `8ad3f560b` compiled the
+component, which passed ILVerify. All 7,984 C# cases matched the Raven
+run, with another 64 Raven-specific cases. The new files still await
+the next integrated rebuild.
+
 ## Port unsafe extraction analysis (2026-12-29)
 
 Two new tests reproduced RAV9037 on unrelated nested types in the
