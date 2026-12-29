@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Run the original Never tests in both parity projects (2026-12-29)
+
+Shared the existing Raven.Core metadata fixture through a partial test
+helper. Both parity projects now copy the same aliased Raven.Core project
+output and include CodeGen/NeverTests.cs. This adds 24 .NET behavior tests
+and five marker identity cases. An alias keeps the fixture out of normal
+C# name resolution.
+
+All 56 focused cases matched by name in the original C# test project,
+C# parity project and the Raven component harness on .NET 11. The runs
+used the previously built Raven.Core project output. Both parity copies
+matched its SHA-256 digest.
+
 ## Align Never lookup behind the target runtime contract (2026-12-29)
 
 Ported the C# compilation property and moved the metadata name and owner

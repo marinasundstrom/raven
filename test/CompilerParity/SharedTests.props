@@ -6,6 +6,11 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/Raven.Core/Raven.Core.rvnproj"
+                      Aliases="RavenCoreFixture"
+                      AdditionalProperties="RavenGenerateDocumentation=false;GenerateDocumentationFile=false;GenerateMarkdownDocumentationFile=false" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataReferences.RavenCore.cs" Link="TestMetadataReferences.RavenCore.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/NeverTests.cs" Link="CodeGen/NeverTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Functions/Invocation/TypeParameterConstructionTests.cs" Link="TypeParameterConstructionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/NullableDelegateTargetTests.cs" Link="CodeGen/NullableDelegateTargetTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/DebugUtilityContractTests.cs" Link="CodeGen/DebugUtilityContractTests.cs" />
