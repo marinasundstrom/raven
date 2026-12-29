@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port local binding, lookup and accessibility (2026-12-29)
+
+`BlockBinder.Locals.rvn` connects local declarations to initializer binding,
+method-group and lambda conversion, constant evaluation, implicit union
+case construction and disposal. It also supplies scoped lookup, completion,
+local function binding and the existing declaration-state test hooks.
+
+Both implementations now build the specialized member display format only
+in the fallback diagnostic case. Inaccessible types and properties already
+have their own displays, so each avoids two unused format clones.
+
+The .NET 11 component harness checked 27 more Raven entry points, bringing
+the total to 543 methods across 53 BlockBinder partials. The harness forwards
+base calls for type lookup and accessibility without virtual dispatch.
+Both assemblies passed IL verification and type loading. The C# reference
+and both hybrids passed identical sets of 805 focused, 393 adjacent and
+7,709 broader parity tests. The focused and broader sets also matched the
+pre-change baseline. The adjacent set includes incremental binder lifecycle
+and union conversion coverage. These component tests run in a C# host.
+Native execution and whole-library self-hosting remain unverified by this slice.
+
 ## Port lambda binding services (2026-12-29)
 
 `BlockBinder.FunctionExpressions.rvn` connects initial lambda binding,

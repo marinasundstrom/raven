@@ -1,0 +1,138 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder {
+    protected override func GetAvailableInitializerInfo(initializer: ExpressionSyntax) -> TypeInfo? =>
+        if SemanticModel!.TryGetAvailableTypeInfo(initializer, out let info) then info else null
+
+    protected override func ValidateLocalType(type: TypeSymbol, location: Location) -> TypeSymbol =>
+        EnsureTypeValidForStorageLocation(EnsureTypeAccessible(type, location), location)
+
+    protected override func DeclarePattern(statement: PatternDeclarationAssignmentStatementSyntax) {
+        BindPatternDeclarationAssignmentStatement(statement)
+    }
+
+    protected override func DeclareLocalType(statement: TypeDeclarationStatementSyntax) {
+        SemanticModel!.EnsureLocalTypeDeclarationBound(statement.Declaration, self)
+    }
+
+    override func LookupSymbol(name: string) -> Symbol? => BlockLookup.Preferred(LookupSymbols(name))
+
+    override func LookupType(name: string) -> TypeSymbol? => BlockLookup.ScopedType(self, name) ?? base.LookupType(name)
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> =>
+        BlockCandidates.Named(self, name, BlockLookupKind.Symbol)
+
+    override func LookupAvailableSymbols() -> IEnumerable<Symbol> => BlockCompletion.Available(self)
+
+    override func BindFunction(function: FunctionStatementSyntax) -> BoundFunctionStatement =>
+        FunctionBodyBinding.Bind(self, function)
+
+    protected override func BindLocalAnnotation(syntax: TypeSyntax, location: Location) -> TypeSymbol =>
+        EnsureTypeValidForStorageLocation(ResolveTypeSyntaxOrError(syntax), location)
+
+    protected override func BindLocalValue(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression {
+        // Only nested block expressions may use early exits, not inline if/match arms.
+        let value = BindExpressionWithTargetType(syntax, target, allowReturn: false, allowReturnInBlockExpressionsOnly: true)
+        return BindImplicitParameterlessConstructionIfNeeded(value, syntax, target)
+    }
+
+    protected override func BindLocalMethodGroup(group: BoundMethodGroupExpression, target: NamedTypeSymbol?,
+        syntax: ExpressionSyntax) -> BoundExpression =>
+        if let delegateType: NamedTypeSymbol = target {
+            ConvertMethodGroupToDelegate(group, delegateType, syntax)
+        } else {
+            DelegateBinding.RequireSignature(self, group, syntax)
+        }
+
+    protected override func TryConvertValue(value: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax,
+        out result: BoundExpression) -> bool {
+        result = BindLambdaToDelegateIfNeeded(value, type)
+        if !IsAssignable(type, result, out let conversion) {
+            return false
+        }
+
+        result = ApplyConversion(result, type, conversion, syntax)
+        return true
+    }
+
+    protected override func ReportInvalidInitializer(value: BoundExpression, type: TypeSymbol, location: Location) =>
+        ReportCannotAssignExpressionToType(value, type, location)
+
+    protected override func TryEvaluateInitializer(value: BoundExpression, syntax: ExpressionSyntax, out constant: object?) -> bool =>
+        TryEvaluateConstant(value, syntax, out constant)
+
+    protected override val DisposalServices: UseDisposalServices => Compilation!
+
+    protected override val AsyncReturns: AsyncReturnTypeServices => Compilation!
+
+    protected override func LookupLocalDeclarationSymbols(name: string, includeTypeFields: bool) -> IEnumerable<Symbol> =>
+        BlockCandidates.Named(self, name, if includeTypeFields then BlockLookupKind.LocalOrField else BlockLookupKind.Local)
+
+    protected func EnsureTypeAccessible(type: TypeSymbol, location: Location) -> TypeSymbol =>
+        if type.TypeKind == TypeKind.Error || EnsureMemberAccessible(type, location, "type") {
+            type
+        } else {
+            Compilation!.ErrorTypeSymbol
+        }
+
+    protected override func EnsureMemberAccessible(symbol: Symbol, location: Location, symbolKind: string) -> bool {
+        if base.EnsureMemberAccessible(symbol, location, symbolKind) {
+            return true
+        }
+
+        let display = match symbol {
+            TypeSymbol type => type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            PropertySymbol property => {
+                let keyword = if property.IsMutable then "var" else "val"
+                let type = property.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                "${keyword} ${property.Name}: ${type}"
+            }
+            _ => symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat
+                .WithKindOptions(SymbolDisplayKindOptions.IncludeMemberKeyword)
+                .WithPropertyStyle(SymbolDisplayPropertyStyle.NameOnly))
+        }
+        DiagnosticBagExtensions.ReportSymbolIsInaccessible(_diagnostics, symbolKind, display, location)
+        return false
+    }
+
+    internal func GetDeclaredLocalsForTesting() -> ImmutableArray<LocalSymbol> => _declarationState.DeclaredLocals
+
+    internal func GetLocalForTesting(name: string) -> LocalSymbol? => _declarationState.GetLocal(name)
+
+    internal func GetLocalScopeKeyForTesting(local: LocalSymbol) -> string? =>
+        if _declarationState.TryGetScope(local, out let scope) then scope.ToDisplayString() else null
+
+    internal val LocalStateVersionForTesting: int => _declarationState.Version
+
+    internal val StatementDeclarationProgressCountForTesting: int => _statementDeclarationProgress.Count
+
+    internal val ActiveLocalLookupCountForTesting: int => _locals.Count
+
+    private func BindImplicitParameterlessConstructionIfNeeded(expression: BoundExpression, syntax: ExpressionSyntax,
+        targetType: TypeSymbol? = null) -> BoundExpression {
+        let typeExpression: BoundTypeExpression = expression else {
+            return expression
+        }
+        if typeExpression.Type is NullTypeSymbol {
+            return expression
+        }
+
+        if targetType is TypeSymbol target && typeExpression.Type is NamedTypeSymbol caseType &&
+            IsAssignable(target, caseType, out let conversion) && conversion.IsUnion &&
+            caseType.Constructors.FirstOrDefault(static func(ctor) => !ctor.IsStatic && ctor.Parameters.Length == 0) is MethodSymbol constructor {
+            if !EnsureMemberAccessible(constructor, syntax.GetLocation(), GetSymbolKindForDiagnostic(constructor)) {
+                return ErrorExpression(reason: BoundExpressionReason.Inaccessible)
+            }
+            return BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+        }
+
+        DiagnosticBagExtensions.ReportInvalidInvocation(_diagnostics, syntax.GetLocation())
+        return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed)
+    }
+}

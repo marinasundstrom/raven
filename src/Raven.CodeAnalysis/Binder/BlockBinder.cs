@@ -83,15 +83,13 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         if (base.EnsureMemberAccessible(symbol, location, symbolKind))
             return true;
 
-        var inaccessibleMemberDisplayFormat = SymbolDisplayFormat.MinimallyQualifiedFormat
-            .WithKindOptions(SymbolDisplayKindOptions.IncludeMemberKeyword)
-            .WithPropertyStyle(SymbolDisplayPropertyStyle.NameOnly);
-
         var display = symbol switch
         {
             TypeSymbol typeSymbol => typeSymbol.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
             PropertySymbol propertySymbol => $"{(propertySymbol.IsMutable ? "var" : "val")} {propertySymbol.Name}: {propertySymbol.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)}",
-            _ => symbol.ToDisplayString(inaccessibleMemberDisplayFormat),
+            _ => symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat
+                .WithKindOptions(SymbolDisplayKindOptions.IncludeMemberKeyword)
+                .WithPropertyStyle(SymbolDisplayPropertyStyle.NameOnly)),
         };
 
         _diagnostics.ReportSymbolIsInaccessible(symbolKind, display, location);
