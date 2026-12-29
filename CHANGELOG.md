@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed `VersionStamp` ordering and equality when timestamps or global tags
+  exceeded the old packed ranges. Creating stamps concurrently now reserves
+  distinct ticks. The numeric display can exceed 64 bits.
+
 - Fixed unsafe `RAV9004` suggestions when another variable in the same
   declaration is reassigned or captured. Nested functions and lambdas now
   check their own locals once. The check also covers constructors and operators.

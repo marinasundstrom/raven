@@ -22,6 +22,25 @@ For restricted target reference sets, see [explicit-only metadata import](../met
 See [Diagnostic value contracts](diagnostics.md) for descriptor identity and
 localizable string equality, hashing, and resource lookup.
 
+## Workspace identity and versions
+
+Use `SolutionId.CreateNew()`, `ProjectId.CreateNew(solutionId)` and
+`DocumentId.CreateNew(projectId)` for new workspace items. Keep an item's
+ID across edits. IDs are immutable values and include their parent identity.
+
+Use `VersionStamp.Create()` for an initial version. Calls in one process
+reserve increasing logical UTC ticks, even when the clock repeats or moves
+backwards. For a subsequent edit, call `GetNewerVersion()` on the item's
+latest stamp. It preserves the global tag and advances the local counter
+when the clock has yet to advance. After 1,023 local increments it advances
+the logical timestamp by one tick without waiting.
+
+Compare stamps directly. Ordering uses the full timestamp, local counter
+and global tag, in that order. Independent edits derived from the same
+stamp can produce equal versions. Use the item ID for identity across
+snapshots. The decimal display may exceed 64 bits and the hexadecimal
+diagnostic display may exceed 16 digits. Treat both as diagnostic text.
+
 ## Syntax Analysis
 
 This section covers the basics of syntax analysis, including parsing source code, transforming syntax trees, and visualizing syntax hierarchies. For a structured tour of the public surface, see the [Syntax Tree API](syntax-tree.md).

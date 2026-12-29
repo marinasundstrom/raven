@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port workspace version stamps (2026-12-29)
+
+The original C# comparison truncated UTC ticks to 48 bits and the global
+tag to six bits. Two deterministic cases reproduced rollover and aliasing.
+Both implementations now use readonly record structs, compare the complete
+timestamp and counters, reserve logical ticks atomically on creation and
+advance one tick instead of spinning after local counter exhaustion.
+Only display formatting packs these fields, now into a UInt128.
+
+All 10 shared stamp tests and 12 adjacent C# document tests passed on
+.NET 11. The component built by `6bfaa20f4` passed ILVerify. All 8,133
+C# parity cases matched the Raven run plus 64 Raven-specific tests.
+
 ## Port workspace identities (2026-12-29)
 
 Ported LanguageNames and the solution, project and document IDs. The IDs
