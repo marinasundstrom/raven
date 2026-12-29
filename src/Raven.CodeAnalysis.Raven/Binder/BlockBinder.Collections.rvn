@@ -1,0 +1,164 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal open partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup {
+    private func BindCollectionExpression(syntax: CollectionExpressionSyntax) -> BoundExpression =>
+        CollectionExpressionBinding.Bind(self, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: false)
+
+    private func BindArrayExpression(syntax: ArrayExpressionSyntax) -> BoundExpression =>
+        CollectionExpressionBinding.Bind(self, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: true)
+
+    func CollectionExpressionServices.ResolveMapLiteral(target: NamedTypeSymbol) -> MapLiteralBinding? =>
+        Compilation!.ResolveMapLiteral(target)
+
+    func CollectionExpressionServices.MapTemporary(name: string, value: BoundExpression, syntax: SyntaxNode) -> LocalSymbol =>
+        CreateTempLocal(name, value.Type ?? Compilation!.ErrorTypeSymbol, syntax)
+
+    func CollectionExpressionServices.InvalidMapElement(element: CollectionElementSyntax, target: NamedTypeSymbol) -> BoundExpression {
+        ReportCannotConvertFromTypeToType("collection spread or comprehension", target.ToDisplayString(), element.GetLocation())
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+    }
+
+    func CollectionBuilderLookup.LookupBuilder(metadataName: string) -> NamedTypeSymbol? =>
+        Compilation!.GetTypeByMetadataName(metadataName)
+
+    func CollectionExpressionServices.SpanItem(target: TypeSymbol?) -> TypeSymbol? => Compilation!.SpanElement(target)
+
+    func CollectionBuilderServices.FindBuilder(target: NamedTypeSymbol) -> CollectionFactory? =>
+        CollectionBuilderDiscovery.Find(self, target)
+
+    func CollectionExpressionServices.ClassifyArray(array: TypeSymbol, target: NamedTypeSymbol) -> Conversion =>
+        Compilation!.ClassifyConversion(array, target)
+
+    func CollectionExpressionServices.ApplyArray(array: BoundCollectionExpression, target: NamedTypeSymbol,
+        conversion: Conversion, syntax: SyntaxNode) -> BoundExpression => ApplyConversion(array, target, conversion, syntax)
+
+    val CollectionDefaultServices.ItemDefaults: (Exposed: string, Implementation: string) => Compilation!.DefaultItemCollectionTypes
+
+    val CollectionDefaultServices.KeyedDefaults: (Exposed: string, Implementation: string) => Compilation!.DefaultKeyedCollectionTypes
+
+    func CollectionDefaultServices.LookupProvider(metadataName: string) -> NamedTypeSymbol? =>
+        Compilation!.GetTypeByMetadataName(metadataName)
+
+    func CollectionDefaultServices.CanAccessProviderMember(member: MethodSymbol) -> bool => IsSymbolAccessible(member)
+
+    func CollectionDefaultServices.UsesDictionaryFactory(target: NamedTypeSymbol) -> bool => Compilation!.UsesDictionaryFactory(target)
+
+    func CollectionDefaultServices.LookupAddMembers(target: NamedTypeSymbol) -> IEnumerable<Symbol> =>
+        SymbolQuery("Add", target, IsStatic: false).Lookup(self)
+
+    func CollectionDefaultServices.ReportInvalidProvider(syntax: SyntaxNode, destination: string) =>
+        ReportCannotConvertFromTypeToType("collection literal", destination, syntax.GetLocation())
+
+    func CollectionExpressionServices.ConvertUnion(expression: BoundExpression, target: TypeSymbol, syntax: SyntaxNode) -> BoundExpression =>
+        if expression.Type is TypeSymbol source && IsAssignable(target, source, out let conversion) {
+            ApplyConversion(expression, target, conversion, syntax)
+        } else {
+            expression
+        }
+
+    func CollectionBuilderServices.ConstructFactory(method: MethodSymbol, arguments: ImmutableArray<TypeSymbol>) -> MethodSymbol {
+        try {
+            return method.Construct(arguments.ToArray())
+        } catch {
+            // Keep the open candidate available for ordinary inference.
+            return method
+        }
+    }
+
+    func CollectionBuilderServices.DistinctFactories(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol> =>
+        MethodCandidates.Distinct(methods)
+
+    func CollectionBuilderServices.ResolveFactory(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[],
+        syntax: SyntaxNode) -> MethodSymbol? {
+        let result = OverloadResolver.ResolveOverload(methods, arguments, Compilation!,
+            binder: self, canBindLambda: EnsureLambdaCompatible, callSyntax: syntax)
+        return if result.Success then result.Method else null
+    }
+
+    func CollectionBuilderServices.InferFactory(method: MethodSymbol, arguments: BoundArgument[]) -> MethodSymbol? =>
+        OverloadResolver.ApplyTypeArgumentInference(method, null, arguments, Compilation!, self, ImmutableArray<TypeSymbol>.Empty)
+
+    func CollectionBuilderServices.ParamsItem(type: TypeSymbol) -> TypeSymbol? => ParamsArgumentBinding.ElementType(type)
+
+    func CollectionBuilderServices.ArgumentCost(source: TypeSymbol, target: TypeSymbol) -> int? {
+        if !IsAssignable(target, source, out let conversion) {
+            return null
+        }
+        return if conversion.IsIdentity then 0 else 1
+    }
+
+    func CollectionBuilderServices.ReturnCost(source: TypeSymbol, target: TypeSymbol) -> int? {
+        let conversion = Compilation!.ClassifyConversion(source, target)
+        if !conversion.Exists || !conversion.IsImplicit {
+            return null
+        }
+        return if conversion.IsIdentity then 0 else 1
+    }
+
+    func CollectionBuilderServices.InvokeFactory(method: MethodSymbol, arguments: BoundArgument[],
+        target: NamedTypeSymbol, syntax: SyntaxNode) -> BoundExpression? {
+        let converted = ConvertArguments(method.Parameters, arguments, syntax)
+        var invocation: BoundExpression = BoundInvocationExpression(method, converted)
+        if !SymbolEqualityComparer.Default.Equals(method.ReturnType, target) {
+            let conversion = Compilation!.ClassifyConversion(method.ReturnType, target)
+            if !conversion.Exists || !conversion.IsImplicit {
+                return null
+            }
+            invocation = ApplyConversion(invocation, target, conversion, syntax)
+        }
+
+        ReportMemberUseDiagnostics(method, syntax.GetLocation())
+        return invocation
+    }
+
+    func CollectionExpressionServices.ConvertItem(item: BoundExpression, target: TypeSymbol, node: SyntaxNode,
+        diagnosticSite: SyntaxNode?) -> BoundExpression {
+        if target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(item) {
+            return item
+        }
+        if IsAssignable(target, item, out let conversion) {
+            return ApplyConversion(item, target, conversion, node)
+        }
+        if diagnosticSite is SyntaxNode site && item.Type is TypeSymbol source {
+            ReportCollectionConversion(site, source, target)
+        }
+        return item
+    }
+
+    func CollectionExpressionServices.ValidateSpread(source: TypeSymbol, target: TypeSymbol, syntax: SyntaxNode) {
+        if !IsAssignable(target, source, out _) {
+            ReportCollectionConversion(syntax, source, target)
+        }
+    }
+
+    func CollectionExpressionServices.KnownLength(elements: IReadOnlyList<BoundExpression>, syntax: SyntaxNode) -> int? {
+        let count: Int128 = CollectionLength.Measure(self, elements) else {
+            return null
+        }
+        if count <= int.MaxValue {
+            return (int)count
+        }
+
+        _diagnostics.ReportArrayLengthTooLarge(syntax.GetLocation())
+        return null
+    }
+
+    func CollectionExpressionServices.InferredArray(element: TypeSymbol, length: int?) -> TypeSymbol =>
+        Compilation!.CreateArrayTypeSymbol(element, fixedLength: length)
+
+    func CollectionExpressionServices.InvalidCollection(syntax: SyntaxNode, invalidArray: TypeSymbol?) -> BoundExpression {
+        if let source: TypeSymbol = invalidArray {
+            ReportCannotConvertFromTypeToType("array expression",
+                source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+        }
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch)
+    }
+}

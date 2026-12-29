@@ -15,8 +15,7 @@ partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServic
         {
             if (IsAssignable(target, expression, out var inferredConversion))
                 return ApplyConversion(expression, target, inferredConversion, syntax);
-            ReportCannotConvertFromTypeToType(expression.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
+            ReportCollectionConversion(syntax, expression.Type!, target);
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
         }
 
@@ -135,6 +134,29 @@ partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServic
     {
         using var scope = PushTargetType(null);
         return BindBooleanComprehensionCondition(syntax);
+    }
+
+    private BoundExpression BindBooleanComprehensionCondition(ExpressionSyntax conditionSyntax)
+    {
+        var condition = BindExpression(conditionSyntax);
+        if (condition.Type is not { TypeKind: not TypeKind.Error } source)
+            return condition;
+
+        var boolean = Compilation.GetSpecialType(SpecialType.System_Boolean);
+        if (SymbolEqualityComparer.Default.Equals(source, boolean))
+            return condition;
+        if (IsAssignable(boolean, source, out var conversion))
+            return ApplyConversion(condition, boolean, conversion, conditionSyntax);
+
+        ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            boolean.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            conditionSyntax.GetLocation());
+        return condition;
+    }
+
+    protected virtual void OnComprehensionTargetBound(IdentifierNameSyntax syntax, LocalSymbol local)
+    {
     }
 
     BoundExpression ComprehensionServices.CombineFilters(BoundExpression pattern, BoundExpression filter)

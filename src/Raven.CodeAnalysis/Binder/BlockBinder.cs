@@ -512,62 +512,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, WithEx
         }
     }
 
-    private BoundExpression BindCollectionExpression(CollectionExpressionSyntax syntax)
-        => CollectionExpressionBinding.Bind(this, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: false);
-
-    private BoundExpression BindArrayExpression(ArrayExpressionSyntax syntax)
-        => CollectionExpressionBinding.Bind(this, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: true);
-
-    private BoundExpression BindBooleanComprehensionCondition(ExpressionSyntax conditionSyntax)
-    {
-        var condition = BindExpression(conditionSyntax);
-        var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-        if (condition.Type is not null &&
-            condition.Type.TypeKind != TypeKind.Error &&
-            !SymbolEqualityComparer.Default.Equals(condition.Type, boolType))
-        {
-            if (!IsAssignable(boolType, condition.Type, out var conversion))
-            {
-                ReportCannotConvertFromTypeToType(
-                    condition.Type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    boolType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    conditionSyntax.GetLocation());
-            }
-            else
-            {
-                condition = ApplyConversion(condition, boolType, conversion, conditionSyntax);
-            }
-        }
-
-        return condition;
-    }
-
-    protected virtual void OnComprehensionTargetBound(IdentifierNameSyntax syntax, LocalSymbol local)
-    {
-    }
-
-    private int? GetKnownArrayLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax)
-    {
-        if (CollectionLength.Measure(this, elements) is not { } count)
-            return null;
-        if (count <= int.MaxValue)
-            return (int)count;
-
-        _diagnostics.ReportArrayLengthTooLarge(syntax.GetLocation());
-        return null;
-    }
-
-    TypeSymbol CommonTypeServices.NumericType(SpecialType kind) => Compilation.GetSpecialType(kind);
-
-    bool CommonTypeServices.CanAssign(TypeSymbol target, TypeSymbol source) => IsAssignable(target, source, out _);
-
-    protected override bool TryInferBestCommonType(TypeSymbol left, TypeSymbol right, out TypeSymbol bestCommonType)
-    {
-        var inferred = CommonTypeBinding.Infer(this, left, right);
-        bestCommonType = inferred ?? Compilation.ErrorTypeSymbol;
-        return inferred is not null;
-    }
-
     public override IEnumerable<Symbol> LookupSymbols(string name)
         => BlockCandidates.Named(this, name, BlockLookupKind.Symbol);
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Syntax;
@@ -6,6 +7,12 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
 {
+    private BoundExpression BindCollectionExpression(CollectionExpressionSyntax syntax)
+        => CollectionExpressionBinding.Bind(this, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: false);
+
+    private BoundExpression BindArrayExpression(ArrayExpressionSyntax syntax)
+        => CollectionExpressionBinding.Bind(this, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: true);
+
     Targets.MapLiteralBinding? CollectionExpressionServices.ResolveMapLiteral(NamedTypeSymbol target)
         => Compilation.ResolveMapLiteral(target);
 
@@ -127,7 +134,15 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
     }
 
     int? CollectionExpressionServices.KnownLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax)
-        => GetKnownArrayLength(elements, syntax);
+    {
+        if (CollectionLength.Measure(this, elements) is not { } count)
+            return null;
+        if (count <= int.MaxValue)
+            return (int)count;
+
+        _diagnostics.ReportArrayLengthTooLarge(syntax.GetLocation());
+        return null;
+    }
 
     TypeSymbol CollectionExpressionServices.InferredArray(TypeSymbol element, int? length)
         => Compilation.CreateArrayTypeSymbol(element, fixedLength: length);

@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port collections, comprehensions, allocations and address binding (2026-12-29)
+
+Five partials connect the block binder to collection builders, default
+providers, dictionary entries, comprehension scopes, common-type
+inference, array and stack allocation and address operations. Both
+implementations read the condition type once before classifying a
+comprehension filter. Raven binds the nullable diagnostic site with a
+type pattern because a compound guard does not narrow the original value.
+
+The .NET 11 harness redirects 82 more methods and getters for a total of
+473 across 49 block binder partials. It also redirects the declaration
+binder's comprehension scope, including cleanup in a finally block.
+The temporary host passes the binder explicitly and keeps service
+interfaces and metadata in C#. Both Raven assemblies passed IL
+verification, dispatch checks and type loading.
+
+The C# reference, hybrid and rebuilt hybrid matched the baseline by name
+on 883 focused, 84 adjacent and 7,709 parity cases each. These sets
+overlap. A native program combining an inferred list, a target-typed
+string map, a typed array literal and a length-based array allocation
+printed 42 on the neoCLR interpreter and JIT for all three builds.
+Removing the map annotation exposed a separate RAV1503 in the inferred
+construction path.
+
 ## Preserve extension operator receivers in neoCLR images (2026-12-29)
 
 The .NET extension operator case passed, but the native emitter rejected
