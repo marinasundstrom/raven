@@ -10,6 +10,19 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
+    internal Dictionary<Binder, List<SyntaxNode>> CollectBinderTreeNodes()
+    {
+        var result = new Dictionary<Binder, List<SyntaxNode>>();
+        foreach (var (node, binder) in _binderCache)
+        {
+            if (!result.TryGetValue(binder, out var nodes))
+                result.Add(binder, nodes = []);
+            nodes.Add(node);
+        }
+
+        return result;
+    }
+
     private IEnumerable<Binder> EnumerateDiagnosticBinders()
     {
         // A top-level executable binder can replace the compilation-unit binder in

@@ -8,6 +8,19 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
 public open partial class SemanticModel {
+    internal func CollectBinderTreeNodes() -> Dictionary<Binder, List<SyntaxNode>> {
+        let result = Dictionary<Binder, List<SyntaxNode>>()
+        for entry in _binderCache {
+            if result.TryGetValue(entry.Value, out let nodes) {
+                nodes.Add(entry.Key)
+            } else {
+                result.Add(entry.Value, [entry.Key])
+            }
+        }
+
+        return result
+    }
+
     private func EnumerateDiagnosticBinders() -> IEnumerable<Binder> {
         // A top-level executable binder can replace the compilation-unit binder in
         // the cache. Its parent still owns declaration diagnostics.

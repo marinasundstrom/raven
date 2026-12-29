@@ -1,10 +1,6 @@
-using System.Reflection;
-
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
-
-using Binder = Raven.CodeAnalysis.Binder;
 
 public static class BinderTreePrinter
 {
@@ -22,12 +18,8 @@ public static class BinderTreePrinter
         model.EnsureRootBinderCreated();
         ForceCreateBinders(model);
 
-        var cache = GetBinderCache(model);
-        var binderNodes = cache
-            .GroupBy(kv => kv.Value)
-            .ToDictionary(g => g.Key, g => g.Select(kv => kv.Key).ToList());
-
-        var allBinders = binderNodes.Keys.Distinct().ToHashSet();
+        var binderNodes = model.CollectBinderTreeNodes();
+        var allBinders = binderNodes.Keys.ToHashSet();
 
         // Discover all reachable parents (even if not in the cache)
         foreach (var binder in binderNodes.Keys)
@@ -42,13 +34,13 @@ public static class BinderTreePrinter
         // Get true root(s)
         var roots = allBinders
             .Where(b => b.ParentBinder is null)
-            .OrderBy(b => DescribeBinder(b, binderNodes, parentToChildren))
-            .ToList();
+            .Select(b => (Binder: b, Label: DescribeBinder(b, binderNodes, parentToChildren)))
+            .OrderBy(item => item.Label);
 
         foreach (var root in roots)
         {
-            PrintRoot(root, parentToChildren, binderNodes);
-            PrintChildren(root, parentToChildren, binderNodes, "");
+            Console.WriteLine(root.Label);
+            PrintChildren(root.Binder, parentToChildren, binderNodes, "");
         }
     }
 
@@ -86,15 +78,6 @@ public static class BinderTreePrinter
         return map;
     }
 
-    private static void PrintRoot(
-        Binder binder,
-        Dictionary<Binder, List<Binder>> parentToChildren,
-        Dictionary<Binder, List<SyntaxNode>> binderNodes)
-    {
-        // Root prints without tree marker.
-        Console.WriteLine(DescribeBinder(binder, binderNodes, parentToChildren));
-    }
-
     private static void PrintChildren(
         Binder binder,
         Dictionary<Binder, List<Binder>> parentToChildren,
@@ -119,13 +102,7 @@ public static class BinderTreePrinter
         var marker = MaybeColorize(markerRaw, AnsiColor.BrightBlack);
         Console.WriteLine($"{indent}{marker}{DescribeBinder(binder, binderNodes, parentToChildren)}");
 
-        indent += isLast ? "    " : "│   ";
-
-        if (parentToChildren.TryGetValue(binder, out var children))
-        {
-            for (int i = 0; i < children.Count; i++)
-                PrintRecursive(children[i], parentToChildren, binderNodes, indent, i == children.Count - 1);
-        }
+        PrintChildren(binder, parentToChildren, binderNodes, indent + (isLast ? "    " : "│   "));
     }
 
     private static string DescribeBinder(
@@ -253,18 +230,5 @@ public static class BinderTreePrinter
             return string.Empty;
 
         return " [" + MaybeColorize("Syntax", AnsiColor.BrightGreen) + "=" + MaybeColorize(string.Join(", ", relevantNodes), AnsiColor.BrightBlack) + "]";
-    }
-
-    private static IEnumerable<KeyValuePair<SyntaxNode, Binder>> GetBinderCache(SemanticModel model)
-    {
-        var field = typeof(SemanticModel).GetField("_binderCache", BindingFlags.NonPublic | BindingFlags.Instance);
-        if (field?.GetValue(model) is IEnumerable<KeyValuePair<SyntaxNode, Binder>> cache)
-            return cache;
-
-        var property = typeof(SemanticModel).GetProperty("_binderCache", BindingFlags.NonPublic | BindingFlags.Instance);
-        if (property?.GetValue(model) is IEnumerable<KeyValuePair<SyntaxNode, Binder>> propertyCache)
-            return propertyCache;
-
-        return [];
     }
 }

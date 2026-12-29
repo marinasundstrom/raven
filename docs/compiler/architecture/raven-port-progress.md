@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port binder tree printing (2026-12-29)
+
+Both printers ask the semantic model to group syntax nodes by binder
+in one pass. This removes private-field reflection, redundant distinct
+filtering and repeated root formatting. The grouped result stays internal
+and the printer still includes parents with no directly cached node.
+Raven provides the static API and an extension that forwards to it.
+
+On .NET 11 the original and updated C# printers and a hybrid running the
+Raven printer and grouping method passed both new shared cases. Captured
+trees for the nested method fixture were byte-identical across the three
+runs with ANSI enabled and disabled. All 58 adjacent tests passed on
+all three paths. The updated C# and hybrid builds passed the same 7,709
+parity tests. The emitted probe passed IL verification.
+All 2,862 Raven inputs parsed and the printer and diagnostic binder partial
+passed direct document checks without referencing the C# compiler assembly.
+
 ## Reuse the interface list during default method checks (2026-12-29)
 
 During declaration completion, AllInterfaces recomputes the reachable

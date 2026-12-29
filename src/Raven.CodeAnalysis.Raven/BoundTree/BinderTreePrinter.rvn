@@ -1,0 +1,185 @@
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public extension BinderTreePrinterExtensions for SemanticModel {
+    func PrintBinderTree(colorize: bool = true) => BinderTreePrinter.PrintBinderTree(self, colorize)
+}
+
+public static class BinderTreePrinter {
+    static var Colorize: bool { get; set; } = true
+
+    private static func MaybeColorize(text: string, color: AnsiColor) -> string {
+        return if Colorize then "\u001b[${(int)color}m${text}\u001b[${(int)AnsiColor.Reset}m" else text
+    }
+
+    static func PrintBinderTree(model: SemanticModel, colorize: bool = true) {
+        Colorize = colorize
+        model.EnsureRootBinderCreated()
+        ForceCreateBinders(model)
+
+        let binderNodes = model.CollectBinderTreeNodes()
+        let allBinders = binderNodes.Keys.ToHashSet()
+
+        // Include parents without a directly associated syntax node.
+        for binder in binderNodes.Keys {
+            var current = binder.ParentBinder
+            while let parent: Binder = current {
+                if !allBinders.Add(parent) {
+                    break
+                }
+                current = parent.ParentBinder
+            }
+        }
+
+        let parentToChildren = BuildParentChildMap(allBinders)
+        let roots = allBinders
+            .Where(static func(binder) => binder.ParentBinder is null)
+            .Select(func(binder) => (binder, DescribeBinder(binder, binderNodes, parentToChildren)))
+            .OrderBy(static func(item) => item.Item2)
+
+        for root in roots {
+            Console.WriteLine(root.Item2)
+            PrintChildren(root.Item1, parentToChildren, binderNodes, "")
+        }
+    }
+
+    private static func ForceCreateBinders(model: SemanticModel) {
+        let root = model.SyntaxTree.GetRoot()
+        for node in root.DescendantNodesAndSelf() {
+            try {
+                _ = model.GetBinder(node)
+            } catch {
+                // Keep rendering the binders that can be recovered.
+            }
+        }
+    }
+
+    private static func BuildParentChildMap(allBinders: IEnumerable<Binder>) -> Dictionary<Binder, List<Binder>> {
+        let map = Dictionary<Binder, List<Binder>>()
+        for binder in allBinders {
+            let parent: Binder = binder.ParentBinder else {
+                continue
+            }
+            if map.TryGetValue(parent, out let children) {
+                children.Add(binder)
+            } else {
+                map.Add(parent, [binder])
+            }
+        }
+        return map
+    }
+
+    private static func PrintChildren(
+        binder: Binder,
+        parentToChildren: Dictionary<Binder, List<Binder>>,
+        binderNodes: Dictionary<Binder, List<SyntaxNode>>,
+        indent: string
+    ) {
+        if parentToChildren.TryGetValue(binder, out let children) {
+            for i in 0..children.Count {
+                let child = children[i]
+                let isLast = i == children.Count - 1
+                let marker = MaybeColorize(if isLast then "└── " else "├── ", AnsiColor.BrightBlack)
+                Console.WriteLine(indent + marker + DescribeBinder(child, binderNodes, parentToChildren))
+                PrintChildren(child, parentToChildren, binderNodes, indent + (if isLast then "    " else "│   "))
+            }
+        }
+    }
+
+    private static func DescribeSymbol(
+        binder: Binder,
+        nodesMap: Dictionary<Binder, List<SyntaxNode>>,
+        parentToChildren: Dictionary<Binder, List<Binder>>
+    ) -> string {
+        if nodesMap.TryGetValue(binder, out let nodes) && nodes.Count > 0 {
+            for node in nodes {
+                if let symbol: Symbol = binder.BindDeclaredSymbol(node) {
+                    return " (" + MaybeColorize(symbol.ToDisplayString(), AnsiColor.Cyan) + ")"
+                }
+            }
+        } else if parentToChildren.TryGetValue(binder, out let children) {
+            for child in children {
+                if nodesMap.TryGetValue(child, out let childNodes) {
+                    for node in childNodes {
+                        if let symbol: Symbol = binder.BindDeclaredSymbol(node) {
+                            return " (" + MaybeColorize(symbol.ToDisplayString(), AnsiColor.Cyan) + ")"
+                        }
+                    }
+                }
+            }
+        }
+        return string.Empty
+    }
+
+    private static func DescribeBinder(
+        binder: Binder,
+        binderNodes: Dictionary<Binder, List<SyntaxNode>>,
+        parentToChildren: Dictionary<Binder, List<Binder>>
+    ) -> string {
+        let kind = match binder {
+            GlobalBinder => "GlobalBinder"
+            NamespaceBinder => "NamespaceBinder"
+            ImportBinder => "ImportBinder"
+            TopLevelBinder => "TopLevelBinder"
+            TypeDeclarationBinder => "TypeDeclarationBinder"
+            MethodBinder => "MethodBinder"
+            TypeMemberBinder => "TypeMemberBinder"
+            MethodBodyBinder => "MethodBodyBinder"
+            BlockBinder => "BlockBinder"
+            LocalScopeBinder => "LocalScopeBinder"
+            FunctionBinder => "FunctionBinder"
+            _ => binder.GetType().Name
+        }
+        let coloredKind = MaybeColorize(kind, AnsiColor.Yellow)
+        let description = match binder {
+            GlobalBinder => coloredKind
+            NamespaceBinder ns => {
+                let name = if ns.NamespaceSymbol.IsGlobalNamespace then "<global>" else ns.NamespaceSymbol.ToDisplayString()
+                coloredKind + " (" + MaybeColorize(name, AnsiColor.Magenta) + ")"
+            }
+            ImportBinder => coloredKind
+            TopLevelBinder => coloredKind + " (" + MaybeColorize("synthesized Main", AnsiColor.BrightBlue) + ")"
+            TypeDeclarationBinder td => {
+                let owner = td.ContainingSymbol
+                coloredKind + " (" + MaybeColorize(owner?.ToDisplayString() ?? "?", AnsiColor.Cyan) +
+                    " : " + MaybeColorize(owner?.BaseType?.ToDisplayString() ?? "?", AnsiColor.Cyan) + ")"
+            }
+            MethodBinder method => coloredKind + " (" + MaybeColorize(method.GetMethodSymbol()?.ToDisplayString() ?? "?", AnsiColor.Cyan) + ")"
+            TypeMemberBinder or FunctionBinder => coloredKind + DescribeSymbol(binder, binderNodes, parentToChildren)
+            _ => coloredKind
+        }
+        return description + DescribeCachedSyntaxNodes(binder, binderNodes)
+    }
+
+    private static func DescribeCachedSyntaxNodes(binder: Binder, binderNodes: Dictionary<Binder, List<SyntaxNode>>) -> string {
+        if !binderNodes.TryGetValue(binder, out let nodes) {
+            return string.Empty
+        }
+
+        let relevantNodes = nodes
+            .Where(static func(node) => node is
+                CompilationUnitSyntax or GlobalStatementSyntax or BaseNamespaceDeclarationSyntax or
+                TypeDeclarationSyntax or MethodDeclarationSyntax or ConstructorDeclarationSyntax or
+                OperatorDeclarationSyntax or ConversionOperatorDeclarationSyntax or FunctionStatementSyntax or
+                AccessorDeclarationSyntax or PropertyDeclarationSyntax or EventDeclarationSyntax or
+                IndexerDeclarationSyntax or ExtensionDeclarationSyntax or BlockSyntax or
+                BlockStatementSyntax or ArrowExpressionClauseSyntax)
+            .GroupBy(static func(node) => node.Kind)
+            .Select(static func(group) => {
+                let count = group.Count()
+                return if count == 1 then group.Key.ToString() else "${group.Key} x${count}"
+            })
+            .OrderBy(static func(text) => text, StringComparer.Ordinal)
+            .ToArray()
+
+        if relevantNodes.Length == 0 {
+            return string.Empty
+        }
+        return " [" + MaybeColorize("Syntax", AnsiColor.BrightGreen) + "=" +
+            MaybeColorize(string.Join(", ", relevantNodes), AnsiColor.BrightBlack) + "]"
+    }
+}
