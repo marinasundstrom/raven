@@ -7,8 +7,24 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
-internal class SemanticModelMacroToolingServices(private val semanticModel: SemanticModel) : MacroTokenInfoServices, MacroProjectionServices {
+internal class SemanticModelMacroToolingServices(private val semanticModel: SemanticModel) :
+    MacroTokenInfoServices, MacroProjectionServices, MacroSignatureServices {
     val SyntaxTree: SyntaxTree => semanticModel.SyntaxTree
+
+    func TryGetLocalParameterBindings(invocation: SyntaxNode, name: string, nameSyntax: TypeSyntax, expectedKind: MacroKind,
+        out bindings: ImmutableArray<MacroParameterBinding>) -> bool {
+        if semanticModel.Compilation.TryResolveLocalMacroDeclarationSymbol(invocation, name, nameSyntax.GetMacroArity(),
+            out let candidate, out _) && candidate is MacroDeclarationSymbol definition && definition.MacroKind == expectedKind {
+            bindings = semanticModel.ConstructLocalMacroSymbol(nameSyntax, definition).ParameterBindings
+            return true
+        }
+        bindings = ImmutableArray<MacroParameterBinding>.Empty
+        return false
+    }
+
+    func TryResolveAttachedMacro(context: SyntaxNode, name: string, out macro: LoadedAttachedMacro,
+        out isAmbiguous: bool) -> bool =>
+        ((MacroResolutionServices)semanticModel.Compilation).TryResolveAttachedMacro(context, name, out macro, out isAmbiguous)
 
     func TryResolveFreestandingMacro(context: SyntaxNode, name: string, out macro: LoadedFreestandingMacro,
         out isAmbiguous: bool) -> bool =>

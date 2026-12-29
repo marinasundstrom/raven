@@ -17,6 +17,14 @@ public open partial class SemanticModel {
 
     private readonly field _macroEmbeddedLanguageProjectionCache = ConcurrentDictionary<SyntaxNode, MacroEmbeddedLanguageProjection>()
 
+    func GetMacroSignatureHelp(position: int) -> MacroSignatureHelp? {
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        if position < 0 || position > SyntaxTree.GetRoot().FullSpan.End {
+            throw ArgumentOutOfRangeException(nameof(position))
+        }
+        return MacroSignatureHelpService.GetSignatureHelp(SemanticModelMacroToolingServices(self), position)
+    }
+
     func GetMacroFragmentRegions(expression: FreestandingMacroExpressionSyntax,
         cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
         GetMacroFragmentRegionsCore(expression, cancellationToken)

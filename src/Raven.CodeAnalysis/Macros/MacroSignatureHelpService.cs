@@ -194,35 +194,31 @@ internal static partial class MacroSignatureHelpService
 
     private static ArgumentListSyntax? FindArgumentList(SyntaxNode root, int position)
     {
-        foreach (var candidatePosition in GetCandidatePositions(position, root.FullSpan.End))
-        {
-            SyntaxToken token = default;
-            try
-            {
-                token = root.FindToken(candidatePosition);
-            }
-            catch (ArgumentOutOfRangeException)
-            {
-                continue;
-            }
+        var clamped = Math.Clamp(position, 0, root.FullSpan.End);
+        // Immediately after the closing parenthesis the next token may own the caret.
+        return FindArgumentListAt(root, clamped)
+            ?? (clamped > 0 ? FindArgumentListAt(root, clamped - 1) : null);
+    }
 
-            var argumentList = token.Parent?.AncestorsAndSelf()
-                .OfType<ArgumentListSyntax>()
-                .FirstOrDefault(candidate =>
-                    candidatePosition >= candidate.OpenParenToken.Span.Start &&
-                    candidatePosition <= candidate.CloseParenToken.Span.End);
-            if (argumentList is not null)
-                return argumentList;
+    private static ArgumentListSyntax? FindArgumentListAt(SyntaxNode root, int position)
+    {
+        SyntaxToken token;
+        try
+        {
+            token = root.FindToken(position);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+
+        for (var node = token.Parent; node is not null; node = node.Parent)
+        {
+            if (node is ArgumentListSyntax list &&
+                position >= list.OpenParenToken.Span.Start && position <= list.CloseParenToken.Span.End)
+                return list;
         }
 
         return null;
-    }
-
-    private static IEnumerable<int> GetCandidatePositions(int position, int end)
-    {
-        var clamped = Math.Clamp(position, 0, end);
-        yield return clamped;
-        if (clamped > 0)
-            yield return clamped - 1;
     }
 }

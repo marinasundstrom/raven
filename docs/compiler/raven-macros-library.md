@@ -524,6 +524,12 @@ bindings take precedence over loaded definitions. The shared core filters and
 orders invocation parameters, retains token-body information, formats local types
 and loaded generic metadata, and selects named or positional active arguments.
 
+Both `Compilation.GetMacroSignatureHelp` and `SemanticModel.GetMacroSignatureHelp`
+accept positions through the end of the tree. Lookup checks the innermost
+argument list at the caret first, then the previous character if no list
+was found. An ordinary nested call keeps its own argument context. The
+outer macro signature is available again after the nested argument list.
+
 Missing loaded definitions are represented explicitly as nullable results in
 both sources. Carrier selection dispatches directly to signature construction,
 avoiding partially initialized routing state. These local cleanups preserve the

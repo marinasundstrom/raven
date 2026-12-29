@@ -1,7 +1,6 @@
 namespace Raven.CodeAnalysis.Macros
 
 import System.*
-import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.*
@@ -119,27 +118,28 @@ internal static class MacroSignatureHelpService {
     }
 
     private static func FindArgumentList(root: SyntaxNode, position: int) -> ArgumentListSyntax? {
-        for candidatePosition in GetCandidatePositions(position, root.FullSpan.End) {
-            var token = default(SyntaxToken)
-            try {
-                token = root.FindToken(candidatePosition)
-            } catch (ArgumentOutOfRangeException) {
-                continue
-            }
-            if let argumentList: ArgumentListSyntax = token.Parent?.AncestorsAndSelf()
-                .OfType<ArgumentListSyntax>()
-                .FirstOrDefault((candidate) => candidatePosition >= candidate.OpenParenToken.Span.Start && candidatePosition <= candidate.CloseParenToken.Span.End) {
-                return argumentList
-            }
-        }
-        return null
+        let clamped = Math.Clamp(position, 0, root.FullSpan.End)
+        // Immediately after the closing parenthesis the next token may own the caret.
+        return FindArgumentListAt(root, clamped) ??
+            (if clamped > 0 then FindArgumentListAt(root, clamped - 1) else null)
     }
 
-    private static func GetCandidatePositions(position: int, end: int) -> IEnumerable<int> {
-        let clamped = Math.Clamp(position, 0, end)
-        yield clamped
-        if clamped > 0 {
-            yield clamped - 1
+    private static func FindArgumentListAt(root: SyntaxNode, position: int) -> ArgumentListSyntax? {
+        var token = default(SyntaxToken)
+        try {
+            token = root.FindToken(position)
+        } catch (ArgumentOutOfRangeException) {
+            return null
         }
+
+        var current = token.Parent
+        while let node: SyntaxNode = current {
+            if node is ArgumentListSyntax list &&
+                position >= list.OpenParenToken.Span.Start && position <= list.CloseParenToken.Span.End {
+                return list
+            }
+            current = node.Parent
+        }
+        return null
     }
 }

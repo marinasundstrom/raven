@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Connect macro signature help (2026-12-29)
+
+Raven exposes macro signature help through Compilation and SemanticModel.
+The tooling adapter resolves attached macros and constructs local generic
+signatures before falling back to loaded definitions. Both implementations
+walk parents directly at the caret and, when needed, the previous character.
+This removes the candidate iterator and captured ancestor predicate.
+
+On .NET 11 the C# build and a hybrid with the Raven signature service,
+adapter and query methods passed matching sets of 82 focused tests and
+7,709 parity tests. The original C# host passed the focused set. All three
+passed the ten signature tests including five new caret boundary and nested
+call cases. The extracted Raven assembly passed IL verification. The four
+changed Raven files passed direct semantic checks in the 2,856-file project.
+The hybrid retains the C# host and underlying symbol services.
+
 ## Port semantic classification (2026-12-29)
 
 Raven now classifies tokens and trivia with or without a semantic model,

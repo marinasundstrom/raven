@@ -15,6 +15,11 @@ public open partial class Compilation {
         return GetSemanticModel(tree)
     }
 
+    func GetMacroSignatureHelp(syntaxTree: SyntaxTree, position: int) -> MacroSignatureHelp? {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        return GetSemanticModel(syntaxTree).GetMacroSignatureHelp(position)
+    }
+
     func GetMacroFragmentRegions(expression: FreestandingMacroExpressionSyntax,
         cancellationToken: CancellationToken = default) -> ImmutableArray<MacroFragmentRegion> =>
         GetMacroInvocationModel(expression, nameof(expression)).GetMacroFragmentRegions(expression, cancellationToken)
