@@ -14,20 +14,10 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfExpressionServices, WithExpressionServices, PipelineServices, LiteralBindingServices, NullCoalesceServices, TupleExpressionServices, UnaryExpressionServices, RangeExpressionServices, ConversionExpressionServices, TypeQueryServices, ContextualTypeServices, TypeExpressionServices, FreestandingMacroServices
 {
-    private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
     private MethodGroupBinding? _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
-    private bool _allowReturnsInExpression;
-    private bool _allowReturnsInBlockExpressionsOnly;
     private int _tempCounter;
     private int _semanticQueryScopeDepth;
-
-    public BlockBinder(Symbol containingSymbol, Binder parent) : base(containingSymbol, parent)
-    {
-        // A child only observes the innermost inherited frame, even when it masks an outer target.
-        if (parent is BlockBinder block && block._targetTypeStack.TryPeek(out var frame))
-            _targetTypeStack.Push(frame);
-    }
 
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
@@ -204,73 +194,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
         _diagnostics.ReportInvalidInvocation(syntax.GetLocation());
         return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
-    }
-
-    public BoundExpression BindExpression(ExpressionSyntax syntax, bool allowReturn, bool allowReturnInBlockExpressionsOnly = false)
-    {
-        var previousAllowReturn = _allowReturnsInExpression;
-        var previousAllowReturnInBlocksOnly = _allowReturnsInBlockExpressionsOnly;
-        _allowReturnsInExpression = allowReturn;
-        _allowReturnsInBlockExpressionsOnly = allowReturnInBlockExpressionsOnly;
-        try
-        {
-            return BindExpression(syntax);
-        }
-        finally
-        {
-            _allowReturnsInExpression = previousAllowReturn;
-            _allowReturnsInBlockExpressionsOnly = previousAllowReturnInBlocksOnly;
-        }
-    }
-
-    public TargetTypeScope PushTargetType(TypeSymbol? targetType)
-        => PushTargetTypeCore(new TargetTypeFrame(targetType, Root: null, AppliesToDescendants: true));
-
-    internal TargetTypeScope PushTargetType(TypeSymbol? targetType, ExpressionSyntax root)
-        => PushTargetTypeCore(new TargetTypeFrame(targetType, root, AppliesToDescendants: false));
-
-    private TargetTypeScope PushTargetTypeCore(TargetTypeFrame frame)
-    {
-        Monitor.Enter(_executionGate);
-        var depthBeforePush = _targetTypeStack.Count;
-        _targetTypeStack.Push(frame);
-        return new TargetTypeScope(this, depthBeforePush);
-    }
-
-    protected override BoundExpression BindExpressionWithTargetType(
-        ExpressionSyntax syntax,
-        TypeSymbol? targetType,
-        bool allowReturn = true,
-        bool allowReturnInBlockExpressionsOnly = false)
-    {
-        if (targetType is null)
-            return BindExpression(syntax, allowReturn, allowReturnInBlockExpressionsOnly);
-
-        using var _ = PushTargetType(targetType, syntax);
-        return BindExpression(syntax, allowReturn, allowReturnInBlockExpressionsOnly);
-    }
-
-    internal BoundExpression BindExpressionWithTargetTypeForSemanticQuery(
-        ExpressionSyntax syntax,
-        TypeSymbol targetType,
-        bool applyAssignmentConversion = true)
-    {
-        var expression = BindExpressionWithTargetType(syntax, targetType);
-        if (expression is BoundMethodGroupExpression methodGroup)
-            return ConvertMethodGroupToDelegate(methodGroup, targetType, syntax);
-
-        return applyAssignmentConversion && IsAssignable(targetType, expression, out var conversion)
-            ? ApplyConversion(expression, targetType, conversion, syntax)
-            : expression;
-    }
-
-    private BoundExpression BindExpressionWithoutTargetType(
-        ExpressionSyntax syntax,
-        bool allowReturn = true,
-        bool allowReturnInBlockExpressionsOnly = false)
-    {
-        using var _ = PushTargetType(null);
-        return BindExpression(syntax, allowReturn, allowReturnInBlockExpressionsOnly);
     }
 
     protected virtual void OnFreestandingMacroExpressionBinding(FreestandingMacroExpressionSyntax syntax)
@@ -723,13 +646,7 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     protected override TypeSymbol? GetTargetType(SyntaxNode node) => ContextualTypeBinding.Expected(this, node);
 
-    protected override TypeSymbol? GetScopedTargetType(SyntaxNode node) =>
-        _targetTypeStack.TryPeek(out var frame) ? frame.ForNode(node) : null;
-
     Binder ContextualTypeServices.Scope => this;
-
-    TargetTypeFrame? ContextualTypeServices.CurrentTarget =>
-        _targetTypeStack.TryPeek(out var frame) ? frame : null;
 
     TypeSymbol? ContextualTypeServices.ReturnTarget => GetContainingReturnTargetType();
 
@@ -1292,31 +1209,6 @@ partial class BlockBinder : BlockDeclarationBinder, UnionInvocationServices, IfE
 
     private static bool IsExtensionReceiver(BoundExpression? receiver) =>
         OverloadArgumentMapper.IsExtensionReceiver(receiver);
-
-    public readonly struct TargetTypeScope : IDisposable
-    {
-        private readonly BlockBinder _binder;
-        private readonly int _depthBeforePush;
-
-        public TargetTypeScope(BlockBinder binder, int depthBeforePush)
-        {
-            _binder = binder;
-            _depthBeforePush = depthBeforePush;
-        }
-
-        public void Dispose()
-        {
-            try
-            {
-                if (_binder._targetTypeStack.Count > _depthBeforePush)
-                    _binder._targetTypeStack.Pop();
-            }
-            finally
-            {
-                Monitor.Exit(_binder._executionGate);
-            }
-        }
-    }
 
     private readonly struct ExecutionScope : IDisposable
     {

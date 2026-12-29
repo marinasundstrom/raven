@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a race where concurrent expression binding on the same block
+  could use another caller's return permissions.
+
 - 2026-12-29: Enum member attributes bind to their field declarations. Native emission preserves them on literal field definitions and imports System.Enum receivers across assemblies.
 
 - Fixed `GetTypeInfo` returning the caller's target as the natural type

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Raven.CodeAnalysis.Symbols;
@@ -11,6 +12,88 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 
 public sealed class TargetTypeScopeTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ReturnContext_HoldsGateThroughVirtualDispatchAndUnwindsOnCancellation(bool allowReturn, bool blocksOnly)
+    {
+        var (binder, syntax) = CreateProbe();
+        Assert.Throws<OperationCanceledException>(() =>
+            binder.BindExpression(syntax, allowReturn, blocksOnly));
+
+        Assert.False(binder.GateHeld);
+        Assert.True(binder.HeldDuringDispatch);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void TargetContext_RestoresOuterFrameAfterCancelledBinding()
+    {
+        var (binder, syntax) = CreateProbe();
+        var outer = binder.Compilation.GetSpecialType(SpecialType.System_Int32);
+        var inner = binder.Compilation.GetSpecialType(SpecialType.System_Int64);
+        using (binder.PushTargetType(outer))
+        {
+            Assert.Throws<OperationCanceledException>(() =>
+                binder.BindExpressionWithTargetTypeForSemanticQuery(syntax, inner));
+            Assert.True(binder.GateHeld);
+            Assert.Same(inner, binder.TargetDuringDispatch);
+            Assert.Same(outer, binder.Target(syntax));
+        }
+
+        Assert.False(binder.GateHeld);
+        Assert.Null(binder.Target(syntax));
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void ChildBinder_InheritsOnlyTheVisibleFrameIncludingNullMasks()
+    {
+        var (binder, syntax) = CreateProbe();
+        var target = binder.Compilation.GetSpecialType(SpecialType.System_Int32);
+        ScopeProbe masked;
+        ScopeProbe rooted;
+        using (binder.PushTargetType(target))
+        {
+            using (binder.PushTargetType(null))
+                masked = new ScopeProbe(binder);
+            using (binder.PushTargetType(target, syntax))
+                rooted = new ScopeProbe(binder);
+            Assert.Null(masked.Expected(syntax));
+            Assert.Null(rooted.Expected(syntax.Left));
+            Assert.Same(target, binder.Expected(syntax.Left));
+        }
+
+        Assert.Same(target, rooted.Target(syntax));
+        Assert.Null(rooted.Target(syntax.Left));
+        Assert.Null(binder.Target(syntax));
+    }
+
+    private static (ScopeProbe Binder, InfixOperatorExpressionSyntax Syntax) CreateProbe()
+    {
+        var tree = SyntaxTree.ParseText("func Main() { let value = 1 + 2 }");
+        var compilation = Compilation.Create("binding-scope", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
+        return (new ScopeProbe(compilation.GetSemanticModel(tree).GetBinder(syntax)), syntax);
+    }
+
+    private sealed class ScopeProbe(Binder parent) : BlockBinder(parent.ContainingSymbol!, parent)
+    {
+        public bool GateHeld => Monitor.IsEntered(_executionGate);
+        public bool HeldDuringDispatch { get; private set; }
+        public TypeSymbol? TargetDuringDispatch { get; private set; }
+
+        public TypeSymbol? Target(SyntaxNode syntax) => GetScopedTargetType(syntax);
+
+        public TypeSymbol? Expected(SyntaxNode syntax) => GetTargetType(syntax);
+
+        public override BoundExpression BindExpression(ExpressionSyntax expression)
+        {
+            HeldDuringDispatch = GateHeld;
+            TargetDuringDispatch = Target(expression);
+            throw new OperationCanceledException();
+        }
+    }
+
     [Theory, Trait("Target", "DotNet")]
     [InlineData(true)]
     [InlineData(false)]

@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port block expression scopes (2026-12-29)
+
+Both binders keep the visible target frame on the binder and save its
+predecessor in the disposable scope. This removes the per-binder stack
+and its backing array. A child copies the visible frame, including a null
+mask or a restriction to a particular syntax node.
+
+Two new cases reproduced a race in the C# seed. The overload that sets
+return permissions changed them before taking the execution lock. Both
+implementations now hold the lock while setting, using and restoring
+the permissions. Binding under an explicit target reuses the lock held
+by the target scope. Two further cases check cancellation inside a
+nested target and the frame inherited by a child.
+
+The .NET hybrid redirects expression dispatch and eleven scope methods
+to Raven with an explicit binder receiver. The host still supplies the
+constructor, contextual interface members, disposable wrappers and
+specialized binders. Both the initial and rebuilt Raven slices passed
+IL verification. All three hosts passed 515 focused cases and 7,709
+parity cases with matching test names. A neoCLR program passed enum
+shorthand and array literals as arguments to a function returning a
+match expression. The interpreter and JIT printed 8 and 6 for each build.
+
 ## Port block expression dispatch (2026-12-29)
 
 The first `BlockBinder` partial in Raven implements the expression entry

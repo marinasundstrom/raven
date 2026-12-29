@@ -15,6 +15,13 @@ A failed lookup stops resolution of that path. The binder preserves
 the target's pointer, array and void-to-unit mappings. Fully supplied
 constructor arguments reuse the type arguments bound during callee lookup.
 
+**Expression binding scopes.** A block binder takes its execution lock
+before changing either return permission. It holds the lock through
+virtual dispatch and restores both permissions before releasing it,
+including on cancellation. A nested target scope saves the previous
+frame and restores it on disposal. An explicit null target hides any
+outer target until that scope ends.
+
 **Contextual type lookup.** A nested block inherits the active target
 frame. A frame restricted to one syntax node masks outer frames for other
 nodes. Interpreting a constructor argument uses the ordinary argument
