@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class CompletionMembers {
+    static func GetDefaultCursorOffset(symbol: Symbol, insertionText: string) -> int? {
+        return if symbol is MethodSymbol && insertionText.EndsWith("()", StringComparison.Ordinal) {
+            insertionText.Length - 1
+        } else {
+            null
+        }
+    }
+
+    static func IsSuppressedCompletionMethod(method: MethodSymbol) -> bool {
+        let kind = method.MethodKind
+        if kind is MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet or
+            MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise || method.IsConstructor {
+            return true
+        }
+
+        let name = method.Name
+        return name is "Finalize" or ".ctor" or ".cctor" ||
+            name.StartsWith("get_", StringComparison.Ordinal) ||
+            name.StartsWith("set_", StringComparison.Ordinal) ||
+            name.StartsWith("add_", StringComparison.Ordinal) ||
+            name.StartsWith("remove_", StringComparison.Ordinal) ||
+            name.StartsWith("op_", StringComparison.Ordinal)
+    }
+
+    static func IsImportDirectiveTypeMemberCompletion(member: Symbol) -> bool =>
+        member is NamespaceOrTypeSymbol or FieldSymbol { IsConst: true }
+
+    static func ShouldIncludeExtensionMethod(method: MethodSymbol, prefix: string) -> bool {
+        let parameters = method.Parameters
+        if parameters.IsDefaultOrEmpty {
+            return false
+        }
+
+        // Broad receivers contribute only when the caller supplied a prefix.
+        if !string.IsNullOrEmpty(prefix) {
+            return true
+        }
+
+        let receiver: TypeSymbol = parameters[0].Type else {
+            return false
+        }
+        return receiver is not TypeParameterSymbol && receiver.SpecialType != SpecialType.System_Object
+    }
+
+    static func TryGetTypeAccessSymbol(symbol: Symbol?, type: TypeSymbol?) -> TypeSymbol? {
+        let receiver: TypeSymbol = symbol else {
+            return null
+        }
+        if receiver is NamedTypeSymbol or TypeParameterSymbol &&
+            type is not null && SymbolEqualityComparer.Default.Equals(receiver, type) {
+            return receiver
+        }
+        return null
+    }
+
+    static func GetInstanceMembersIncludingBase(type: TypeSymbol, forPattern: bool = false) -> IEnumerable<Symbol> {
+        let yielded = HashSet<Symbol>(SymbolEqualityComparer.Default)
+        for owner in GetOwners(type) {
+            for member in owner.GetMembers() {
+                if member.IsStatic {
+                    continue
+                }
+
+                let include = if forPattern then IsReadablePatternMember(member) else IsInstanceCompletionMember(member)
+                if include && yielded.Add(member) {
+                    yield member
+                }
+            }
+        }
+    }
+
+    private static func GetOwners(type: TypeSymbol) -> IEnumerable<TypeSymbol> {
+        var current: TypeSymbol? = type
+        while let owner: TypeSymbol = current {
+            yield owner
+            current = owner.BaseType
+        }
+
+        if let named: NamedTypeSymbol = type {
+            for contract in named.AllInterfaces {
+                current = contract
+                while let owner: TypeSymbol = current {
+                    yield owner
+                    current = owner.BaseType
+                }
+            }
+        }
+    }
+
+    private static func IsReadablePatternMember(member: Symbol) -> bool =>
+        member is FieldSymbol or PropertySymbol { GetMethod: not null, Parameters.Length: 0 }
+
+    private static func IsInstanceCompletionMember(member: Symbol) -> bool =>
+        member.CanBeReferencedByName && member is MethodSymbol { AssociatedSymbol: null }
+            or FieldSymbol { AssociatedSymbol: null } or PropertySymbol or EventSymbol
+
+    static func IsTypeCompletionMember(member: Symbol) -> bool =>
+        member.CanBeReferencedByName && (member is NamedTypeSymbol ||
+            member.IsStatic && member is MethodSymbol { AssociatedSymbol: null }
+                or FieldSymbol { AssociatedSymbol: null } or PropertySymbol or EventSymbol)
+
+    static func UnwrapAliases(type: TypeSymbol) -> TypeSymbol {
+        var current = type
+        while current.IsAlias && current.UnderlyingSymbol is TypeSymbol alias && !object.ReferenceEquals(current, alias) {
+            current = alias
+        }
+        return current
+    }
+}

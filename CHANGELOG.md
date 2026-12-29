@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Member completion now uses the semantic model's constructor and lambda
+  types. Conditional access completion checks the available type arguments
+  before selecting an `Optional` or `Result` payload.
+
 - Async completion now uses the same keyword fallback as synchronous
   completion when the semantic model is unavailable. Fallback respects the
   caret and avoids replacing previous identifiers or editing comments and

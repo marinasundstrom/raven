@@ -4,7 +4,9 @@ using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
+using static Raven.CodeAnalysis.CompletionMembers;
 using static Raven.CodeAnalysis.CompletionText;
+using static Raven.CodeAnalysis.SymbolTypeFacts;
 
 namespace Raven.CodeAnalysis;
 
@@ -704,234 +706,6 @@ public static class CompletionProvider
 
         (string displayText, string insertionText, string dedupKey) CreateCompletionParts(Symbol symbol)
             => CompletionText.CreateParts(symbol, model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
-
-        static int? GetDefaultCursorOffset(Symbol symbol, string insertionText)
-        {
-            return symbol switch
-            {
-                MethodSymbol when insertionText.EndsWith("()", StringComparison.Ordinal) => insertionText.Length - 1,
-                _ => (int?)null
-            };
-        }
-
-        static bool IsSuppressedCompletionMethod(MethodSymbol method)
-        {
-            if (method.MethodKind == MethodKind.Constructor || method.IsConstructor)
-                return true;
-
-            if (method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise)
-                return true;
-
-            return method.Name.StartsWith("get_", StringComparison.Ordinal) ||
-                   method.Name.StartsWith("set_", StringComparison.Ordinal) ||
-                   method.Name.StartsWith("add_", StringComparison.Ordinal) ||
-                   method.Name.StartsWith("remove_", StringComparison.Ordinal) ||
-                   method.Name.StartsWith("op_", StringComparison.Ordinal) ||
-                   string.Equals(method.Name, "Finalize", StringComparison.Ordinal) ||
-                   string.Equals(method.Name, ".ctor", StringComparison.Ordinal) ||
-                   string.Equals(method.Name, ".cctor", StringComparison.Ordinal);
-        }
-
-        static bool IsWeakExtensionReceiverType(TypeSymbol receiverType)
-        {
-            if (receiverType is null)
-                return true;
-
-            if (receiverType is TypeParameterSymbol)
-                return true;
-
-            if (receiverType.SpecialType == SpecialType.System_Object)
-                return true;
-
-            return false;
-        }
-
-        static bool IsImportDirectiveTypeMemberCompletion(Symbol member)
-            => member is NamespaceOrTypeSymbol or FieldSymbol { IsConst: true };
-
-        static bool ShouldIncludeExtensionMethod(MethodSymbol method, string prefix)
-        {
-            if (method.Parameters.IsDefaultOrEmpty || method.Parameters.Length == 0)
-                return false;
-
-            // C#-like behavior: keep broad "this T"/"this object" extensions out
-            // of empty-prefix completion lists; still allow them when user typed a prefix.
-            if (!string.IsNullOrEmpty(prefix))
-                return true;
-
-            var receiverType = method.Parameters[0].Type;
-            return !IsWeakExtensionReceiverType(receiverType);
-        }
-
-        static bool IsTypeAccessSymbol(Symbol? symbol, TypeSymbol? type)
-        {
-            return symbol switch
-            {
-                NamedTypeSymbol or TypeParameterSymbol => type is not null && SymbolEqualityComparer.Default.Equals(symbol, type),
-                _ => false
-            };
-        }
-
-        static TypeSymbol? TryGetTypeAccessSymbol(Symbol? symbol, TypeSymbol? type)
-        {
-            if (IsTypeAccessSymbol(symbol, type) && symbol is TypeSymbol symbolType)
-                return symbolType;
-
-            return null;
-        }
-
-        static IEnumerable<Symbol> GetTypeMembersIncludingBase(TypeSymbol type, bool includeStatic)
-        {
-            var yielded = new HashSet<Symbol>(SymbolEqualityComparer.Default);
-            foreach (var member in type.GetMembersRecursive(
-                TypeSymbolLookupExtensions.MemberLookupFlags.Default,
-                member => member.IsStatic == includeStatic))
-            {
-                if (yielded.Add(member))
-                    yield return member;
-            }
-
-            if (type is not NamedTypeSymbol namedType)
-                yield break;
-
-            foreach (var interfaceType in namedType.AllInterfaces)
-            {
-                foreach (var member in interfaceType.GetMembersRecursive(
-                    TypeSymbolLookupExtensions.MemberLookupFlags.Default,
-                    member => member.IsStatic == includeStatic))
-                {
-                    if (yielded.Add(member))
-                        yield return member;
-                }
-            }
-        }
-
-        static IEnumerable<Symbol> GetInstanceMembersIncludingBase(TypeSymbol type)
-        {
-            return GetTypeMembersIncludingBase(type, includeStatic: false)
-                .Where(IsInstanceCompletionMember);
-        }
-
-        static bool IsInstanceCompletionMember(Symbol member)
-        {
-            if (!member.CanBeReferencedByName || member is NamespaceOrTypeSymbol)
-                return false;
-
-            return member switch
-            {
-                MethodSymbol method => method.AssociatedSymbol is null,
-                FieldSymbol field => field.AssociatedSymbol is null,
-                PropertySymbol or EventSymbol => true,
-                _ => false
-            };
-        }
-
-        static bool IsTypeCompletionMember(Symbol member)
-        {
-            if (!member.CanBeReferencedByName)
-                return false;
-
-            return member switch
-            {
-                NamedTypeSymbol => true,
-                MethodSymbol method => method.IsStatic && method.AssociatedSymbol is null,
-                FieldSymbol field => field.IsStatic && field.AssociatedSymbol is null,
-                PropertySymbol property => property.IsStatic,
-                EventSymbol @event => @event.IsStatic,
-                _ => false
-            };
-        }
-
-        static TypeSymbol UnwrapAliases(TypeSymbol type)
-        {
-            while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
-                type = alias;
-
-            return type;
-        }
-
-        static bool TryGetOptionPayloadType(TypeSymbol? type, out TypeSymbol payload)
-        {
-            payload = null!;
-            if (type is null)
-                return false;
-
-            type = type.UnwrapLiteralType() ?? type;
-            if (type is NamedTypeSymbol named &&
-                named.Arity == 1 &&
-                string.Equals(named.Name, OptionalFacts.TypeName, StringComparison.Ordinal))
-            {
-                payload = named.TypeArguments[0];
-                return true;
-            }
-
-            return false;
-        }
-
-        static bool TryGetResultPayloadType(TypeSymbol? type, out TypeSymbol payload)
-        {
-            payload = null!;
-            if (type is null)
-                return false;
-
-            type = type.UnwrapLiteralType() ?? type;
-            if (type is NamedTypeSymbol named &&
-                named.Arity == 2 &&
-                string.Equals(named.Name, "Result", StringComparison.Ordinal))
-            {
-                payload = named.TypeArguments[0];
-                return true;
-            }
-
-            return false;
-        }
-
-        static TypeSymbol? GetCarrierConditionalAccessLookupType(TypeSymbol? type)
-        {
-            if (type is null)
-                return null;
-
-            type = type.UnwrapLiteralType() ?? type;
-            if (TryGetOptionPayloadType(type, out var optionPayload))
-                return optionPayload.GetNonNullableType();
-
-            if (TryGetResultPayloadType(type, out var resultPayload))
-                return resultPayload.GetNonNullableType();
-
-            return type.GetNonNullableType();
-        }
-
-        static TypeSymbol? GetTypeFromSymbol(Symbol? symbol)
-        {
-            while (symbol is not null)
-            {
-                switch (symbol)
-                {
-                    case TypeSymbol type:
-                        return type;
-                    case LocalSymbol local:
-                        return local.Type;
-                    case FieldSymbol field:
-                        return field.Type;
-                    case PropertySymbol property:
-                        return property.Type;
-                    case EventSymbol @event:
-                        return @event.Type;
-                    case ParameterSymbol parameter:
-                        return parameter.Type;
-                    case MethodSymbol method:
-                        return method.ReturnType;
-                }
-
-                var underlying = symbol.UnderlyingSymbol;
-                if (ReferenceEquals(underlying, symbol))
-                    break;
-
-                symbol = underlying;
-            }
-
-            return null;
-        }
 
         static SyntaxToken? GetImportCompletionNameToken(NameSyntax name)
             => name switch
@@ -2071,17 +1845,8 @@ public static class CompletionProvider
         }
 
         IEnumerable<Symbol> GetReadablePropertyPatternMembers(TypeSymbol type)
-        {
-            type = UnwrapAliases(type).GetNonNullableType();
-            return GetTypeMembersIncludingBase(type, includeStatic: false)
-                .Where(member => member switch
-                {
-                    PropertySymbol property => property.GetMethod is not null && property.Parameters.Length == 0,
-                    FieldSymbol => true,
-                    _ => false
-                })
+            => GetInstanceMembersIncludingBase(UnwrapAliases(type).GetNonNullableType(), forPattern: true)
                 .Where(IsAccessible);
-        }
 
         if (TryAddPropertyPatternMemberCompletions())
             return completions;
@@ -2516,7 +2281,7 @@ public static class CompletionProvider
                 }
                 else if (conditionalAccess.Expression is SelfExpressionSyntax && GetSelfType() is { } currentSelfType)
                 {
-                    var completionType = GetCarrierConditionalAccessLookupType(currentSelfType) ?? currentSelfType.GetNonNullableType();
+                    var completionType = ConditionalAccessBinding.LookupType(currentSelfType) ?? currentSelfType.GetNonNullableType();
                     members = GetInstanceMembersIncludingBase(completionType)
                         .Where(member => IsAccessibleOnSelf(member, completionType));
                     instanceTypeForExtensions = completionType switch
@@ -2533,7 +2298,7 @@ public static class CompletionProvider
                 }
                 else if (type is TypeSymbol instanceType)
                 {
-                    var completionType = GetCarrierConditionalAccessLookupType(instanceType) ?? instanceType.GetNonNullableType();
+                    var completionType = ConditionalAccessBinding.LookupType(instanceType) ?? instanceType.GetNonNullableType();
                     members = GetInstanceMembersIncludingBase(completionType).Where(IsAccessible);
                     instanceTypeForExtensions = completionType switch
                     {

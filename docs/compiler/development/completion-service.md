@@ -33,6 +33,20 @@ names, including a declaration literally named `__import_wildcard`.
 Unqualified expression prefixes also include visible namespaces, so `Syste` can
 complete to `System` before choosing a namespace member.
 
+## Receiver and member lookup
+
+Completion uses the semantic model's symbol type rules. Constructors
+contribute their containing type and lambdas contribute their delegate
+type when available. Conditional access uses the binder's lookup type.
+For `Optional<T>` and `Result<T, E>` that is the non-nullable payload
+type. An incomplete type argument list does not supply a payload.
+
+Instance lookup visits the receiver and its base classes before interfaces.
+It keeps the first occurrence of each symbol across these paths. Property
+patterns consider fields and readable properties without parameters.
+Extension methods on `object` or a bare type parameter require a typed
+prefix before they appear.
+
 ## Caret and fallback behavior
 
 The synchronous and asynchronous APIs use the same keyword fallback when

@@ -209,7 +209,7 @@ internal static class ImportCompletion
             ? GetNamespaceCompletionMembers(compilation, importNamespace)
             : nsOrType.GetMembers()
                 .Where(IsAccessibleForImportCompletion)
-                .Where(IsImportDirectiveTypeMemberCompletion);
+                .Where(CompletionMembers.IsImportDirectiveTypeMemberCompletion);
 
         foreach (var member in members)
         {
@@ -247,7 +247,4 @@ internal static class ImportCompletion
             or Accessibility.Public
             or Accessibility.Internal
             or Accessibility.ProtectedOrInternal;
-
-    private static bool IsImportDirectiveTypeMemberCompletion(Symbol member)
-        => member is NamespaceOrTypeSymbol or FieldSymbol { IsConst: true };
 }

@@ -20,6 +20,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port completion member selection (2026-12-29)
+
+CompletionMembers walks base classes and interfaces lazily with one set for
+distinct symbols across all paths. Method filtering reads the name and
+parameter list once. Tests check ordering, repeatable enumeration, deferred
+interface lookup and property pattern filtering. No throughput or allocation
+measurement was made.
+
+SymbolTypeFacts now holds the semantic model's constructor and lambda
+rules for reuse by completion. The provider also uses the conditional
+access binder's payload lookup, which checks the argument count before
+indexing. Both import paths use the same filter for type members.
+
+On .NET 11, 127 shared cases matched by name including 20 new cases.
+All 356 prior C# completion cases were retained. The final C# run passed
+376 completion tests and 28 related lookup, binding and symbol tests.
+The Raven host compiled the 33-input component against the hybrid snapshot
+and IL verification passed. That component exercises SymbolTypeFacts
+directly. The SemanticModel forwarding method still needs a whole-library
+build and the remaining ordinary provider still needs porting. Native
+neoCLR was not exercised.
+
 ## Port completion caret and keyword fallback (2026-12-29)
 
 CompletionSite captures the caret and semantic lookup token separately.

@@ -173,7 +173,7 @@ internal static class ImportCompletion {
         } else {
             nsOrType.GetMembers()
                 .Where(IsAccessibleForImportCompletion)
-                .Where(IsImportDirectiveTypeMemberCompletion)
+                .Where(CompletionMembers.IsImportDirectiveTypeMemberCompletion)
         }
 
         for member in members {
@@ -203,7 +203,4 @@ internal static class ImportCompletion {
 
     private static func IsAccessibleForImportCompletion(symbol: Symbol) -> bool =>
         symbol.DeclaredAccessibility is Accessibility.NotApplicable or Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal
-
-    private static func IsImportDirectiveTypeMemberCompletion(member: Symbol) -> bool =>
-        member is NamespaceOrTypeSymbol or FieldSymbol { IsConst: true }
 }
