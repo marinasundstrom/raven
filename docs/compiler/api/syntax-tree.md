@@ -30,6 +30,12 @@ return that snapshot.
 
 ## Spans and boundary trivia
 
+The parser recognizes CR, LF and CRLF as line boundaries between
+declarations. Normalizing the trivia kind to `EndOfLineTrivia` preserves
+the original text. Consecutive separators retain their individual text
+even when the lexer classifies both as line feeds, as with LF followed
+by U+2029.
+
 `FullSpan` covers a node including its exterior trivia. `Span` excludes that
 exterior trivia and remains within `FullSpan`, including for incomplete syntax.
 Missing tokens still establish the node's boundaries: whitespace on a later token

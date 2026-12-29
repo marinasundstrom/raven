@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed false RAV1023 diagnostics between declarations separated by
+  carriage returns. Parsing adjacent line separators now preserves the
+  original text even when the lexer gives them the same token kind.
+
 - Suppressing a warning now adds its ID to an existing preceding
   `#pragma warning disable-next-line` or equivalent line comment.
   Earlier warning IDs continue to apply to the same code.

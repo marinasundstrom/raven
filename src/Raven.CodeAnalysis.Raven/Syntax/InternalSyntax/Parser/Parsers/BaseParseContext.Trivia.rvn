@@ -83,45 +83,33 @@ internal open partial class BaseParseContext {
                 }
                 _ => { }
             }
-            if TreatNewlineSequencesAsTrivia {
-                if token.Kind == SyntaxKind.LineFeedToken {
-                    while true {
-                        _lexer.ReadToken()
-                        trivia.Add(SyntaxTrivia(LineFeedTriviaKind, token.Text))
-                        let peeked = _lexer.PeekToken()
-                        if peeked.Kind != SyntaxKind.LineFeedToken { break }
-                    }
-                    if isTrailingTrivia { break }
-                    continue
-                } else if token.Kind == SyntaxKind.CarriageReturnToken {
-                    while true {
-                        _lexer.ReadToken()
-                        let next = _lexer.PeekToken()
-                        if next.Kind == SyntaxKind.LineFeedToken {
-                            _lexer.ReadToken()
-                            trivia.Add(SyntaxTrivia(LineFeedTriviaKind, token.Text + next.Text))
-                        } else {
-                            trivia.Add(SyntaxTrivia(SyntaxKind.CarriageReturnLineFeedTrivia, token.Text))
-                        }
-                        let peeked = _lexer.PeekToken()
-                        if peeked.Kind != SyntaxKind.CarriageReturnToken { break }
-                    }
-                    if isTrailingTrivia { break }
-                    continue
-                } else if token.Kind == SyntaxKind.CarriageReturnLineFeedToken {
-                    while true {
-                        _lexer.ReadToken()
-                        trivia.Add(SyntaxTrivia(CarriageReturnLineFeedTriviaKind, token.Text))
-                        let peeked = _lexer.PeekToken()
-                        if peeked.Kind != SyntaxKind.CarriageReturnLineFeedToken { break }
-                    }
-                    if isTrailingTrivia { break }
-                    continue
-                } else if token.Kind == SyntaxKind.EndOfFileToken {
-                    break
-                }
+            if !TreatNewlineSequencesAsTrivia || !IsNewLine(token) {
+                break
             }
-            break
+
+            // Keep the original text even when different separators share a token kind.
+            var current = token
+            while current.Kind == token.Kind {
+                _lexer.ReadToken()
+                var next = _lexer.PeekToken()
+                if current.Kind == SyntaxKind.CarriageReturnToken && next.Kind == SyntaxKind.LineFeedToken && next.Text == "\n" {
+                    _lexer.ReadToken()
+                    trivia.Add(SyntaxTrivia(CarriageReturnLineFeedTriviaKind, "\r\n"))
+                    next = _lexer.PeekToken()
+                } else {
+                    let kind = match current.Kind {
+                        SyntaxKind.CarriageReturnToken => CarriageReturnTriviaKind
+                        SyntaxKind.CarriageReturnLineFeedToken => CarriageReturnLineFeedTriviaKind
+                        _ => LineFeedTriviaKind
+                    }
+                    trivia.Add(SyntaxTrivia(kind, current.Text))
+                }
+                current = next
+            }
+
+            if isTrailingTrivia {
+                break
+            }
         }
         return SyntaxTriviaList(trivia.ToArray())
     }

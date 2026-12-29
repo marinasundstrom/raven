@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preserve declaration boundaries and newline text (2026-12-29)
+
+Recompiling generated interface stubs exposed RAV1023 on CR-only input
+in both compilers. Both trivia readers now respect normalization for a
+lone CR and for separately lexed CRLF. Each token contributes its own
+text, including adjacent LF and Unicode separators. Five of ten focused
+cases failed before the change.
+
+On .NET 11 the 98 lexer and ten trivia cases matched. All 231 adjacent
+C# cases passed, including the 177-case lexer and parser baseline. For
+Raven, the compiler built both BaseParseContext files and the test host
+replaced ReadTrivia in the prior workspace snapshot with the compiled
+method. The three known IL verification findings were unchanged.
+This checks shared parsing on .NET, without a new whole-library build.
+
 ## Port warning suppression actions (2026-12-29)
 
 Six shared cases failed against the original provider. Stacking a new
