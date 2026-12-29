@@ -87,6 +87,10 @@ receiver count as uses of its declaring namespace. For example, on .NET
 `items.Count()` can depend on `import System.Linq.*` while the fully
 qualified call `System.Linq.Enumerable.Count(items)` does not. Imports
 of namespaces declared in other source files are also checked.
+The single and bulk fixes preserve unrelated text on the same line.
+Bulk removal uses the supplied diagnostics for the current document,
+including imports in nested namespaces. It deduplicates spans and applies
+one edit without rerunning the analyzer.
 
 Unused local and parameter checks (`RAV9027` and `RAV9030`) count the
 receiver and index in `items[index] = value` as reads. A compound assignment

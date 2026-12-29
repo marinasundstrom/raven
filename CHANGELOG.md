@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Removing imports preserves trailing comments, other imports on the
+  same line, and enclosing namespace braces. Bulk removal now includes
+  imports in nested namespaces.
+
 - Fixed a .NET compiler crash when applying `!` to an annotated generic
   result stored directly as a value type, such as `SortedSet<int>.Min`.
 

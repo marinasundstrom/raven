@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
@@ -21,165 +22,85 @@ public sealed class RemoveRedundantImportCodeFixProvider : CodeFixProvider
 
     public override void RegisterCodeFixes(CodeFixContext context)
     {
-        var diagnostic = context.Diagnostic;
-        if (!FixableIds.Contains(diagnostic.Id, StringComparer.OrdinalIgnoreCase))
+        var document = context.Document;
+        var root = document.SyntaxTree?.GetRoot(context.CancellationToken);
+        if (root is null || FindImport(context.Diagnostic, root) is not { } directive)
             return;
 
-        if (!diagnostic.Location.IsInSource)
-            return;
-
-        var syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        var root = syntaxTree?.GetRoot(context.CancellationToken);
-        if (root is null)
-            return;
-
-        var importDirective = FindSourceImport(root, diagnostic.Location.SourceSpan);
-        if (importDirective is null)
-            return;
-
-        var sourceText = context.Document.GetTextAsync(context.CancellationToken).GetAwaiter().GetResult().ToString();
-        var removalSpan = GetLineRemovalSpan(sourceText, importDirective.Span);
-        var allRemovalSpans = GetRedundantImportRemovalSpans(context.Diagnostics, root, sourceText)
-            .Distinct()
-            .OrderByDescending(static span => span.Start)
-            .ToArray();
-        if (allRemovalSpans.Length > 1)
+        var span = directive.Span;
+        var diagnostics = context.Diagnostics;
+        foreach (var other in diagnostics)
         {
-            context.RegisterCodeFix(
-                CodeAction.Create(
-                    "Remove all redundant or unused imports",
-                    (solution, _) =>
-                    {
-                        var document = solution.GetDocument(context.Document.Id);
-                        if (document is null)
-                            return solution;
-
-                        var updatedText = document.Text;
-                        foreach (var span in allRemovalSpans)
-                            updatedText = updatedText.WithChange(new TextChange(span, string.Empty));
-
-                        return solution.WithDocumentText(context.Document.Id, updatedText);
-                    }));
-        }
-
-        context.RegisterCodeFix(
-            CodeAction.CreateTextChange(
-                "Remove redundant import",
-                context.Document.Id,
-                new TextChange(removalSpan, string.Empty),
-                EquivalenceKey));
-    }
-
-    private static IEnumerable<TextSpan> GetRedundantImportRemovalSpans(
-        IEnumerable<Diagnostic> diagnostics,
-        SyntaxNode root,
-        string sourceText)
-    {
-        var diagnosticSpans = diagnostics
-            .Where(IsFixableImportDiagnostic)
-            .Where(diagnostic => IsDiagnosticInTree(diagnostic, root.SyntaxTree))
-            .Select(diagnostic => diagnostic.Location.SourceSpan)
-            .ToArray();
-
-        foreach (var import in EnumerateSourceImports(root))
-        {
-            if (diagnosticSpans.Any(span => import.Span.Start <= span.Start && import.Span.End >= span.End))
-                yield return GetLineRemovalSpan(sourceText, import.Span);
-        }
-    }
-
-    private static bool IsDiagnosticInTree(Diagnostic diagnostic, SyntaxTree? syntaxTree)
-    {
-        if (!diagnostic.Location.IsInSource)
-            return false;
-
-        if (syntaxTree is null)
-            return true;
-
-        if (ReferenceEquals(diagnostic.Location.SourceTree, syntaxTree))
-            return true;
-
-        var diagnosticPath = diagnostic.Location.GetLineSpan().Path;
-        var treePath = syntaxTree.FilePath;
-        if (string.IsNullOrWhiteSpace(diagnosticPath) || string.IsNullOrWhiteSpace(treePath))
-            return false;
-
-        return string.Equals(
-            Path.GetFullPath(diagnosticPath),
-            Path.GetFullPath(treePath),
-            StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool IsFixableImportDiagnostic(Diagnostic diagnostic)
-    {
-        foreach (var id in FixableIds)
-        {
-            if (string.Equals(diagnostic.Id, id, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-
-        return false;
-    }
-
-    private static IEnumerable<ImportDirectiveSyntax> EnumerateSourceImports(SyntaxNode root)
-    {
-        if (root is not CompilationUnitSyntax compilationUnit)
-            yield break;
-
-        foreach (var import in compilationUnit.Imports)
-            yield return import;
-
-        foreach (var namespaceDeclaration in compilationUnit.Members.OfType<BaseNamespaceDeclarationSyntax>())
-        {
-            foreach (var import in namespaceDeclaration.Imports)
-                yield return import;
-        }
-    }
-
-    private static ImportDirectiveSyntax? FindSourceImport(SyntaxNode root, TextSpan diagnosticSpan)
-    {
-        if (root is CompilationUnitSyntax compilationUnit)
-        {
-            var import = FindImport(compilationUnit.Imports, diagnosticSpan);
-            if (import is not null)
-                return import;
-
-            foreach (var namespaceDeclaration in compilationUnit.Members.OfType<BaseNamespaceDeclarationSyntax>())
+            if (ReferenceEquals(other, context.Diagnostic))
+                continue;
+            if (FindImport(other, root) is { } candidate && candidate.Span != span)
             {
-                import = FindImport(namespaceDeclaration.Imports, diagnosticSpan);
-                if (import is not null)
-                    return import;
+                context.RegisterCodeFix(CodeAction.Create(
+                    "Remove all redundant or unused imports",
+                    (solution, token) => RemoveAll(solution, document, root, diagnostics, token)));
+                break;
             }
         }
 
-        var node = root.FindNode(diagnosticSpan, getInnermostNodeForTie: true);
-        return node?.FirstAncestorOrSelf<ImportDirectiveSyntax>();
+        var removal = LineRemoval.GetSpan(document.Text, span);
+        context.RegisterCodeFix(CodeAction.CreateTextChange(
+            "Remove redundant import", document.Id, new TextChange(removal, string.Empty), EquivalenceKey));
     }
 
-    private static ImportDirectiveSyntax? FindImport(IEnumerable<ImportDirectiveSyntax> imports, TextSpan diagnosticSpan)
-        => imports
-            .Where(import => import.Span.Start <= diagnosticSpan.Start && import.Span.End >= diagnosticSpan.End)
-            .OrderBy(import => import.Span.Length)
-            .FirstOrDefault();
-
-    private static TextSpan GetLineRemovalSpan(string text, TextSpan span)
+    private static Solution RemoveAll(Solution solution, Document document, SyntaxNode root,
+        ImmutableArray<Diagnostic> diagnostics, CancellationToken token)
     {
-        var start = span.Start;
-        while (start > 0 && text[start - 1] is not '\r' and not '\n')
-            start--;
+        var text = document.Text;
+        if (!ReferenceEquals(solution.GetDocument(document.Id)?.Text, text))
+            return solution;
 
-        var end = span.End;
-        while (end < text.Length && text[end] is not '\r' and not '\n')
-            end++;
-
-        if (end < text.Length)
+        var spans = new SortedSet<TextSpan>();
+        foreach (var diagnostic in diagnostics)
         {
-            if (text[end] == '\r' && end + 1 < text.Length && text[end + 1] == '\n')
-                end += 2;
-            else
-                end++;
+            token.ThrowIfCancellationRequested();
+            if (FindImport(diagnostic, root) is { } directive)
+                spans.Add(LineRemoval.GetSpan(text, directive.Span));
         }
+        if (spans.Count == 0)
+            return solution;
 
-        return TextSpan.FromBounds(start, end);
+        var source = text.ToString();
+        var builder = new StringBuilder();
+        var start = spans.Min.Start;
+        var position = start;
+        foreach (var span in spans)
+        {
+            if (position < span.Start)
+                builder.Append(source, position, span.Start - position);
+            position = Math.Max(position, span.End);
+        }
+        var change = new TextChange(TextSpan.FromBounds(start, position), builder.ToString());
+        return solution.WithDocumentText(document.Id, text.WithChange(change));
+    }
+
+    private static ImportDirectiveSyntax? FindImport(Diagnostic diagnostic, SyntaxNode root)
+    {
+        var location = diagnostic.Location;
+        if (!location.IsInSource || (!string.Equals(diagnostic.Id, FixableIds[0], StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(diagnostic.Id, FixableIds[1], StringComparison.OrdinalIgnoreCase)))
+            return null;
+
+        var tree = root.SyntaxTree;
+        if (tree is not null && !ReferenceEquals(location.SourceTree, tree))
+        {
+            var path = location.GetLineSpan().Path;
+            var current = tree.FilePath;
+            if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(current) ||
+                !string.Equals(Path.GetFullPath(path), Path.GetFullPath(current), StringComparison.OrdinalIgnoreCase))
+                return null;
+        }
+        var span = location.SourceSpan;
+        if (span.End > root.FullSpan.End)
+            return null;
+        var directive = root.FindToken(span.Start).Parent?.FirstAncestorOrSelf<ImportDirectiveSyntax>();
+        if (directive is null)
+            return null;
+        var bounds = directive.Span;
+        return bounds.Start <= span.Start && bounds.End >= span.End ? directive : null;
     }
 }

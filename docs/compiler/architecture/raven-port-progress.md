@@ -20,6 +20,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Remove imports across nested scopes (2026-12-29)
+
+Both providers use the same line removal rules as unused properties.
+Inline removals preserve adjacent declarations and comments. Bulk actions
+resolve the reported imports in their own scopes, deduplicate spans and
+apply the edits together without rerunning analyzers. Four new tests
+reproduced the previous failures.
+
+On .NET 11, 32 focused cases matched and 58 adjacent C# cases passed.
+The Raven compiler also compiled the updated code actions (20 inputs
+including assembly attributes) into a component that passed IL verification.
+That run used the workspace snapshot with the Raven postfix suppression
+method replaced as described below. All 8,599 shared cases matched by
+name and 64 Raven-only cases passed, retaining all 8,600 prior Raven cases.
+This was component validation. A fresh whole-library rebuild and native
+neoCLR qualification remain separate.
+
 ## Respect nullable storage during postfix suppression (2026-12-29)
 
 The import fix exposed a missing `TextSpan.get_Value` during emission
