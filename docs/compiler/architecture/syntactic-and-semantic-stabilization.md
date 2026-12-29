@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## File-local extension completion
+
+Both implementations suggested a public method from a `fileprivate`
+extension in a different file. Extension lookup can return candidates
+whose declaring container is file-local. Checking the member alone
+therefore admitted the method. The completion filter now asks the
+requesting binder to check the file-local container before inserting
+a suggestion. This covers extension methods and properties. The change
+is confined to completion. The shared tests exercise both sides of
+the file boundary using two named syntax trees.
+
 ## Conditional expressions with an early exit
 
 While porting pipe completion, an `if let` initializer that selected a

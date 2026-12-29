@@ -493,6 +493,36 @@ text.
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void GetCompletions_AfterDot_RespectsExtensionDeclarationFile()
+    {
+        const string code = """
+            class Counter { }
+            fileprivate extension Here for Counter {
+                func Increment() -> int { return 1 }
+            }
+            let counter = Counter()
+            counter.
+            """;
+        var tree = SyntaxTree.ParseText(code, path: "here.rvn");
+        var other = SyntaxTree.ParseText("""
+            fileprivate extension Elsewhere for Counter {
+                func Decrement() -> int { return -1 }
+                val Total: int { get { return 42; } }
+            }
+            """, path: "elsewhere.rvn");
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.ConsoleApplication))
+            .AddSyntaxTrees(tree, other)
+            .AddReferences(TestMetadataReferences.Default);
+        compilation.EnsureSetup();
+
+        var items = new CompletionService().GetCompletions(compilation, tree, code.Length).ToList();
+
+        Assert.Contains(items, item => item.InsertionText == "Increment()");
+        Assert.DoesNotContain(items, item => item.InsertionText is "Decrement()" or "Total");
+    }
+
+    [Fact]
     public void GetCompletions_AfterDot_OnVariable_IncludesExtensionProperties()
     {
         var code = """

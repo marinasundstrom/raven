@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Member and pipe completion now hide members of a `fileprivate` extension
+  outside its declaring file, even when the member itself is public.
+
 - Fixed type inference in `if` and `if let` expressions when one branch
   exits early. A `return` or `throw` no longer forces an unrelated conversion
   on the value produced by the other branch.

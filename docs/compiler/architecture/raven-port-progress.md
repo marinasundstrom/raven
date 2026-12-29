@@ -20,6 +20,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension member completion (2026-12-29)
+
+Ported extension lookup and suggestion filtering for member and pipe
+completion. Qualified names retain their binder lookup and share the same
+filter. Both implementations now check the declaring extension's file scope.
+The [stabilization notes](syntactic-and-semantic-stabilization.md) describe
+the cross-file failure reproduced on each implementation.
+
+On .NET 11, 430 shared tests matched by name, including prefix, member
+kind, deduplication and same-file versus cross-file cases. The wider C#
+suite passed 556 tests, retaining all 549 baseline cases and exercising
+the completion service with two files. The 69-input Raven component
+passed IL verification and ran against the previous hybrid library.
+This run did not rebuild the whole compiler or exercise native neoCLR.
+
 ## Stabilize conditional values across early exits (2026-12-29)
 
 Fixed the RAV1503 failure discovered while porting pipe completion. Both

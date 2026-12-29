@@ -1047,72 +1047,10 @@ public static class CompletionProvider
             TextSpan replacementSpan,
             ExtensionMemberKinds kinds)
         {
-            ExtensionMemberLookupResult extensionMembers;
-            try
-            {
-                model.Compilation.EnsureSetup();
-                extensionMembers = model.LookupApplicableExtensionMembers(
-                    receiverType,
-                    token.Parent,
-                    string.IsNullOrEmpty(prefix) ? null : prefix,
-                    includePartialMatches: !string.IsNullOrEmpty(prefix),
-                    kinds: kinds);
-            }
-            catch
-            {
-                // Extension members are an enrichment over ordinary member access
-                // completions. Metadata lookup or an incomplete project snapshot
-                // must not collapse the whole member list into keyword fallback.
-                return;
-            }
-
-            if (kinds.HasFlag(ExtensionMemberKinds.InstanceMethods))
-            {
-                foreach (var method in extensionMembers.InstanceMethods)
-                {
-                    if (!IsAccessible(method) ||
-                        !ShouldIncludeExtensionMethod(method, prefix) ||
-                        !NameMatchesPrefix(method.Name, prefix))
-                    {
-                        continue;
-                    }
-
-                    AddCompletionItem(method, replacementSpan);
-                }
-            }
-
-            if (kinds.HasFlag(ExtensionMemberKinds.InstanceProperties))
-            {
-                foreach (var property in extensionMembers.InstanceProperties)
-                {
-                    if (!IsAccessible(property) || !NameMatchesPrefix(property.Name, prefix))
-                        continue;
-
-                    AddCompletionItem(property, replacementSpan);
-                }
-            }
-
-            if (kinds.HasFlag(ExtensionMemberKinds.StaticMethods))
-            {
-                foreach (var method in extensionMembers.StaticMethods)
-                {
-                    if (!IsAccessible(method) || !NameMatchesPrefix(method.Name, prefix))
-                        continue;
-
-                    AddCompletionItem(method, replacementSpan);
-                }
-            }
-
-            if (kinds.HasFlag(ExtensionMemberKinds.StaticProperties))
-            {
-                foreach (var property in extensionMembers.StaticProperties)
-                {
-                    if (!IsAccessible(property) || !NameMatchesPrefix(property.Name, prefix))
-                        continue;
-
-                    AddCompletionItem(property, replacementSpan);
-                }
-            }
+            var members = ExtensionCompletion.Lookup(model, token.Parent, receiverType, prefix, kinds);
+            var site = new ValueCompletion(prefix, replacementSpan,
+                model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
+            ExtensionCompletion.AddItems(members, binder, site, seen, completions);
         }
 
         void AddPipeTargetCompletions(TypeSymbol receiverType, PipeCompletion site)
@@ -1957,29 +1895,9 @@ public static class CompletionProvider
                         includePartialMatches: false,
                         kinds: ExtensionMemberKinds.InstanceMethods);
 
-                    foreach (var method in extensionMembers.InstanceMethods)
-                    {
-                        if (!IsAccessible(method) ||
-                            IsSuppressedCompletionMethod(method) ||
-                            !ShouldIncludeExtensionMethod(method, prefix) ||
-                            !NameMatchesPrefix(method.Name, prefix))
-                            continue;
-
-                        var (displayText, insertText, dedupKey) = CreateCompletionParts(method);
-                        var cursorOffset = GetDefaultCursorOffset(method, insertText);
-                        if (seen.Add(dedupKey))
-                        {
-                            completions.Add(new CompletionItem(
-                                DisplayText: displayText,
-                                InsertionText: insertText,
-                                ReplacementSpan: nameSpan,
-                                CursorOffset: cursorOffset,
-                                Description: SafeToDisplayString(method),
-                                Symbol: method
-                            ));
-                        }
-                    }
-
+                    var qualifiedSite = new ValueCompletion(prefix, nameSpan,
+                        model.SyntaxTree.Options.EnableCharKeyword, hasExistingArgumentList);
+                    ExtensionCompletion.AddItems(extensionMembers, binder, qualifiedSite, seen, completions);
                 }
 
                 if (completions.Count > 0)
