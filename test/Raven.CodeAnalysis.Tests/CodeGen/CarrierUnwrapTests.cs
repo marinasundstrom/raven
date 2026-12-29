@@ -6,7 +6,7 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CarrierUnwrapTests
 {
-    [Theory]
+    [Theory, Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
     public void ChainingExtractsPayloadOnceAndFailureDoesNotContinue(bool fail)
@@ -53,7 +53,7 @@ public class CarrierUnwrapTests
         Assert.Equal(fail ? 1 : 11, type.GetProperty("Count")!.GetValue(null));
     }
 
-    [Theory]
+    [Theory, Trait("Target", "DotNet")]
     [InlineData("Optional<int>", ".None")]
     [InlineData("Result<int, string>", ".Failure(\"bad\")")]
     public void EmptyCarrierFailsOutsideCarrierReturningFunction(string carrier, string value)
@@ -78,7 +78,7 @@ public class CarrierUnwrapTests
         Assert.IsType<InvalidOperationException>(exception.InnerException);
     }
 
-    [Theory]
+    [Theory, Trait("Target", "DotNet")]
     [InlineData(true)]
     [InlineData(false)]
     public void CustomCarrierAndConventionalUnionUnwrap(bool contract)
@@ -110,7 +110,7 @@ public class CarrierUnwrapTests
         Assert.Equal(42, loaded.Assembly.GetType("Harness")!.GetMethod("Run")!.Invoke(null, null));
     }
 
-    [Fact]
+    [Fact, Trait("Target", "Shared")]
     public void CompletionAfterUnwrapUsesPayloadMembers()
     {
         const string source = """

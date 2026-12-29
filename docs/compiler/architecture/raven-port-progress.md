@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exercise carrier operations and embedded metadata together (2026-12-29)
+
+Added the original tests for carrier conditional access and unwrap, return
+propagation through cleanup, failure results and union metadata embedding
+to both compiler parity projects. Classified .NET execution and metadata
+tests separately from shared completion and syntax behavior.
+
+All 27 cases passed by name in the original project and both parity runs.
+Combining them with the Never and special-type suites produced 83 matching
+passes on .NET 11. The Raven run used the linked Never component and
+prebuilt Raven.Core. The metadata test also verified that loading Raven.Core
+in the compiler host does not leak a reference into an independent output.
+
 ## Run the original Never tests in both parity projects (2026-12-29)
 
 Shared the existing Raven.Core metadata fixture through a partial test

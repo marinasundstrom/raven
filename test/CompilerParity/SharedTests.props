@@ -10,6 +10,11 @@
                       Aliases="RavenCoreFixture"
                       AdditionalProperties="RavenGenerateDocumentation=false;GenerateDocumentationFile=false;GenerateMarkdownDocumentationFile=false" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/TestMetadataReferences.RavenCore.cs" Link="TestMetadataReferences.RavenCore.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CarrierConditionalAccessTests.cs" Link="CodeGen/CarrierConditionalAccessTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CarrierUnwrapTests.cs" Link="CodeGen/CarrierUnwrapTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/PropagationReturnTests.cs" Link="CodeGen/PropagationReturnTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/FailureResultCodeGenTests.cs" Link="CodeGen/FailureResultCodeGenTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CoreMetadataAttributeCodeGenTests.cs" Link="CodeGen/CoreMetadataAttributeCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/NeverTests.cs" Link="CodeGen/NeverTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Functions/Invocation/TypeParameterConstructionTests.cs" Link="TypeParameterConstructionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/NullableDelegateTargetTests.cs" Link="CodeGen/NullableDelegateTargetTests.cs" />
