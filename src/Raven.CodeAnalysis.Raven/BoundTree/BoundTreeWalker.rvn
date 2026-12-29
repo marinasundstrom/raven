@@ -29,6 +29,8 @@ internal open partial class BoundTreeWalker : BoundTreeVisitor {
 
     override func VisitLiteralExpression(node: BoundLiteralExpression) { }
 
+    override func VisitVariableExpression(node: BoundVariableExpression) { }
+
     override func VisitLocalAccess(node: BoundLocalAccess) { }
 
     override func VisitExpressionStatement(node: BoundExpressionStatement) => VisitExpression(node.Expression)
@@ -60,6 +62,39 @@ internal open partial class BoundTreeWalker : BoundTreeVisitor {
     override func VisitNotPattern(node: BoundNotPattern) => VisitPattern(node.Pattern)
 
     override func VisitDeclarationPattern(node: BoundDeclarationPattern) => VisitDesignator(node.Designator)
+
+    override func VisitCasePattern(node: BoundCasePattern) {
+        for argument in node.Arguments {
+            VisitPattern(argument)
+        }
+    }
+
+    override func VisitConstantPattern(node: BoundConstantPattern) {
+        if let expression: BoundExpression = node.Expression {
+            VisitExpression(expression)
+        }
+    }
+
+    override func VisitDeconstructPattern(node: BoundDeconstructPattern) {
+        for argument in node.Arguments {
+            VisitPattern(argument)
+        }
+    }
+
+    override func VisitPositionalPattern(node: BoundPositionalPattern) {
+        for element in node.Elements {
+            VisitPattern(element)
+        }
+    }
+
+    override func VisitPropertyPattern(node: BoundPropertyPattern) {
+        if let designator: BoundDesignator = node.Designator {
+            VisitDesignator(designator)
+        }
+        for property in node.Properties {
+            VisitPattern(property.Pattern)
+        }
+    }
 
     override func VisitComparisonPattern(node: BoundComparisonPattern) => VisitExpression(node.Value)
 

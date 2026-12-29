@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The Raven-written bound tree walker now visits nested pattern operands in
+  source order and treats variable expressions as leaves, matching C#.
+
 - Fixed unqualified reads of sibling instance properties inside extensions.
   A missing receiver in a static member now produces a diagnostic during binding.
 

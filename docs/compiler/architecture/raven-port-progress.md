@@ -20,6 +20,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Restore nested pattern traversal in the Raven walker (2026-12-29)
+
+Two new shared tests exposed missing overrides in the Raven implementation.
+The walker now descends through case, property, positional, deconstruction and
+constant patterns and skips the default visitor for variable leaves. C# already
+had this behavior.
+
+Both regressions failed on the previous Raven implementation. All 36 focused
+tests passed by name on C# and the corrected Raven component on .NET 11.
+The component passed ILVerify. Linking it into the earlier Raven library also
+preserved all 9,149 tests in that snapshot. The separate whole-library build
+at 6e8be086a predates this fix.
+
 ## Share semantic model cache and syntax ownership tests (2026-12-29)
 
 The final cache observation distinguishes non-reporting bound nodes from
