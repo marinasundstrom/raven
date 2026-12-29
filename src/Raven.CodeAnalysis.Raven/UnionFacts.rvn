@@ -42,13 +42,13 @@ internal static partial class UnionFacts {
         if string.IsNullOrEmpty(parameterName) {
             return parameterName
         }
-        if char.IsUpper(parameterName[0]) {
+
+        let first = char.ToUpperInvariant(parameterName[0])
+        if first == parameterName[0] {
             return parameterName
         }
-        let buffer: Span<char> = stackalloc char[parameterName.Length]
-        parameterName.AsSpan().CopyTo(buffer)
-        buffer[0] = char.ToUpperInvariant(buffer[0])
-        return string(buffer)
+
+        return string.Concat(ReadOnlySpan<char>(in first), parameterName.AsSpan(1))
     }
 
     static func GetCaseParameterName(declaredName: string, ordinal: int, parameterCount: int) -> string {

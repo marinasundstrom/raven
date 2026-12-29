@@ -28,6 +28,20 @@ public sealed class UnionImportFactsContractTests
         => Assert.Equal(expected, UnionFacts.GetCasePropertyName(name));
 
     [Theory]
+    [InlineData("_value")]
+    [InlineData("123name")]
+    [InlineData("Éclair")]
+    public void CasePropertyNameReusesUnchangedNames(string name)
+        => Assert.Same(name, UnionFacts.GetCasePropertyName(name));
+
+    [Fact]
+    public void CasePropertyNamePreservesLongSuffix()
+    {
+        var suffix = new string('x', 65536);
+        Assert.Equal("É" + suffix, UnionFacts.GetCasePropertyName("é" + suffix));
+    }
+
+    [Theory]
     [InlineData("named", 0, 2, "named")]
     [InlineData("", 0, 1, "value")]
     [InlineData("", 0, 2, "item1")]

@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound union property name storage (2026-12-29)
+
+Both compilers now concatenate the invariant uppercase initial and the
+original suffix directly into the result. This removes a stack allocation
+proportional to the length of a user-supplied identifier. Names with unchanged
+initials reuse the input string. Two reference reuse tests failed before
+the change. The long suffix test also checks non-ASCII capitalization.
+
+On .NET 11 the C# build and the host using the compiled Raven helper each
+passed 37 focused cases, 131 adjacent cases and 7,743 matching parity cases.
+The helper passed IL verification. Building this Raven source requires
+the constructed by-reference lookup fix in e0613b7eb.
+
 ## Preserve by-reference signatures on constructed generic members (2026-12-29)
 
 The text of the interop spec still recommended `&expr` for by-reference

@@ -65,13 +65,11 @@ internal static partial class UnionFacts
         if (string.IsNullOrEmpty(parameterName))
             return parameterName;
 
-        if (char.IsUpper(parameterName[0]))
+        var first = char.ToUpperInvariant(parameterName[0]);
+        if (first == parameterName[0])
             return parameterName;
 
-        Span<char> buffer = stackalloc char[parameterName.Length];
-        parameterName.AsSpan().CopyTo(buffer);
-        buffer[0] = char.ToUpperInvariant(buffer[0]);
-        return new string(buffer);
+        return string.Concat(new ReadOnlySpan<char>(in first), parameterName.AsSpan(1));
     }
 
     public static string GetCaseParameterName(string declaredName, int ordinal, int parameterCount)
