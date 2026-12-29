@@ -1372,6 +1372,7 @@ public class Workspace
         if (providers is null)
             throw new ArgumentNullException(nameof(providers));
 
+        cancellationToken.ThrowIfCancellationRequested();
         var providerList = providers.ToImmutableArray();
         if (providerList.Length == 0)
             return ImmutableArray<CodeRefactoring>.Empty;
@@ -1383,6 +1384,7 @@ public class Workspace
 
         foreach (var provider in providerList)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var actionBucket = new List<CodeAction>();
             var context = new CodeRefactoringContext(
                 document,

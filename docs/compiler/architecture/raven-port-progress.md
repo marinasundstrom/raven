@@ -17,6 +17,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port selection-based refactorings and conditional conversion (2026-12-29)
+
+Ported workspace refactoring discovery, selection and if-to-match conversion.
+A single walk now chooses the nearest conditional, including an inner
+`if … is` inside `if let`. Both versions preserve line endings and check
+cancellation before dispatch. Two new cases failed on the original C# code.
+
+On .NET 11, 13 focused tests passed in both implementations, including eight
+existing workspace cases. C# passed 8,301 shared and 23 adjacent cases.
+The Raven component passed ILVerify, 8,290 matching cases and 64 additional
+checks. It used the immutable snapshot workspace from dc52fddb0. The eleven
+incremental compilation tests ran separately on the whole-library build.
+
 ## Port code actions and batch fixes (2026-12-29)
 
 Ported the action, fix and refactoring contracts and the batch Fix All

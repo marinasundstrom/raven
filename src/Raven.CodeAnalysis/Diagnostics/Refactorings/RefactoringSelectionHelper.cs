@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Diagnostics;
@@ -6,21 +8,19 @@ internal static class RefactoringSelectionHelper
 {
     public static bool TryGetSelectedNode(
         CodeRefactoringContext context,
-        out SyntaxTree syntaxTree,
-        out SyntaxNode root,
-        out SyntaxNode node)
+        [NotNullWhen(true)] out SyntaxTree? syntaxTree,
+        [NotNullWhen(true)] out SyntaxNode? root,
+        [NotNullWhen(true)] out SyntaxNode? node)
     {
-        syntaxTree = null!;
-        root = null!;
-        node = null!;
+        node = null;
 
         syntaxTree = context.Document.GetSyntaxTreeAsync(context.CancellationToken).GetAwaiter().GetResult();
-        root = syntaxTree?.GetRoot(context.CancellationToken)!;
+        root = syntaxTree?.GetRoot(context.CancellationToken);
         if (syntaxTree is null || root is null || root.FullSpan.Length == 0)
             return false;
 
         var position = Math.Clamp(context.Span.Start, root.FullSpan.Start, root.FullSpan.End - 1);
-        node = root.FindToken(position).Parent!;
+        node = root.FindToken(position).Parent;
         return node is not null;
     }
 

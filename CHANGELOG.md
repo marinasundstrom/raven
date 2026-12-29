@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Converting a conditional to a match now selects the nearest nested conditional
+  and preserves CRLF line endings. Canceled requests stop before invoking providers.
+
 - Fix All now honors cancellation during change collection and before applying
   the final batch, including cancellation from the last action.
 

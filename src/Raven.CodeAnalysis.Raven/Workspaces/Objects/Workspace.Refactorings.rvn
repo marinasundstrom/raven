@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class Workspace {
+    /// Gets context-driven refactorings for the specified selection.
+    func GetRefactorings(documentId: DocumentId, providers: IEnumerable<CodeRefactoringProvider>,
+        span: TextSpan, cancellationToken: CancellationToken = default) -> ImmutableArray<CodeRefactoring> {
+        ArgumentNullException.ThrowIfNull(providers, nameof(providers))
+        cancellationToken.ThrowIfCancellationRequested()
+        let providerList = providers.ToImmutableArray()
+        if providerList.IsEmpty {
+            return ImmutableArray<CodeRefactoring>.Empty
+        }
+
+        let document: Document = CurrentSolution.GetDocument(documentId) else {
+            throw ArgumentException("Document not found", nameof(documentId))
+        }
+        let refactorings = ImmutableArray.CreateBuilder<CodeRefactoring>()
+        for provider in providerList {
+            cancellationToken.ThrowIfCancellationRequested()
+            let actions = List<CodeAction>()
+            let context = CodeRefactoringContext(document, span, actions.Add, cancellationToken)
+            try {
+                provider.RegisterRefactorings(context)
+            } catch (OperationCanceledException) {
+                throw
+            } catch {
+                continue
+            }
+            for action in actions {
+                refactorings.Add(CodeRefactoring(documentId, span, action, provider))
+            }
+        }
+        return refactorings.OrderBy(static func(item) => item.Action.Title, StringComparer.Ordinal).ToImmutableArray()
+    }
+}
