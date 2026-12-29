@@ -1535,6 +1535,12 @@ internal static class Int32Emitter
         foreach (var (symbol, definition) in nativeTypes)
         {
             EmitAttributes(symbol, definition.Definition.CustomAttributes);
+            if (symbol.TypeKind == TypeKind.Enum)
+            {
+                var constants = symbol.GetMembers().OfType<FieldSymbol>().Where(f => f.IsConst).ToDictionary(f => f.MetadataName);
+                foreach (var member in definition.Definition.Fields.Where(f => f.IsLiteral))
+                    EmitAttributes(constants[member.Name], member.CustomAttributes);
+            }
             var parameters = NeoClrTypeMapper.OwnerParameters(symbol);
             for (var i = 0; i < parameters.Length; i++)
                 EmitAttributes(parameters[i], definition.Definition.GetGenericParameterCustomAttributes(i));
@@ -1929,7 +1935,7 @@ internal static class Int32Emitter
             TypeParameterSymbol { DeclaringMethodParameterOwner: not null } parameter => SignatureType.MethodParameter(parameter.Ordinal),
             TypeParameterSymbol parameter => SignatureType.TypeParameter(parameter.Ordinal),
             ArrayTypeSymbol array => SignatureType.ArrayOf(MapSymbolOnlyType(array.ElementType)),
-            NamedTypeSymbol named when named.SpecialType is SpecialType.System_Char or SpecialType.System_Object || IsRuntimeErasedValue(named) || named.SpecialType is (SpecialType.None or SpecialType.System_Threading_Tasks_Task_T or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine) && IsSymbolOnlyReferenceDefinition((NamedTypeSymbol)named.OriginalDefinition) => ImportExternalType(named),
+            NamedTypeSymbol named when named.SpecialType is SpecialType.System_Char or SpecialType.System_Object or SpecialType.System_Enum || IsRuntimeErasedValue(named) || named.SpecialType is (SpecialType.None or SpecialType.System_Threading_Tasks_Task_T or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine) && IsSymbolOnlyReferenceDefinition((NamedTypeSymbol)named.OriginalDefinition) => ImportExternalType(named),
             _ => type.SpecialType switch
             {
                 SpecialType.System_Int32 => PrimitiveType.Int32,
