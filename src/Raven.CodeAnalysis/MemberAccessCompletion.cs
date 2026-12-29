@@ -32,10 +32,6 @@ internal readonly record struct MemberAccessCompletion(ExpressionSyntax Receiver
             ? new(receiver, access, CompletionText.GetPrefix(name, position), name.Span)
             : new(receiver, access, string.Empty, new TextSpan(position, 0));
 
-    internal static bool NeedsReceiverFallback(Symbol? symbol, TypeSymbol? type)
-        => symbol is null or { Kind: SymbolKind.Error or SymbolKind.ErrorType } ||
-            type is null or { TypeKind: TypeKind.Error };
-
     internal static bool IsAccessible(Binder binder, Symbol? symbol)
         => symbol is not null &&
             (symbol.DeclaredAccessibility == Accessibility.NotApplicable || binder.IsSymbolAccessible(symbol));

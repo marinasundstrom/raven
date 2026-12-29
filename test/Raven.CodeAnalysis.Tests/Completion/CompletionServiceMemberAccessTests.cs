@@ -14,6 +14,29 @@ namespace Raven.CodeAnalysis.Tests.Completion;
 public class CompletionServiceMemberAccessTests
 {
     [Fact]
+    [Trait("Target", "Shared")]
+    public void GetCompletions_AfterDot_DoesNotRecoverLocalFromSiblingBlock()
+    {
+        const string code = """
+            func Run(flag: bool) {
+                if flag {
+                    let hidden = "text"
+                }
+                hidden.Le
+            }
+            """;
+        var tree = SyntaxTree.ParseText(code);
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(TestMetadataReferences.Default);
+        var position = code.LastIndexOf("hidden.Le", StringComparison.Ordinal) + "hidden.Le".Length;
+        var completion = new CompletionService().GetCompletionsWithMetrics(compilation, tree, position);
+
+        Assert.False(completion.UsedFallback, completion.FailureType);
+        Assert.DoesNotContain(completion.Items, item => item.DisplayText == "Length");
+    }
+
+    [Fact]
     public void GetCompletions_AfterDot_OnFrameworkType_ReturnsStaticMembers()
     {
         const string code = "System.Console.";

@@ -35,10 +35,6 @@ internal readonly record struct MemberAccessCompletion(Receiver: ExpressionSynta
         }
     }
 
-    static func NeedsReceiverFallback(symbol: Symbol?, type: TypeSymbol?) -> bool =>
-        symbol is null or { Kind: SymbolKind.Error or SymbolKind.ErrorType } ||
-        type is null or { TypeKind: TypeKind.Error }
-
     static func IsAccessible(binder: Binder, symbol: Symbol?) -> bool {
         let candidate: Symbol = symbol else {
             return false

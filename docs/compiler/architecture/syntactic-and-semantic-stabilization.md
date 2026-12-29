@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Receiver scope during completion
+
+In `if flag { let hidden = "text" }` followed by `hidden.Le` outside
+the block, completion offered `Length`. A recovery path searched every
+descendant of the enclosing block for the latest matching declaration,
+including declarations from nested scopes.
+
+Both implementations use the semantic model's visible values and the
+contextual binder. This removes the unscoped scan and the duplicate
+pattern and loop lookup in the completion provider. The regression tests
+check the editor-facing service and the shared receiver code, including
+a reference before a declaration and valid loop and pattern receivers.
+
 ## File-local extension completion
 
 Both implementations suggested a public method from a `fileprivate`

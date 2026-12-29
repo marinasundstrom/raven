@@ -82,6 +82,16 @@ over any argument type. Calls returning `unit` or `void` contribute no
 members even when only their result type is available. An unresolved
 receiver does not trigger a global symbol search.
 
+Receiver lookup asks the semantic model for symbol information and
+visible values at the identifier. A local from a completed nested block
+cannot supply the receiver type. Loop variables and pattern bindings use
+the same scope rules as semantic queries. A macro fragment checks its
+own locals before consulting the authored context.
+
+For postfix `!`, completion uses the semantic result of the unwrap before
+falling back to the operand type. In an incomplete `return default!.`,
+the enclosing declaration can supply the missing target type.
+
 Instance lookup visits the receiver and its base classes before interfaces.
 It keeps the first occurrence of each symbol across these paths. Property
 patterns consider fields and readable properties without parameters.

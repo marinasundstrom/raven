@@ -79,14 +79,7 @@ public static class CompletionProvider
 
         bool IsAccessible(Symbol symbol) => MemberAccessCompletion.IsAccessible(binder, symbol);
 
-        bool IsInSemanticModel(SyntaxNode node)
-            => ReferenceEquals(node.SyntaxTree, model.SyntaxTree);
-
-        Binder GetContextualBinder(SyntaxNode node)
-            => IsInSemanticModel(node) ? model.GetBinder(node) : binder;
-
-        TypeSymbol? GetContextualType(ExpressionSyntax node)
-            => IsInSemanticModel(node) ? model.GetTypeInfo(node).Type : null;
+        var receivers = new CompletionReceiver(model, binder, semanticContextNode, fragmentLocalSymbols, semanticContext is not null);
 
         TypeSymbol? GetSelfType()
         {
@@ -125,68 +118,6 @@ public static class CompletionProvider
             return null;
         }
 
-        Symbol? TryLookupValueSymbolByName(string name)
-        {
-            if (string.IsNullOrWhiteSpace(name))
-                return null;
-
-            var fragmentLocal = fragmentLocalSymbols.FirstOrDefault(local =>
-                string.Equals(local.Name, name, StringComparison.Ordinal));
-            if (fragmentLocal is not null)
-                return fragmentLocal;
-
-            if (model.TryLookupVisibleValueSymbol(
-                    semanticContextNode,
-                    name,
-                    allowBindingFallback: semanticContext is not null) is { } visibleSymbol)
-            {
-                return visibleSymbol;
-            }
-
-            var candidates = binder.LookupAvailableSymbols()
-                .Where(symbol => string.Equals(symbol.Name, name, StringComparison.Ordinal))
-                .ToArray();
-
-            return candidates.FirstOrDefault(static symbol =>
-                       symbol is LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol or EventSymbol)
-                   ?? candidates.FirstOrDefault();
-        }
-
-        bool TryGetPreferredSymbolInfo(SyntaxNode node, out SymbolInfo symbolInfo)
-        {
-            if (!IsInSemanticModel(node))
-            {
-                symbolInfo = default;
-                return false;
-            }
-
-            if (model.TryGetNodeInterestSymbolInfo(node, out symbolInfo) &&
-                HasSymbolInfo(symbolInfo))
-            {
-                return true;
-            }
-
-            if (model.TryGetCachedSymbolInfo(node, out symbolInfo) &&
-                HasSymbolInfo(symbolInfo))
-            {
-                return true;
-            }
-
-            try
-            {
-                symbolInfo = model.GetSymbolInfo(node);
-                return true;
-            }
-            catch
-            {
-                symbolInfo = default;
-                return false;
-            }
-        }
-
-        static bool HasSymbolInfo(SymbolInfo symbolInfo)
-            => symbolInfo.Symbol is not null || !symbolInfo.CandidateSymbols.IsDefaultOrEmpty;
-
         static bool IsUsableNamespaceOrTypeSymbol(NamespaceOrTypeSymbol symbol)
             => symbol is not ErrorTypeSymbol and not TypeSymbol { TypeKind: TypeKind.Error };
 
@@ -200,10 +131,7 @@ public static class CompletionProvider
 
         NamespaceOrTypeSymbol? TryResolveNamespaceOrType(NameSyntax name)
         {
-            NamespaceOrTypeSymbol? resolved = null;
-            if (TryGetPreferredSymbolInfo(name, out var symbolInfo))
-                resolved = AsUsableNamespaceOrTypeSymbol(symbolInfo.Symbol);
-
+            var resolved = AsUsableNamespaceOrTypeSymbol(receivers.PreferredSymbol(name));
             if (resolved is not null)
                 return resolved;
 
@@ -394,203 +322,6 @@ public static class CompletionProvider
             return null;
         }
 
-        Symbol? TryResolveReceiverSymbol(ExpressionSyntax receiverExpression)
-        {
-            if (TryGetPreferredSymbolInfo(receiverExpression, out var preferredSymbolInfo) &&
-                preferredSymbolInfo.Symbol is { } preferredSymbol)
-            {
-                return preferredSymbol.UnderlyingSymbol;
-            }
-
-            string? receiverName = null;
-            if (receiverExpression is IdentifierNameSyntax receiverIdentifier)
-            {
-                receiverName = receiverIdentifier.Identifier.ValueText;
-                if (string.IsNullOrWhiteSpace(receiverName))
-                    return null;
-
-                var symbol = TryLookupValueSymbolByName(receiverName);
-                if (symbol is not null)
-                    return symbol;
-            }
-
-            var receiverBinder = GetContextualBinder(receiverExpression);
-            var binderResolvedSymbol = receiverName is not null
-                ? receiverBinder.LookupSymbol(receiverName) ?? receiverBinder.LookupSymbols(receiverName).FirstOrDefault()
-                : null;
-            if (binderResolvedSymbol is not null)
-                return binderResolvedSymbol;
-
-            if (receiverExpression is IdentifierNameSyntax receiverIdentifier2 &&
-                TryResolveEnclosingPatternOrLoopLocalSymbol(receiverExpression, receiverIdentifier2.Identifier.ValueText) is { } enclosingSymbol)
-                return enclosingSymbol;
-
-            var containingBlock = receiverExpression.GetAncestor<BlockStatementSyntax>();
-            if (containingBlock is null)
-                return null;
-
-            if (receiverExpression is not IdentifierNameSyntax receiverIdentifier3)
-                return null;
-
-            receiverName = receiverIdentifier3.Identifier.ValueText;
-
-            var localDeclarator = containingBlock
-                .DescendantNodes()
-                .OfType<VariableDeclaratorSyntax>()
-                .Where(declarator =>
-                    declarator.Identifier.ValueText == receiverName &&
-                    declarator.Span.Start <= receiverExpression.Span.Start)
-                .OrderByDescending(static declarator => declarator.Span.Start)
-                .FirstOrDefault();
-
-            return localDeclarator is not null
-                ? model.GetDeclaredSymbol(localDeclarator)
-                : null;
-        }
-
-        Symbol? TryResolveEnclosingPatternOrLoopLocalSymbol(
-            ExpressionSyntax receiverExpression,
-            string name)
-        {
-            foreach (var ancestor in receiverExpression.Ancestors())
-            {
-                switch (ancestor)
-                {
-                    case ForStatementSyntax forStatement
-                        when forStatement.Body.Span.Contains(receiverExpression.Span):
-                        {
-                            if (TryResolveForTargetSymbol(forStatement, receiverExpression, name) is { } forSymbol)
-                                return forSymbol;
-
-                            break;
-                        }
-
-                    case IfStatementSyntax ifStatement
-                        when ifStatement.ThenStatement.Span.Contains(receiverExpression.Span):
-                        {
-                            if (TryResolvePatternDesignationSymbol(ifStatement.Condition, receiverExpression, name) is { } ifPatternSymbol)
-                                return ifPatternSymbol;
-
-                            break;
-                        }
-
-                    case IfPatternStatementSyntax ifPatternStatement
-                        when ifPatternStatement.ThenStatement.Span.Contains(receiverExpression.Span):
-                        {
-                            if (TryResolvePatternDesignationSymbol(ifPatternStatement.Pattern, receiverExpression, name) is { } ifPatternSymbol)
-                                return ifPatternSymbol;
-
-                            break;
-                        }
-
-                    case IfPatternExpressionSyntax ifPatternExpression
-                        when ifPatternExpression.Expression.Span.Contains(receiverExpression.Span):
-                        {
-                            if (TryResolvePatternDesignationSymbol(ifPatternExpression.Pattern, receiverExpression, name) is { } ifPatternSymbol)
-                                return ifPatternSymbol;
-
-                            break;
-                        }
-
-                    case WhilePatternStatementSyntax whilePatternStatement
-                        when whilePatternStatement.Statement.Span.Contains(receiverExpression.Span):
-                        {
-                            if (TryResolvePatternDesignationSymbol(whilePatternStatement.Pattern, receiverExpression, name) is { } whilePatternSymbol)
-                                return whilePatternSymbol;
-
-                            break;
-                        }
-
-                    case MatchArmSyntax matchArm:
-                        {
-                            if (TryResolvePatternDesignationSymbol(matchArm.Pattern, receiverExpression, name) is { } armPatternSymbol)
-                                return armPatternSymbol;
-
-                            break;
-                        }
-                }
-            }
-
-            return null;
-        }
-
-        Symbol? TryResolveForTargetSymbol(
-            ForStatementSyntax forStatement,
-            ExpressionSyntax receiverExpression,
-            string name)
-        {
-            var iterationType = TryGetForIterationElementType(forStatement.Expression);
-
-            if (forStatement.Target is IdentifierNameSyntax target &&
-                target.Identifier.ValueText == name)
-            {
-                return iterationType is not null
-                    ? CreateSyntheticReceiverLocalSymbol(name, iterationType, receiverExpression)
-                    : null;
-            }
-
-            if (forStatement.Target is PatternSyntax pattern)
-            {
-                if (TryResolvePatternDesignationSymbol(pattern, receiverExpression, name) is { } symbol)
-                    return symbol;
-            }
-
-            return null;
-        }
-
-        Symbol? TryResolvePatternDesignationSymbol(
-            SyntaxNode patternRoot,
-            ExpressionSyntax receiverExpression,
-            string name)
-        {
-            var designation = patternRoot
-                .DescendantNodesAndSelf()
-                .OfType<SingleVariableDesignationSyntax>()
-                .Where(single =>
-                    single.Identifier.ValueText == name &&
-                    single.Span.Start <= receiverExpression.Span.Start)
-                .OrderByDescending(static single => single.Span.Start)
-                .FirstOrDefault();
-
-            return designation is not null
-                ? model.GetDeclaredSymbol(designation)
-                : null;
-        }
-
-        LocalSymbol CreateSyntheticReceiverLocalSymbol(string name, TypeSymbol type, ExpressionSyntax receiverExpression)
-        {
-            var containingSymbol = GetContextualBinder(receiverExpression).ContainingSymbol ?? model.Compilation.GlobalNamespace;
-            return new SourceLocalSymbol(
-                name,
-                type,
-                isMutable: false,
-                containingSymbol,
-                containingSymbol.ContainingType,
-                containingSymbol as NamespaceSymbol ?? containingSymbol.ContainingNamespace,
-                locations: [],
-                declaringSyntaxReferences: []);
-        }
-
-        TypeSymbol? TryGetForIterationElementType(ExpressionSyntax expression)
-        {
-            var collectionType = TryGetExpressionType(expression);
-            if (collectionType is null || collectionType.TypeKind == TypeKind.Error)
-                return null;
-
-            return SequenceTypeUtilities.TryGetElementType(model.Compilation, collectionType);
-        }
-
-        TypeSymbol? TryGetExpressionType(ExpressionSyntax expression)
-        {
-            if (TryGetPreferredSymbolInfo(expression, out var symbolInfo) &&
-                GetTypeFromSymbol(symbolInfo.Symbol?.UnderlyingSymbol) is { } symbolType)
-            {
-                return symbolType;
-            }
-
-            return GetContextualType(expression);
-        }
-
         var tokenValueText = forceInsertionAtCaret ? string.Empty : GetCompletionPrefix(token);
         var hasExistingArgumentList = token.Parent?.AncestorsAndSelf()
             .OfType<InvocationExpressionSyntax>()
@@ -686,161 +417,6 @@ public static class CompletionProvider
             return prefix.StartsWith("import ", StringComparison.Ordinal) ||
                    string.Equals(prefix, "import", StringComparison.Ordinal);
         }
-
-        (Symbol? Symbol, TypeSymbol? Type) ResolveReceiver(ExpressionSyntax expression)
-        {
-            var symbol = TryGetPreferredSymbolInfo(expression, out var symbolInfo)
-                ? symbolInfo.Symbol?.UnderlyingSymbol
-                : null;
-
-            if (expression is InvocationExpressionSyntax &&
-                symbol is MethodSymbol invokedMethod)
-            {
-                return (symbol, invokedMethod.ReturnType);
-            }
-
-            if (symbol is null &&
-                expression is IdentifierNameSyntax receiverIdentifier &&
-                TryLookupValueSymbolByName(receiverIdentifier.Identifier.ValueText) is { } visibleSymbol)
-            {
-                symbol = visibleSymbol;
-            }
-
-            var type = expression is NameOfExpressionSyntax
-                ? GetContextualType(expression)
-                : null;
-            if (type is not null && type.TypeKind != TypeKind.Error)
-                return (symbol, type);
-
-            type = GetTypeFromSymbol(symbol);
-            if (type is not null && type.TypeKind != TypeKind.Error)
-                return (symbol, type);
-
-            if (TryGetNullableSuppressionReceiverType(expression, out var suppressedReceiverType))
-                return (symbol, suppressedReceiverType);
-
-            var binderSymbol = GetContextualBinder(expression).BindSymbol(expression).Symbol?.UnderlyingSymbol;
-            if (binderSymbol is not null)
-            {
-                symbol = binderSymbol;
-                type = GetTypeFromSymbol(symbol);
-                if (type is not null && type.TypeKind != TypeKind.Error)
-                    return (symbol, type);
-            }
-
-            type = GetContextualType(expression);
-            if ((type is null || type.TypeKind == TypeKind.Error) &&
-                TryGetNullableSuppressionReceiverType(expression, out suppressedReceiverType))
-            {
-                type = suppressedReceiverType;
-            }
-
-            return (symbol, type);
-        }
-
-        bool TryGetNullableSuppressionReceiverType(
-            ExpressionSyntax expression,
-            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? receiverType)
-        {
-            receiverType = null;
-            if (expression is not PostfixOperatorExpressionSyntax
-                {
-                    Kind: SyntaxKind.SuppressNullableWarningExpression
-                } suppression)
-            {
-                return false;
-            }
-
-            // The semantic result also covers carrier unwrap, whose payload can
-            // have entirely different members from the carrier itself.
-            if (IsInSemanticModel(suppression))
-            {
-                var unwrapped = model.GetTypeInfo(suppression).Type;
-                if (unwrapped is { TypeKind: not TypeKind.Error })
-                {
-                    receiverType = unwrapped;
-                    return true;
-                }
-            }
-
-            TypeSymbol? operandType = null;
-            if (suppression.Expression is DefaultExpressionSyntax &&
-                TryGetTargetTypedDefaultSuppressionReceiverType(suppression, out var defaultTargetType))
-            {
-                operandType = defaultTargetType.GetDefaultValueType();
-            }
-            else
-            {
-                var operandInfo = IsInSemanticModel(suppression.Expression)
-                    ? model.GetTypeInfo(suppression.Expression)
-                    : default;
-                operandType = operandInfo.Type ?? operandInfo.ConvertedType;
-            }
-
-            if (operandType is null || operandType.TypeKind == TypeKind.Error)
-                return false;
-
-            receiverType = operandType.GetNonNullableType();
-            return receiverType.TypeKind != TypeKind.Error;
-        }
-
-        bool TryGetTargetTypedDefaultSuppressionReceiverType(
-            PostfixOperatorExpressionSyntax suppression,
-            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? targetType)
-        {
-            targetType = null;
-            if (suppression.Parent is not MemberAccessExpressionSyntax memberAccess ||
-                !IsSameSyntaxNode(memberAccess.Expression, suppression))
-            {
-                return false;
-            }
-
-            var context = memberAccess.Parent;
-            if (context is ReturnStatementSyntax returnStatement &&
-                returnStatement.Expression is { } returnExpression &&
-                IsSameSyntaxNode(returnExpression, memberAccess))
-            {
-                targetType = TryGetContainingReturnType(returnStatement);
-                return targetType is not null && targetType.TypeKind != TypeKind.Error;
-            }
-
-            if (context is ReturnExpressionSyntax returnExpressionSyntax &&
-                IsSameSyntaxNode(returnExpressionSyntax.Expression, memberAccess))
-            {
-                targetType = TryGetContainingReturnType(returnExpressionSyntax);
-                return targetType is not null && targetType.TypeKind != TypeKind.Error;
-            }
-
-            return false;
-        }
-
-        TypeSymbol? TryGetContainingReturnType(SyntaxNode node)
-        {
-            foreach (var ancestor in node.Ancestors())
-            {
-                switch (ancestor)
-                {
-                    case BaseMethodDeclarationSyntax methodDeclaration
-                        when model.GetDeclaredSymbol(methodDeclaration) is MethodSymbol method:
-                        return method.ReturnType;
-
-                    case FunctionStatementSyntax functionStatement
-                        when model.GetDeclaredSymbol(functionStatement) is MethodSymbol function:
-                        return function.ReturnType;
-
-                    case AccessorDeclarationSyntax accessor
-                        when model.GetDeclaredSymbol(accessor) is MethodSymbol accessorMethod:
-                        return accessorMethod.ReturnType;
-                }
-            }
-
-            return null;
-        }
-
-        static bool IsSameSyntaxNode(SyntaxNode left, SyntaxNode right)
-            => left.Kind == right.Kind &&
-               left.Span == right.Span &&
-               ReferenceEquals(left.SyntaxTree, right.SyntaxTree);
 
         IEnumerable<Symbol> GetNamespaceCompletionMembers(NamespaceSymbol scope)
             => MemberAccessCompletion.NamespaceMembers(model.Compilation, binder, scope);
@@ -980,9 +556,7 @@ public static class CompletionProvider
             if (ValueCompletion.HasNullAlternative(annotation))
                 return model.Compilation.NullTypeSymbol;
 
-            return model.GetTypeInfo(annotation).Type ?? (TryGetPreferredSymbolInfo(annotation, out var symbolInfo)
-                ? symbolInfo.Symbol?.UnderlyingSymbol as TypeSymbol
-                : null);
+            return model.GetTypeInfo(annotation).Type ?? receivers.PreferredSymbol(annotation)?.UnderlyingSymbol as TypeSymbol;
         }
 
         TypeSymbol? TryGetValueTargetType(SyntaxToken currentToken)
@@ -1004,9 +578,9 @@ public static class CompletionProvider
             if (ValueCompletion.GetAssignmentLeft(currentToken, position) is not { } left)
                 return null;
 
-            var symbol = TryGetPreferredSymbolInfo(left, out var info)
-                ? info.Symbol?.UnderlyingSymbol
-                : TryResolveReceiverSymbol(left);
+            var symbol = receivers.PreferredSymbol(left)?.UnderlyingSymbol;
+            if (symbol is null && left is IdentifierNameSyntax identifier)
+                symbol = receivers.LookupValue(identifier);
             if (symbol is not null)
             {
                 foreach (var reference in symbol.DeclaringSyntaxReferences)
@@ -1017,7 +591,7 @@ public static class CompletionProvider
                 }
             }
 
-            return GetTypeFromSymbol(symbol) ?? GetContextualType(left);
+            return GetTypeFromSymbol(symbol) ?? receivers.ContextualType(left);
         }
 
         TypeSymbol? TryGetAttributeArgumentTargetType(MemberBindingExpressionSyntax memberBinding)
@@ -1198,7 +772,7 @@ public static class CompletionProvider
 
         if (PipeCompletion.Create(token, position) is { } pipeSite)
         {
-            if (TryGetExpressionType(pipeSite.Pipe.Left) is { TypeKind: not TypeKind.Error } pipeReceiverType)
+            if (receivers.ExpressionType(pipeSite.Pipe.Left) is { TypeKind: not TypeKind.Error } pipeReceiverType)
                 AddPipeTargetCompletions(pipeReceiverType, pipeSite);
 
             return completions;
@@ -1482,13 +1056,7 @@ public static class CompletionProvider
             }
             else
             {
-                (symbol, type) = ResolveReceiver(access.Receiver);
-            }
-
-            if (access.Receiver is IdentifierNameSyntax identifier && MemberAccessCompletion.NeedsReceiverFallback(symbol, type))
-            {
-                symbol = TryResolveReceiverSymbol(identifier);
-                type = GetTypeFromSymbol(symbol) ?? type;
+                (symbol, type) = receivers.Resolve(access.Receiver);
             }
 
             access.AddItems(model, binder, token, symbol, type,

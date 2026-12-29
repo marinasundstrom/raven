@@ -20,6 +20,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Member receiver resolution (2026-12-29)
+
+Ported receiver resolution for member completion, including suppressed
+nullable receivers, target-typed defaults, calls and `nameof`. The two
+providers now use the semantic model's symbol query and visible values
+instead of choosing caches and rebuilding pattern scopes. Fallback lookup
+keeps the first name match while searching for a value symbol, avoiding
+a temporary array. No performance measurement was made for this change.
+
+The [block visibility regression](syntactic-and-semantic-stabilization.md#receiver-scope-during-completion)
+failed through the C# completion service before the change and passed
+afterwards. On .NET 11, 455 shared cases matched by name. The wider C#
+suite retained all 572 baseline cases and passed 582. The 71-input Raven
+component passed IL verification and ran against the existing hybrid
+library. This check did not rebuild the whole library or run native neoCLR.
+
 ## Ordinary and conditional member completion (2026-12-29)
 
 Combined the two member access paths and ported caret selection,

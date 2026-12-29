@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed member completion suggesting members of a local after its
+  declaring block had ended.
+
 - Conditional member completion now suppresses suggestions for calls
   returning `unit` or `void` even when the method symbol is unavailable.
 
