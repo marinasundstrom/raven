@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class BlockBinder : FunctionReturnServices {
+    func FunctionReturnServices.AsStatement(expression: BoundExpression) -> BoundStatement =>
+        ExpressionToStatement(expression)
+
+    func FunctionReturnServices.CanConvert(expression: BoundExpression) -> bool =>
+        ShouldAttemptConversion(expression)
+
+    func FunctionReturnServices.ConvertTask(method: MethodSymbol, expression: BoundExpression,
+        syntax: ExpressionSyntax) -> BoundExpression {
+        let success = TryConvertTaskLikeAsyncReturnExpression(method, expression, syntax, out let converted)
+        if !success {
+            DiagnosticBagExtensions.ReportAsyncTaskReturnCannotHaveExpression(Diagnostics,
+                method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+        }
+        return converted
+    }
+
+    func FunctionReturnServices.ConvertValue(target: TypeSymbol, expression: BoundExpression,
+        syntax: ExpressionSyntax) -> BoundExpression {
+        if IsAssignable(target, expression, out let conversion) {
+            return ApplyConversion(expression, target, conversion, syntax)
+        }
+
+        ReportCannotConvertExpressionToType(expression, target, syntax.GetLocation())
+        return expression
+    }
+
+    func FunctionReturnServices.ValidateReturn(method: MethodSymbol, target: TypeSymbol,
+        expression: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression {
+        let value: BoundExpression = if ReportStructUnionReturnMayBeDefault(target, expression, syntax) {
+            BoundErrorExpression(target, null, BoundExpressionReason.OtherError)
+        } else {
+            expression
+        }
+        return ValidateByRefReturnExpression(method, value, syntax)
+    }
+}

@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port function returns and statement binding hooks (2026-12-29)
+
+`BlockBinder.Functions.rvn` supplies the five function-return services.
+It preserves the converted expression when async return validation reports
+an error and checks for default struct unions before validating by-ref returns.
+
+`BlockBinder.Statements.rvn` supplies the seven statement overrides for
+macro expansion, lock support, local declarations, reachability, loop binding
+and attribute validation. The loop binder runs inside its execution scope.
+Only diagnostic binding reports unreachable statements, and only after
+successful control-flow analysis. A typed `if let` unwraps the optional
+analysis result.
+
+The .NET 11 component harness verified all 12 new entry points, bringing
+the total to 485 methods across 51 BlockBinder partials. Both the first
+Raven assembly and its hybrid rebuild passed IL verification and type loading.
+The C# reference and both hybrids passed the same 780 focused tests,
+7,709 broader parity tests, 274 adjacent tests and 30 explicit break,
+continue and goto tests, including diagnostic spans for unreachable code.
+These checks exercise compiler components on .NET. Native execution
+and a fully self-hosted compiler remain outside this validation.
+
 ## Infer neoCLR string maps using checked construction (2026-12-29)
 
 Removing the explicit map annotation from the native collection fixture
