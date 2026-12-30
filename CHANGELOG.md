@@ -11,6 +11,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   during workspace restore and reads desktop targeting packs from NuGet.
   This restores metadata lookup and hover on non-Windows development hosts.
 
+- SDK builds that pass explicit references and a base framework now retain
+  the matching platform target when looking up restored NuGet assets.
+
 - Fixed first-build errors after compiler generators rename or delete
   source files in an existing checkout.
 

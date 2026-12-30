@@ -1150,13 +1150,26 @@ if (skipDefaultRavenCoreLookup)
     options = options.WithFrameworkProjectionMode(FrameworkProjectionMode.None);
 if (targetFrameworkTfm?.StartsWith("netnano", StringComparison.OrdinalIgnoreCase) == true)
     options = options.WithSynthesizeStructuralToString(false);
+
+// SDK builds can provide the base TFM for the compiler and explicit target
+// references. Evaluate the project against the platform NuGet actually restored.
+var evaluationFramework = targetFrameworkTfm;
+if (!restoreProjectReferences && !includeFrameworkReferences &&
+    targetFrameworkTfm is not null && targetFrameworkMoniker.TargetPlatform is null &&
+    TargetFrameworkMoniker.TryParse(projectTargetFramework, out var declared) &&
+    declared is { TargetPlatform: not null } &&
+    declared.Framework == targetFrameworkMoniker.Framework && declared.Version == targetFrameworkMoniker.Version)
+{
+    evaluationFramework = projectTargetFramework;
+}
+
 var workspace = RavenWorkspace.Create(
     targetFramework: targetFramework,
     projectSystemService: new MsBuildProjectSystemService(
         RavenProjectConventions.Default,
         true,
         projectConfiguration,
-        targetFrameworkTfm,
+        evaluationFramework,
         includeFrameworkReferences,
         new[] { ravenMacrosPath, ravenCodeAnalysisPath }.OfType<string>(),
         allowPackageRestore: restoreProjectReferences,

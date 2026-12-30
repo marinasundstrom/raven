@@ -302,6 +302,13 @@ versions or installed SDK packs. For example, `net10.0-windows` uses
 managed references for the requested profiles, including shared assemblies.
 A Windows Forms project does not implicitly import WPF-only types.
 
+For builds with `--no-project-restore` and `--no-framework-references`,
+the compiler can receive the base framework and explicit references from
+MSBuild. If `--framework net10.0` matches the base of a project declaring
+`net10.0-windows`, the driver preserves the platform for project evaluation
+and NuGet target selection. A different framework version or an explicit
+platform override still takes precedence.
+
 If hover cannot resolve package types, check the project-load warning in
 the Raven output channel. An SDK error such as `NETSDK1100` means restore
 failed before semantic lookup. Check the target framework and evaluated

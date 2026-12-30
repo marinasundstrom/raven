@@ -4,8 +4,11 @@ namespace Raven.CodeAnalysis.Tests;
 
 public partial class TargetCoreSelectionTests
 {
-    [Fact]
-    public async Task CompilerDriverKeepsProjectTargetReferencesIsolated()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("net11.0")]
+    [InlineData("net11.0-windows")]
+    public async Task CompilerDriverKeepsProjectTargetReferencesIsolated(string framework)
     {
         var compiler = Path.Combine(AppContext.BaseDirectory, "rvnc.dll");
         var dependencies = Path.ChangeExtension(typeof(TargetCoreSelectionTests).Assembly.Location, ".deps.json");
@@ -20,7 +23,7 @@ public partial class TargetCoreSelectionTests
             File.WriteAllText(project, $$"""
                 <Project Sdk="Microsoft.NET.Sdk">
                   <PropertyGroup>
-                    <TargetFramework>net11.0</TargetFramework>
+                    <TargetFramework>{{framework}}</TargetFramework>
                     <OutputType>Library</OutputType>
                     <RavenMetadataCoreAssemblyName>System.Runtime</RavenMetadataCoreAssemblyName>
                     <RavenTargetCoreAssemblyName>System.Runtime</RavenTargetCoreAssemblyName>
@@ -30,10 +33,16 @@ public partial class TargetCoreSelectionTests
                   </PropertyGroup>
                   <ItemGroup>
                     <Compile Include="Main.rvn" />
+                    <PackageReference Include="Fixture" Version="1.0.0" />
                     <Reference Include="System.Runtime"><HintPath>{{System.Security.SecurityElement.Escape(core)}}</HintPath></Reference>
                   </ItemGroup>
                 </Project>
                 """);
+            var obj = Directory.CreateDirectory(Path.Combine(directory, "obj"));
+            File.WriteAllText(Path.Combine(obj.FullName, "project.assets.json"), $$$"""
+                {"targets":{"{{{framework}}}":{}}, "libraries":{}}
+                """);
+
             async Task<(int ExitCode, string Output)> Compile(string outputDirectory)
             {
                 var info = new System.Diagnostics.ProcessStartInfo("dotnet")
@@ -45,6 +54,8 @@ public partial class TargetCoreSelectionTests
                 };
                 foreach (var argument in new[] { "exec", "--depsfile", dependencies, compiler, project, "--framework", "net11.0", "--no-project-restore", "-o", outputDirectory })
                     info.ArgumentList.Add(argument);
+                if (framework == "net11.0-windows")
+                    info.ArgumentList.Add("--no-framework-references");
                 using var process = System.Diagnostics.Process.Start(info)!;
                 var stdout = process.StandardOutput.ReadToEndAsync();
                 var stderr = process.StandardError.ReadToEndAsync();
