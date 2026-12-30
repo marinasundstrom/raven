@@ -22,6 +22,10 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Validate the updated C#-seeded library at b7d9263d9 (2026-12-30)
+
+All 10,336 cases passed on .NET 11 using the pinned suite. The 10,272 C# cases matched by name and multiplicity. The remaining 64 are Raven-only contract, generation and ownership checks. The host for the next self-rebuild contains the identical Raven library and no C# compiler DLL. These results cover the first generation, before the friend-access allocation change and later coverage additions.
+
 ## Verify the bound literal printer in the whole Raven library (2026-12-30)
 
 The C# seed at `b67645bad` built 3,038 pinned Raven sources through `b7d9263d9` on .NET 11 with portable async. Emission took 58 minutes 48 seconds. The 7,807,488-byte library has SHA-256 `13412165bf091c893ff840b08f5941c7761e4478bee1a4e395ee23ded08b0075`. The updated standalone test host used that exact library without the C# compiler DLL.
