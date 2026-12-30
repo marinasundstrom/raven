@@ -22,6 +22,50 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Qualify the whole library before integration (2026-12-30)
+
+At `8cfef4d61` on macOS arm64 with .NET SDK 11.0.100, the C# seed and
+the first Raven library each compiled the same 3,038 Raven sources
+(1,994 tracked and 1,044 generated), 194 references and one resource.
+Both builds used portable async state machines. The self-build host had
+no C# compiler library. Both 7,815,680-byte images passed the duplicate
+type scan. Only the PE timestamp and module ID differed. Their normalized
+SHA-256 was `26965369a3e1fc9966c10f80348f7f2fc9d6bccdd254aafa59f97a4f02c0ad81`.
+
+| Compiler under test | Passed | SHA-256 of compiler library |
+| --- | ---: | --- |
+| C# | 21,317 | `03f6fe49d7ae1749e7c2f28ebcd92016bca1d88da198ac8fe67b082355cda85c` |
+| Raven built by C# | 21,387 | `81d87f829b003727d82aa4ad7c232b643d6af743f7fb33bc01c4cf4e33fca76e` |
+| Raven built by Raven | 21,387 | `283d6338648cce870a2ea4614b303c4b1963693c54ff838a8ce9629868a6325d` |
+
+These serial runs used frozen MSBuild inputs and direct library references.
+CompareResults matched shared case names and counts and all 70 additional
+Raven cases. The 14 markup tests also passed alone on all three builds.
+The earlier parallel-only nullable receiver failure remains unexplained.
+See the [coverage exclusions](bootstrap-procedure.md#audit-the-test-sources-before-comparing-reports)
+and [consumer compatibility review](post-port-design-review.md). C# callers
+could use the extension methods, getters and record constructors tested.
+This does not establish binary interchangeability.
+
+The C# driver used each library in turn. All nine .NET 11 producer/consumer
+pairs read a record through optional and named arguments, printed 42 and
+73, and reported RAV1503 at (5,33) for a string passed as an integer.
+For native neoCLR, the metadata library and self-struct fixture came from
+neoCLR `5fd9e349d`. The runtime executable SHA-256 was
+`4c3a6f0db85908b2ccf6650fbb68ad2930dc11aa5bd57902b5242f136daafe08`.
+All 27 assignments of the three compilers to library, forwarder and app
+printed 42, 73 and 91 on the interpreter and JIT. Each rejected the three
+invalid inputs. Independent single-compiler runs agreed on the RAV0320
+messages and locations after removing temporary paths.
+
+The in-checkout enum probe exposed an implicit CLI reference. After
+`b35136394`, five MSBuild checks passed and all three drivers produced
+8 and 6 on both native engines with explicit JIT reflection roots. DAM2004
+remains. Each driver also built the Hello World source with the repository
+targets on .NET 10 and returned 42 for input 42. The MSBuild change is
+outside the frozen library inputs. Repeat the ordinary project builds on
+integrated main before treating this as integrated qualification.
+
 ## Restore in-memory macro dependency lookup after framework isolation (2026-12-30)
 
 The ordered NuGet, EF Core and minimal API sequence passed against both
