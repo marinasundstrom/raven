@@ -276,6 +276,131 @@ All 8,337 shared cases passed on both implementations on .NET 11. These
 measurements do not establish end-to-end compile times or native neoCLR
 performance.
 
+## Post-bootstrap incremental diagnostics
+
+On 2026-12-30 we replayed [the pricing and invoice edits](../../../tools/IncrementalDiagnosticsProbe/README.md)
+on .NET 11.0.0, SDK 11.0.100, Apple M1, macOS arm64. The C# seed
+(Debug) and the self-built Raven library compile Raven source. Roslyn 5.9.0
+compiles equivalent C# source. The Roslyn package, language semantics and
+document APIs differ, so use it as an editor workload reference. These are
+compiler measurements. They exclude LSP scheduling and publication, CLI
+startup, analyzers and neoCLR execution.
+
+The baseline binaries came from the integrated bootstrap at `033f4ed77`.
+Compiler sources were unchanged through the branch point at `1c710c192`.
+The updated libraries include lazy macro caches (`7ee780df2`), reuse of
+explicit .NET metadata images within a validated session (`dff70ca0f`)
+and missing operand diagnostics (`439dffb37`). The existing Raven host
+rebuilt the updated Raven sources. See the [matrix inputs](incremental-diagnostics/matrix/inputs.json)
+and [comparison inputs](incremental-diagnostics/comparison/inputs.json)
+for binary and reference hashes. The probe revision was `2722c045f`.
+
+### Correctness before timing
+
+An unfinished `return units *` before a closing brace originally passed
+syntax checks on both a fresh parse and an incremental edit. Comparing
+those paths alone would have missed the bug. The explicit expectation
+of `RAV1000` stopped the old seed before timing. The before/after comparison
+therefore uses only a valid method body edit, alternating the multiplier
+between two and three.
+
+Both implementations passed the same 1,516 focused .NET tests with
+matching names and outcomes, including parser, incremental reuse, macro,
+metadata and diagnostics coverage. The [36 checks](incremental-diagnostics/matrix/checks.jsonl)
+cover six workloads at two sizes on three compilers. Each checked the
+original, edited and repaired states against fresh compilations and
+expected diagnostics, emission and execution where valid. Both Raven
+libraries agreed, including the diagnostic in the unchanged caller.
+
+### Cost per operation
+
+Each entry is the median of five round averages after six warmup operations
+in a separate Release probe process per compiler, size and case. A round
+has six alternating edits or 500 cached queries. The probe used workstation
+GC, four logical processors and disabled tiered compilation. Timings include
+the edit, workspace update where applicable, query and diagnostic check.
+Fresh verification, execution and forced collections were outside timing.
+
+For 32 files, each cell shows **wall ms / process CPU ms / allocated bytes**
+per operation across all managed threads. See [all rounds at both sizes](incremental-diagnostics/matrix/rounds.csv).
+
+| Workload | C# seed | Self-built Raven | Roslyn |
+|---|---:|---:|---:|
+| Cached query | 0.0047 / 0.0049 / 936 | 0.0043 / 0.0045 / 1,144 | 0.0105 / 0.0175 / 3,740 |
+| Syntax error | 0.233 / 0.251 / 112,567 | 0.132 / 0.149 / 98,339 | 0.060 / 0.132 / 19,512 |
+| Add a space | 31.94 / 31.67 / 16,018,065 | 29.21 / 29.16 / 16,044,081 | 0.378 / 0.613 / 81,103 |
+| Change multiplier | 32.85 / 32.78 / 17,691,081 | 31.82 / 31.66 / 17,752,169 | 0.418 / 0.643 / 81,040 |
+| Unknown name | 37.57 / 37.20 / 18,798,180 | 38.83 / 38.06 / 18,864,891 | 0.427 / 0.641 / 83,620 |
+| Rename method | 37.08 / 36.90 / 19,259,648 | 36.58 / 36.41 / 19,472,491 | 0.379 / 0.563 / 85,761 |
+
+A cached result is cheap. Adding just one space still allocated about
+16 MB even though both Raven implementations recorded zero binding passes.
+Each multiplier and unknown-name edit recorded one incremental pass,
+while renaming the method recorded a full pass. Binding counters alone
+cannot tell us whether interactive requests are cheap.
+
+Across 30 multiplier edits the post-collection managed heap grew by 960
+bytes in each Raven process. Working set grew by 5.3 MB for the seed and
+3.2 MB for the self-build. These short runs measure allocation pressure
+and endpoint differences. They cannot establish long-term retention.
+
+### Baseline comparison
+
+We ran the same body workload in [baseline-first order](incremental-diagnostics/comparison/rounds.csv)
+within each implementation, then [reversed the compiler order](incremental-diagnostics/reverse/rounds.csv).
+Both runs showed about 7.95 MB less allocation per edit at 32 files and
+7.92 MB less at two files. MB here means one million bytes.
+
+| 32 files | MB before → after | Wall ms before → after | Reverse order wall ms before → after |
+|---|---:|---:|---:|
+| Seed | 25.64 → 17.69 | 45.80 → 33.29 | 40.20 → 32.03 |
+| Self-built | 25.71 → 17.75 | 36.58 → 32.35 | 38.92 → 30.04 |
+
+The allocation reduction of about 31% reproduced in both orders. Other
+builds and background services were active. The two-file seed baseline
+varied from 84.36 to 37.30 ms between runs. Treat the lower median
+latencies as directional evidence until repeated on an isolated machine.
+
+### Isolating macro cache costs
+
+A separate [allocation probe](incremental-diagnostics/macro-allocations.csv)
+used 32 one-method classes without macros and the same reference pack.
+After compilation diagnostics, it warmed each action 50 times and measured
+current-thread bytes across seven rounds of 500 calls. The C# comparison
+stopped at `7ee780df2` (`seed-lazy`). The self-built comparison includes
+all three fixes. Median bytes per call were as follows.
+
+| Action | Seed before | Seed after | Self before | Self after |
+|---|---:|---:|---:|---:|
+| Create a transient semantic model | 22,024 | 20,856 | 22,016 | 20,848 |
+| Get cached model diagnostics | 200 | 136 | 200 | 136 |
+| Get observed macro paths across the compilation | 4,984 | 376 | 10,184 | 456 |
+| Get compilation diagnostics | 7,256 | 5,208 | 8,160 | 6,112 |
+
+The compilation still collects results across trees. The shared regression
+test measures the narrower operation on one warmed model, which allocated
+zero bytes across 1,000 observations in both implementations.
+
+### Where to investigate next
+
+Two separate C# seed allocation traces of the 32-file body case included
+startup, warmup and five rounds of ten edits. In the baseline, 29.7% of
+sampled bytes were attributed to the metadata path load via
+`LoadMetadataAssembly`. After the changes, stacks containing
+`DotNetHostRuntime.FindLoadedAssembly` accounted for 52.1% of 1.04 GB
+sampled, up from 35.5% of 1.49 GB. That is roughly the same absolute volume.
+These are inclusive allocation samples from `dotnet-trace --profile gc-verbose`,
+not CPU shares. See the [baseline](incremental-diagnostics/before.txt)
+and [updated](incremental-diagnostics/after.txt) summaries. The first line
+is sampled bytes, followed by allocated types, inclusive frames and call paths.
+
+Investigate repeated assembly enumeration and identity lookup first.
+Any index must preserve load order, see newly loaded assemblies, respect
+framework isolation and avoid rooting collectible contexts. Also measure
+the cost of checking compiler plugin markers on ordinary projects before
+changing macro discovery. Recheck edits that introduce and remove macros
+and changes to external macro inputs separately.
+
 ## Instrumentation during compiler porting
 
 PerformanceInstrumentation is maintained in C# and Raven, with separate Raven

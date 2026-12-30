@@ -25,7 +25,7 @@ The self-build established that Raven can compile the library. It did not
 exercise long sequences of edits in a running compiler. Keep both
 implementations active while checking the behavior and cost of these edits.
 Use the [incremental diagnostics suite](../../../tools/IncrementalDiagnosticsProbe/README.md)
-with the exact binaries under test.
+with the exact binaries under test. See the [first measurements and allocation traces](../api/performance.md#post-bootstrap-incremental-diagnostics).
 
 1. State the expected outcome before measuring. Include valid edits, broken
    input and repair, an unchanged caller affected by an API edit, and a

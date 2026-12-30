@@ -1,0 +1,45 @@
+1043122304
+28,3% System.String
+23,4% System.Byte[]
+10,3% System.Reflection.PortableExecutable.CoffHeader
+9,9% System.Reflection.AssemblyName
+3,1% System.Version
+2,8% System.Reflection.Metadata.MetadataReader
+2,2% System.Globalization.CultureInfo
+1,6% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem
+1,3% System.Reflection.RuntimeAssembly[]
+0,9% <DescendantTokens>d__70
+0,7% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem[]
+0,6% System.Int32[]
+0,5% System.Object
+0,5% System.Object[]
+
+99,2% Workspace.GetDocumentDiagnostics
+96,4% Compilation.CollectDocumentDiagnostics
+96,4% Compilation.GetDocumentDiagnostics
+86,8% Compilation.Setup
+86,8% Compilation.EnsureSetup
+86,8% Compilation+BootstrapCompilationServices.EnsureSetup
+86,8% Compilation.GetSetupDiagnostic
+86,8% Compilation.Raven.CodeAnalysis.DiagnosticSetupServices.GetSetupDiagnostic
+69,5% Compilation.LoadReference
+69,4% Metadata.DotNetSemanticDataLoader.LoadReference
+69,4% Metadata.CompositeSemanticDataLoader.LoadReference
+57,4% Targets.DotNetHostRuntime.RegisterRuntimeAssembly
+57,4% Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly
+52,1% Targets.DotNetHostRuntime.FindLoadedAssembly
+
+40,8% Targets.DotNetHostRuntime.FindLoadedAssembly -> Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference
+11,0% Targets.DotNetHostRuntime.FindLoadedAssembly -> Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0
+8,1% Macros.MacroAssemblyMetadata.HasCompilerPluginMarker -> Compilation.GetActiveMacroReferences -> Compilation.Setup -> Compilation.EnsureSetup
+5,8% Metadata.DotNetSemanticDataLoader.FindReferenceCoreAssemblyIdentity -> Metadata.DotNetSemanticDataLoader.OpenSession -> Targets.DotNetMetadataServices.InitializeSemanticData -> Targets.DotNetCompilationServices.InitializeSemanticData
+4,8% Metadata.DotNetMetadataContextFactory.ReadAssemblyName -> Metadata.DotNetSemanticDataLoader.LoadMetadataAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+2,1% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+1,9% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0 -> Symbols.PEModuleSymbol..ctor
+1,6% SemanticModel..ctor -> Compilation.<.ctor>b__77_0 -> SemanticModelStore`1[System.__Canon].GetOrCreate -> Compilation.TryGetSemanticModel
+1,5% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<ChildNodes>d__24.MoveNext
+1,5% Symbols.PEModuleSymbol..ctor -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+1,4% Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference -> Compilation.LoadReference
+1,3% Symbols.PEAssemblySymbol.get_Name -> Compilation+<>c__DisplayClass564_0.<FindReferenceType>b__0 -> Compilation.FindReferenceType -> Compilation.LookupReferenceType
+1,2% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0
+1,2% SemanticModel+SemanticBindingState..ctor -> SemanticModel..ctor -> Compilation.<.ctor>b__77_0 -> SemanticModelStore`1[System.__Canon].GetOrCreate

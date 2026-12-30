@@ -1,0 +1,113 @@
+compiler,case,round,bytesPerOperation
+old-seed,new model,0,22024
+old-seed,new model,1,22024.608
+old-seed,new model,2,22024
+old-seed,new model,3,22024
+old-seed,new model,4,22024
+old-seed,new model,5,22024
+old-seed,new model,6,22024
+old-seed,cached model,0,200
+old-seed,cached model,1,200
+old-seed,cached model,2,200
+old-seed,cached model,3,200
+old-seed,cached model,4,200
+old-seed,cached model,5,200
+old-seed,cached model,6,200
+old-seed,dependencies,0,4984
+old-seed,dependencies,1,4984
+old-seed,dependencies,2,4984
+old-seed,dependencies,3,4984
+old-seed,dependencies,4,4984
+old-seed,dependencies,5,4984
+old-seed,dependencies,6,4984
+old-seed,full query,0,7256
+old-seed,full query,1,7256
+old-seed,full query,2,7256
+old-seed,full query,3,7256
+old-seed,full query,4,7256
+old-seed,full query,5,7256
+old-seed,full query,6,7256
+seed-lazy,new model,0,20856
+seed-lazy,new model,1,20856
+seed-lazy,new model,2,20856
+seed-lazy,new model,3,20856
+seed-lazy,new model,4,20856
+seed-lazy,new model,5,20856
+seed-lazy,new model,6,20856
+seed-lazy,cached model,0,136
+seed-lazy,cached model,1,136
+seed-lazy,cached model,2,136
+seed-lazy,cached model,3,136
+seed-lazy,cached model,4,136
+seed-lazy,cached model,5,136
+seed-lazy,cached model,6,136
+seed-lazy,dependencies,0,376
+seed-lazy,dependencies,1,376
+seed-lazy,dependencies,2,376
+seed-lazy,dependencies,3,376
+seed-lazy,dependencies,4,376
+seed-lazy,dependencies,5,376
+seed-lazy,dependencies,6,376
+seed-lazy,full query,0,5208
+seed-lazy,full query,1,5208
+seed-lazy,full query,2,5208
+seed-lazy,full query,3,5208
+seed-lazy,full query,4,5208
+seed-lazy,full query,5,5208
+seed-lazy,full query,6,5208
+old-self,new model,0,22016
+old-self,new model,1,22016.4
+old-self,new model,2,22016
+old-self,new model,3,22016
+old-self,new model,4,22016
+old-self,new model,5,22016
+old-self,new model,6,22016
+old-self,cached model,0,200
+old-self,cached model,1,200
+old-self,cached model,2,200
+old-self,cached model,3,200
+old-self,cached model,4,200
+old-self,cached model,5,200
+old-self,cached model,6,200
+old-self,dependencies,0,10184
+old-self,dependencies,1,10184
+old-self,dependencies,2,10184
+old-self,dependencies,3,10184
+old-self,dependencies,4,10184
+old-self,dependencies,5,10184
+old-self,dependencies,6,10184
+old-self,full query,0,8160
+old-self,full query,1,8160
+old-self,full query,2,8160
+old-self,full query,3,8160
+old-self,full query,4,8160
+old-self,full query,5,8160
+old-self,full query,6,8160
+self,new model,0,20848
+self,new model,1,20848
+self,new model,2,20848
+self,new model,3,20848
+self,new model,4,20848
+self,new model,5,20848
+self,new model,6,20848
+self,cached model,0,136
+self,cached model,1,136
+self,cached model,2,136
+self,cached model,3,136
+self,cached model,4,136
+self,cached model,5,136
+self,cached model,6,136
+self,dependencies,0,456
+self,dependencies,1,456
+self,dependencies,2,456
+self,dependencies,3,456
+self,dependencies,4,456
+self,dependencies,5,456
+self,dependencies,6,456
+self,full query,0,6112
+self,full query,1,6112
+self,full query,2,6112
+self,full query,3,6112
+self,full query,4,6112
+self,full query,5,6112
+self,full query,6,6112

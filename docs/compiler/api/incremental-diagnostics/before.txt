@@ -1,0 +1,45 @@
+1488369040
+41,0% System.Byte[]
+19,3% System.String
+6,3% System.Reflection.PortableExecutable.CoffHeader
+6,2% System.Reflection.AssemblyName
+3,7% System.Reflection.Metadata.MetadataReader
+2,0% System.Version
+1,6% System.Globalization.CultureInfo
+1,4% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem
+1,3% System.Reflection.RuntimeAssembly[]
+1,1% System.Object
+1,0% System.Int32[]
+0,7% System.Object[]
+0,5% <DescendantTokens>d__70
+0,4% VolatileNode[System.Type,Raven.CodeAnalysis.TypeSymbol][]
+
+99,1% Workspace.GetDocumentDiagnostics
+97,2% Compilation.CollectDocumentDiagnostics
+97,2% Compilation.GetDocumentDiagnostics
+90,5% Compilation.Setup
+90,5% Compilation.EnsureSetup
+90,5% Compilation+BootstrapCompilationServices.EnsureSetup
+90,5% Compilation.GetSetupDiagnostic
+90,5% Compilation.Raven.CodeAnalysis.DiagnosticSetupServices.GetSetupDiagnostic
+78,4% Compilation.LoadReference
+78,2% Metadata.DotNetSemanticDataLoader.LoadReference
+78,2% Metadata.CompositeSemanticDataLoader.LoadReference
+40,3% Targets.DotNetHostRuntime.RegisterRuntimeAssembly
+40,3% Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly
+35,5% Targets.DotNetHostRuntime.FindLoadedAssembly
+
+29,7% Metadata.DotNetMetadataSession.LoadFromPath -> Metadata.DotNetSemanticDataLoader.LoadMetadataAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+28,7% Targets.DotNetHostRuntime.FindLoadedAssembly -> Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference
+6,6% Targets.DotNetHostRuntime.FindLoadedAssembly -> Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0
+5,7% Macros.MacroAssemblyMetadata.HasCompilerPluginMarker -> Compilation.GetActiveMacroReferences -> Compilation.Setup -> Compilation.EnsureSetup
+4,1% Metadata.DotNetSemanticDataLoader.FindReferenceCoreAssemblyIdentity -> Metadata.DotNetSemanticDataLoader.OpenSession -> Targets.DotNetMetadataServices.InitializeSemanticData -> Targets.DotNetCompilationServices.InitializeSemanticData
+3,5% Metadata.DotNetMetadataContextFactory.ReadAssemblyName -> Metadata.DotNetSemanticDataLoader.LoadMetadataAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+2,2% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+1,4% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0 -> Symbols.PEModuleSymbol..ctor
+1,3% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<ChildNodes>d__24.MoveNext
+1,2% Symbols.PEAssemblySymbol.get_Name -> Compilation+<>c.<FindReferenceType>b__564_1 -> Compilation.FindReferenceType -> Compilation.LookupReferenceType
+1,2% Symbols.PEModuleSymbol..ctor -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+1,0% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0
+0,9% Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference -> Compilation.LoadReference
+0,9% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<DescendantTokens>d__70.MoveNext
