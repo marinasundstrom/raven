@@ -46,6 +46,8 @@ public sealed partial class PdbSequencePointTests
         string sourcePath)
     {
         using var peReader = new PEReader(File.OpenRead(assemblyPath));
+        var codeView = Assert.Single(peReader.ReadDebugDirectory(), entry => entry.Type == DebugDirectoryEntryType.CodeView);
+        Assert.Equal(Path.GetFileName(pdbPath), peReader.ReadCodeViewDebugDirectoryData(codeView).Path);
         var metadataReader = peReader.GetMetadataReader();
 
         using var pdbProvider = MetadataReaderProvider.FromPortablePdbStream(File.OpenRead(pdbPath));

@@ -12,6 +12,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - Skip native framework DLLs during .NET emission so Windows web projects
   can resolve the managed ASP.NET Core assemblies.
+- The .NET compiler driver now records the final portable PDB filename in the
+  assembly, so debuggers and symbol services can match it after publication.
 
 ## 0.1.17 - 2026-12-30
 
