@@ -164,6 +164,19 @@ code {
     border-radius: 0.35rem;
 }
 
+.api-content code:not(pre code) {
+    background: var(--raven-inline-code-bg);
+    border: 1px solid var(--border);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+.api-content a > code:not(pre code) {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+
 pre code { padding: 0; font-size: inherit; line-height: inherit; overflow-wrap: inherit; }
 
 .api-signature {

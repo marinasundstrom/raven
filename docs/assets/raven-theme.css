@@ -12,6 +12,7 @@
     --raven-secondary: #188d98;
     --raven-success: #21866f;
     --raven-danger: #bf4b56;
+    --raven-inline-code-bg: #fafafa;
     --raven-code-bg: #ffffff;
     --raven-code-fg: #000000;
     --raven-syntax-keyword: #0000ff;
@@ -44,6 +45,7 @@
     --raven-secondary: #65cad2;
     --raven-success: #69cbb2;
     --raven-danger: #ff8992;
+    --raven-inline-code-bg: var(--raven-surface-raised);
     --raven-code-bg: #1e1e1e;
     --raven-code-fg: #d4d4d4;
     --raven-syntax-keyword: #569cd6;
@@ -72,6 +74,7 @@
         --raven-secondary: #65cad2;
         --raven-success: #69cbb2;
         --raven-danger: #ff8992;
+        --raven-inline-code-bg: var(--raven-surface-raised);
         --raven-code-bg: #1e1e1e;
         --raven-code-fg: #d4d4d4;
         --raven-syntax-keyword: #569cd6;

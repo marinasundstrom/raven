@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+### Documentation
+
+- RavenDoc now gives inline code a subtle background and rounded border in both themes. Linked identifiers are underlined, and long identifiers retain their outline when they wrap.
+
 ### Compiler
 
 - Fixed native dispatch of static and instance interface property getters on constrained type parameters. Explicit generic calls can infer associated unit types from the receiver’s interface conformance, including calls with no value arguments.

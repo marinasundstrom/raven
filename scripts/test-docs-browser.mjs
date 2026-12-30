@@ -48,6 +48,16 @@ try {
         await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
         await page.waitForTimeout(250); // Allow theme styles to settle.
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${path}: overflow at ${width}px`);
+        if (path === 'raven-for-csharp-developers.html') {
+          const inline = await page.locator('.api-content td code').first().evaluate(element => {
+            const style = getComputedStyle(element);
+            return { border: style.borderTopWidth, fg: style.color, bg: style.backgroundColor };
+          });
+          assert.equal(inline.border, '1px', 'Inline code has a visible outline');
+          assert.ok(contrast(inline.fg, inline.bg) >= 4.5, `${theme}: inline code contrast`);
+          assert.equal(await page.locator('pre code').first().evaluate(element =>
+            getComputedStyle(element).borderTopWidth), '0px', 'Fenced code has no inner outline');
+        }
         if (path === 'index.html') {
           const colors = await page.locator('.raven-button-primary').first().evaluate(e => ({ fg: getComputedStyle(e).color, bg: getComputedStyle(e).backgroundColor }));
           assert.ok(contrast(colors.fg, colors.bg) >= 4.5, `${theme}: primary button contrast`);
