@@ -5,11 +5,14 @@ extension, and a lockstep family of compiler libraries as NuGet packages. The
 SDK archive is the canonical installation layout used by direct downloads and
 future package-manager manifests.
 
-The MVP distribution is a .NET 11-hosted toolchain and requires a compatible
-.NET 11 SDK. All processes and plugins loaded by the distributed compiler use
-that host line. This does not restrict application targets: target-specific
-Raven.Core and Raven.Macros package assets allow the .NET 11 toolchain to build
-both net10.0 and net11.0 projects when their targeting packs are installed.
+The SDK compiler, language server and `Raven.CodeAnalysis` NuGet package
+use the stabilized C# implementation. The Raven implementation remains
+available for self-build and parity testing in the repository. See the
+[release notes](../release-notes/0.1.17.md) for the bootstrap results.
+
+The toolchain and its plugins run on .NET 11 and require the .NET 11 SDK.
+The Raven.Core and Raven.Macros packages include assets for both net10.0
+and net11.0 projects. Install the matching targeting packs to build them.
 
 ## SDK layout
 
@@ -56,12 +59,12 @@ both `VERSION` and `sdk/build/Raven.Language.targets`.
 Release builds can be installed directly with the platform installer:
 
 ```bash
-curl -fsSL https://github.com/marinasundstrom/raven/releases/download/v0.1.16/install-raven.sh \
-  | sh -s -- 0.1.16
+curl -fsSL https://github.com/marinasundstrom/raven/releases/download/v0.1.17/install-raven.sh \
+  | sh -s -- 0.1.17
 ```
 
 ```powershell
-$version = "0.1.16"
+$version = "0.1.17"
 Invoke-WebRequest "https://github.com/marinasundstrom/raven/releases/download/v$version/install-raven.ps1" -OutFile install-raven.ps1
 ./install-raven.ps1 -Version $version
 ```
@@ -76,9 +79,9 @@ Add `~/.raven/bin` to PATH after installation, then run `rvn doctor`.
 Run the package script with a .NET runtime identifier and version:
 
 ```bash
-scripts/package-sdk.sh osx-arm64 0.1.16
-scripts/package-sdk.sh linux-x64 0.1.16
-scripts/package-sdk.sh win-x64 0.1.16
+scripts/package-sdk.sh osx-arm64 0.1.17
+scripts/package-sdk.sh linux-x64 0.1.17
+scripts/package-sdk.sh win-x64 0.1.17
 ```
 
 Artifacts are written to `artifacts/distribution` by default. The distributable
@@ -91,8 +94,8 @@ safe to run from a clean checkout without relying on ignored build outputs.
 Validate a staged SDK before publishing it:
 
 ```bash
-scripts/test-distribution.sh artifacts/distribution/raven-sdk-0.1.16-osx-arm64
-scripts/test-distribution.sh --structure-only artifacts/distribution/raven-sdk-0.1.16-win-arm64
+scripts/test-distribution.sh artifacts/distribution/raven-sdk-0.1.17-osx-arm64
+scripts/test-distribution.sh --structure-only artifacts/distribution/raven-sdk-0.1.17-win-arm64
 ```
 
 Use `--structure-only` when inspecting an archive that cannot execute on the
@@ -121,14 +124,14 @@ workflow artifacts and does not publish anything externally.
 An unreleased build belongs to the **next** development line, even before that
 preview is prepared or tagged. After a stable release, increment the patch
 version and start a new preview counter before appending local provenance. For
-example, after `0.1.0` has been published, a build from later source uses
-a version such as:
+example, a local build for the next patch after 0.1.17 might use the
+following version.
 
 ```text
-0.1.16-preview.1-local.<sha>
+0.1.18-preview.1-local.<sha>
 ```
 
-Do not use `0.1.0-local.<sha>` for later source. That spelling makes
+Avoid reusing the published version with just a `-local.<sha>` suffix. That spelling makes
 new work appear to be a rebuild of the already published stable release and
 can mix incompatible compiler, macro, SDK, and editor artifacts under a
 misleading version family.
@@ -136,7 +139,7 @@ misleading version family.
 Use the same complete version for every artifact built from one commit:
 
 ```bash
-version="0.1.16-preview.1-local.$(git rev-parse --short HEAD)"
+version="0.1.18-preview.1-local.$(git rev-parse --short HEAD)"
 scripts/package-sdk.sh osx-arm64 "$version"
 scripts/package-nuget.sh "$version"
 scripts/package-vscode.sh "$version"
@@ -149,10 +152,8 @@ from the preceding published release. When validating a newly packed family,
 use a fresh NuGet package cache or clear only that exact unpublished local
 version so a previous package with the same identity cannot be reused.
 
-The `local.<sha>` suffix identifies an unpublished build; it does not create a
-release tag and must not be used for publication. Formal release preparation
-selects the stable `0.1.0` pre-bootstrap release and updates the tracked release
-references together.
+The `local.<sha>` suffix identifies an unpublished build. Reserve it for
+local use and omit it from public release tags.
 
 ## Release procedure
 
@@ -165,20 +166,15 @@ worktree:
 scripts/prepare-release.sh
 ```
 
-The qualified pre-bootstrap foundation is Raven's first non-preview release,
-`0.1.0`. The project remains experimental, so this milestone does not claim
-the compatibility and maturity implied by `1.0.0`. Release preparation accepts
-the current `0.1.0-preview.N` line and selects exactly `0.1.0`; an optional
-`scripts/prepare-release.sh 0.1.0` argument asserts that decision but cannot
-override it. Moving to `1.0.0` or another release line remains a separate,
-explicit project decision.
+For a stable SDK version in `global.json`, the preparation script selects
+the next patch number. An optional version argument checks the selection.
+Raven remains experimental and patch releases can include breaking changes.
 
-The script replaces the previously selected release version in tracked files,
-creates the dated changelog section, and validates the known release references.
-Review its complete diff and finish the changelog before committing. Do not tag
-an earlier code commit and then add release references in a later commit.
+Review the version updates and finish the dated section in `CHANGELOG.md`.
+Write the corresponding `docs/release-notes/<version>.md` with migration
+examples and use it for the GitHub release description. Keep historical
+notes unchanged. Commit the reviewed release files together.
 
-Review the diff, finish the changelog, and commit every intended release change.
 Then run the release checks against that clean commit:
 
 ```bash
@@ -481,13 +477,13 @@ The extension contains a framework-dependent copy of the Raven language
 server so editor features work without a platform-specific VSIX. Build it with:
 
 ```bash
-scripts/package-vscode.sh 0.1.16
+scripts/package-vscode.sh 0.1.17
 ```
 
 Install the published release directly from GitHub Releases:
 
 ```bash
-curl -fLO https://github.com/marinasundstrom/raven/releases/download/v0.1.16/raven-vscode.vsix
+curl -fLO https://github.com/marinasundstrom/raven/releases/download/v0.1.17/raven-vscode.vsix
 code --install-extension raven-vscode.vsix --force
 ```
 

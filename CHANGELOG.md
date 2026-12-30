@@ -1,8 +1,59 @@
 # Raven Changelog
 
-Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
+Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
+
+### Breaking changes
+
+- None recorded.
+
+## 0.1.17 - 2026-12-30
+
+[Release notes and upgrade guide](docs/release-notes/0.1.17.md)
+
+Raven can rebuild its compiler library in Raven on .NET 11. The distributed
+SDK and language server continue to use the stabilized C# compiler. Both
+implementations remain in the repository and share regression tests.
+
+### Breaking changes
+
+- **Collections.** Replace `![...]` with `[...]`. Untargeted .NET literals
+  infer mutable `List<T>` or `Dictionary<K, V>`. Specify an immutable target
+  when required. The syntax API drops `ExclamationToken`,
+  `IsMutableByDefault` and `IsImmutableByDefault` on collection expressions.
+- **Records.** Generated display text uses public readable members and
+  unquoted strings. Equality includes stored private state. Empty records
+  lose the zero-argument `Deconstruct`. Change `other:` to `original:` in
+  named calls to synthesized record-class copy constructors.
+- **Macros.** Rename `timer!` to `stopwatch!` and `TIMER002` to `STOPWATCH002`.
+- **Compiler API.** Symbol and operation interfaces drop their `I` prefix.
+  For example, use `TypeSymbol` and `ArgumentOperation`. Concrete operation
+  classes use the `Implementation` suffix. Rebuild compiler clients.
+  Check for missing operands on rethrows and review identity comparisons
+  for macro and documentation models that now use value equality.
+
+### Highlights
+
+- **Language.** Added `T[](count)` array allocation, constructor delegation
+  through `: self(...)`, stored properties and additional constructors in
+  records, the uninhabited type `!`, and bare rethrow in catch bodies.
+- **Editor.** Fixed missing .NET framework types and event parameter hover
+  in SDK projects. Preserved inlay hints during partial refreshes and added
+  optional propagation hints and metadata polling.
+- **Incremental diagnostics.** Reuse validated .NET metadata and avoid
+  repeated host assembly scans. [Benchmarks](docs/compiler/api/performance.md#avoiding-redundant-host-assembly-enumeration-on-net)
+  cover trivia and method-body edits in both compilers.
+- **Targets.** .NET remains the default. The shared compiler integrates
+  experimental [neoCLR support](docs/compiler/target-platforms.md) with
+  separate runtime contracts, metadata and emission.
+- **Bootstrap.** The [retrospective](docs/compiler/architecture/bootstrap-retrospective.md)
+  records the self-build, shared tests and stabilization work.
+
+### Detailed changes
+
+The following development log includes intermediate designs and validation
+results. The release notes above describe the final behavior.
 
 - Fixed hover on inferred lambda parameters in event subscriptions and
   removals before diagnostics have bound the enclosing method.
@@ -5741,10 +5792,6 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
   `: SubmitOrder`. Resolve namespace-qualified pattern heads without spurious
   union-qualifier diagnostics. Document nominal and positional parameter deconstruction,
   including the single-component form `(let orderId): SubmitOrder`.
-
-### Breaking changes
-
-- None recorded.
 
 ## 0.1.16 - 2026-10-26
 

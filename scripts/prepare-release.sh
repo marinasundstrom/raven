@@ -42,6 +42,8 @@ while IFS= read -r file; do
 done < <(
   git -C "$REPO_ROOT" grep -Il -F "$current_version" -- \
     ':!CHANGELOG.md' \
+    ':!docs/release-notes/**' \
+    ':!docs/compiler/architecture/raven-port-progress.md' \
     ':!docs/compiler/architecture/decisions/**'
 )
 

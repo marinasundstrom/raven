@@ -15,7 +15,8 @@ compiler APIs can still change between releases.
 
 The Raven compiler library can rebuild itself on .NET 11. The repository
 includes both the C# bootstrap compiler and the Raven implementation on
-`main`. We continue to test and maintain both. The compiler runs on .NET
+`main`. We continue to test and maintain both. The SDK and language
+server ship the stabilized C# implementation. The compiler runs on .NET
 even when it produces native neoCLR assemblies.
 
 Read the [bootstrap retrospective](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md)
@@ -23,9 +24,9 @@ for the timeline, test results and lessons from the port.
 
 ## Install a release
 
-[Release 0.1.16](https://github.com/marinasundstrom/raven/releases/tag/v0.1.16)
-provides installers and release notes. Follow [Install and run Raven](getting-started.md)
-for the first-run path.
+Read the [0.1.17 release notes and migration guide](release-notes/0.1.17.md)
+and download the [release assets](https://github.com/marinasundstrom/raven/releases/tag/v0.1.17).
+Follow [Install and run Raven](getting-started.md) for the first-run path.
 
 | Component | Current release |
 | --- | --- |
@@ -46,7 +47,7 @@ examples to the compiler version you are using. The
 published versions; the [changelog on main](https://github.com/marinasundstrom/raven/blob/main/CHANGELOG.md)
 also includes unreleased work.
 
-These pages target Raven **0.1.16**, including the SDK and browser playground.
+These pages target Raven **0.1.17**, including the SDK and browser playground.
 The build footer marks this version as unreleased until its release tag exists.
 Use the matching SDK when running the tour examples locally. Since 0.1.13,
 `await operation?` and `try operation?` propagate after the complete `await` or

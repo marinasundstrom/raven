@@ -36,6 +36,7 @@ the contributor workflow for compiler development.
 Visit the official [Raven language website](https://marinasundstrom.github.io/raven/),
 or browse the Markdown sources under [`docs/`](docs/).
 
+- [Raven 0.1.17 release notes](docs/release-notes/0.1.17.md) - breaking changes, migration examples and compiler bootstrap results.
 - [Getting Started](docs/getting-started.md) - install the SDK and VS
   Code extension, run a sample, and create a small project.
 - [Contributing](CONTRIBUTING.md) - build and test repository artifacts in
@@ -199,13 +200,13 @@ Use a project-local `global.json` to pin the exact .NET SDK feature band for a
 repository when reproducible SDK selection is required.
 
 The Raven sample projects use the bare `Sdk="Raven.Sdk"` form. The repository
-root selects `Raven.Sdk` version `0.1.16` centrally through
+root selects `Raven.Sdk` version `0.1.17` centrally through
 `global.json`. A fresh checkout therefore needs no globally installed Raven
 SDK: restore uses the local `artifacts/packages` feed when populated and falls
 back to NuGet.org. Before that version is public, populate the local feed with:
 
 ```bash
-scripts/package-nuget.sh 0.1.16
+scripts/package-nuget.sh 0.1.17
 ```
 
 ## Quick Start
