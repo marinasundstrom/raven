@@ -17695,3 +17695,25 @@ thread/task panic behavior are deferred, not introduced by this rename.
 Validation: 20 focused NeoClrFaultControlFlowTests and RuntimeFailureContractTests
 pass, including imported/qualified Panic, rejected old Fail recognition, signature/
 owner checks and ordinary .NET behavior. The native-enabled compiler builds cleanly.
+
+## Native scalar parameter defaults (2026-10-30)
+
+The neoCLR capability now permits scalar constants and reference-null defaults.
+Native emit writes an aligned parameter_defaults array; native symbol import restores
+HasExplicitDefaultValue and ExplicitDefaultValue so the existing binder inserts
+omitted/named arguments. Arity and method identity do not change. No Runtime Contract
+entry, parser, grammar or ordinary .NET emission changes are involved. The capability
+is disabled by default for other portable targets.
+
+NeoCLR.Metadata.Experimental owns the native field and its CLI projection through
+Param Optional/HasDefault and Constant records, without custom attributes. The native
+format directly represents the contract; this is not a new attribute-based bridge.
+Supported values are Boolean, signed/unsigned integers, Single/Double, String and
+reference null. Struct/default(T), enum, char, decimal and Optional.None remain gaps,
+not alternate semantics. Runtime CancellationToken overload cleanup is deferred.
+
+Validation: ParameterDefaultCapabilityTests; neoCLR metadata --parameter-defaults
+round trips; native separate-library constructor/method/named-argument consumer and
+Configuration reload integration. The compiler work is target-specific on codex/neoclr
+(base 555c0d7fb); no general main fix or full branch merge is included. See neoCLR
+docs/parameter-defaults.md and the dated Configuration validation receipt.
