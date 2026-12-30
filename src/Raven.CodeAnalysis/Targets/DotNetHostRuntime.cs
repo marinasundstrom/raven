@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Threading;
 
@@ -57,13 +58,29 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
             s_globalAssemblyPathMap[name] = path;
     }
 
+    // Cache only successful name reads. Each lookup still observes the caller's
+    // assembly order and load contexts without keeping collectible assemblies alive.
+    private static readonly ConditionalWeakTable<Assembly, string> s_loadedNames = new();
+
+    private static string? GetLoadedName(Assembly assembly)
+    {
+        if (s_loadedNames.TryGetValue(assembly, out var cached))
+            return cached;
+
+        var name = assembly.GetName().Name;
+        if (name is not null)
+            s_loadedNames.TryAdd(assembly, name);
+
+        return name;
+    }
+
     internal static Assembly? FindLoadedAssembly(Assembly[] assemblies, string name)
     {
         foreach (var assembly in assemblies)
         {
             try
             {
-                if (string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) &&
+                if (string.Equals(GetLoadedName(assembly), name, StringComparison.OrdinalIgnoreCase) &&
                     AssemblyLoadContext.GetLoadContext(assembly) is not FrameworkLoadContext)
                     return assembly;
             }

@@ -1,0 +1,8 @@
+{"compiler": "self", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "old-self", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "old-seed", "files": 2, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "self", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "old-self", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "seed", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}
+{"compiler": "old-seed", "files": 32, "case": "trivia", "steps": [{"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}, {"diagnostics": [], "value": 10}]}

@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
 
 using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Targets;
@@ -11,6 +13,63 @@ public sealed class DotNetHostRuntimeContractTests
     private sealed class UnreadableAssembly : Assembly
     {
         public override AssemblyName GetName() => throw new BadImageFormatException();
+    }
+
+    [Fact]
+    public void WarmLoadedAssemblyScansDoNotAllocateForHitsOrMisses()
+    {
+        var expected = typeof(DotNetHostRuntimeContractTests).Assembly;
+        Assembly[] loaded = [typeof(object).Assembly, expected];
+        var name = expected.GetName().Name!.ToUpperInvariant();
+        const string missing = "Raven.Missing.Assembly";
+        Assert.Same(expected, DotNetHostRuntime.FindLoadedAssembly(loaded, name));
+        Assert.Null(DotNetHostRuntime.FindLoadedAssembly(loaded, missing));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var correct = true;
+        for (var i = 0; i < 1000; i++)
+        {
+            correct &= ReferenceEquals(expected, DotNetHostRuntime.FindLoadedAssembly(loaded, name));
+            correct &= DotNetHostRuntime.FindLoadedAssembly(loaded, missing) is null;
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(correct);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void LoadedAssemblyScansRespectCurrentOrderAndAllowCollection()
+    {
+        var weak = CheckCollectibleAssemblyLookup();
+        for (var i = 0; weak.IsAlive && i < 10; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        Assert.False(weak.IsAlive);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CheckCollectibleAssemblyLookup()
+    {
+        var original = typeof(DotNetHostRuntimeContractTests).Assembly;
+        var name = original.GetName().Name!;
+        var context = new AssemblyLoadContext(null, isCollectible: true);
+        try
+        {
+            Assert.Null(DotNetHostRuntime.FindLoadedAssembly([], name));
+            var copy = context.LoadFromAssemblyPath(original.Location);
+            Assert.Same(copy, DotNetHostRuntime.FindLoadedAssembly([copy, original], name));
+            Assert.Same(original, DotNetHostRuntime.FindLoadedAssembly([original, copy], name));
+            Assert.Same(copy, DotNetHostRuntime.FindLoadedAssembly([copy], name));
+            return new WeakReference(copy);
+        }
+        finally
+        {
+            context.Unload();
+        }
     }
 
     [Fact]

@@ -1,0 +1,45 @@
+410567336
+24,8% System.Reflection.PortableExecutable.CoffHeader
+18,1% System.Byte[]
+9,0% System.Reflection.Metadata.MetadataReader
+4,0% System.String
+4,0% System.Globalization.CultureInfo
+3,9% System.Reflection.RuntimeAssembly[]
+3,5% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem
+2,8% System.Reflection.AssemblyName
+1,8% <DescendantTokens>d__70
+1,3% System.Object[]
+1,3% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem[]
+1,2% System.Object
+1,1% Raven.CodeAnalysis.Syntax.ClassDeclarationSyntax
+1,1% Node[System.Reflection.Assembly,Raven.CodeAnalysis.AssemblySymbol]
+
+97,9% Workspace.GetDocumentDiagnostics
+90,8% Compilation.CollectDocumentDiagnostics
+90,8% Compilation.GetDocumentDiagnostics
+89,3% Compilation.Setup
+89,3% Compilation.EnsureSetup
+89,3% Compilation+BootstrapCompilationServices.EnsureSetup
+89,3% Compilation.GetSetupDiagnostic
+89,3% Compilation.Raven.CodeAnalysis.DiagnosticSetupServices.GetSetupDiagnostic
+46,0% Compilation.LoadReference
+45,6% Metadata.DotNetSemanticDataLoader.LoadReference
+45,6% Metadata.CompositeSemanticDataLoader.LoadReference
+25,4% Metadata.DotNetSemanticDataLoader.GetAssembly
+20,7% Macros.MacroAssemblyMetadata.HasCompilerPluginMarker
+20,7% Compilation.GetActiveMacroReferences
+
+20,7% Macros.MacroAssemblyMetadata.HasCompilerPluginMarker -> Compilation.GetActiveMacroReferences -> Compilation.Setup -> Compilation.EnsureSetup
+14,7% Metadata.DotNetSemanticDataLoader.FindReferenceCoreAssemblyIdentity -> Metadata.DotNetSemanticDataLoader.OpenSession -> Targets.DotNetMetadataServices.InitializeSemanticData -> Targets.DotNetCompilationServices.InitializeSemanticData
+12,7% Metadata.DotNetMetadataContextFactory.ReadAssemblyName -> Metadata.DotNetSemanticDataLoader.LoadMetadataAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+5,1% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0 -> Symbols.PEModuleSymbol..ctor
+4,8% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+4,1% Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference -> Compilation.LoadReference
+3,6% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0
+3,5% Symbols.PEModuleSymbol..ctor -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+3,2% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<ChildNodes>d__24.MoveNext
+2,4% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<DescendantTokens>d__70.MoveNext
+2,1% Metadata.DotNetMetadataContextFactory+StreamBackedPathAssemblyResolver.LoadFromPath -> Metadata.DotNetMetadataContextFactory+StreamBackedPathAssemblyResolver.Resolve -> Metadata.DotNetMetadataSession.LoadFromAssemblyName -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0
+2,0% Symbols.PEModuleSymbol..ctor -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0 -> Symbols.PEModuleSymbol..ctor
+1,7% Metadata.DotNetMetadataSession.LoadFromPath -> Metadata.DotNetSemanticDataLoader.LoadMetadataAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+1,1% Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.<GetAssembly>b__8_0 -> Symbols.PEModuleSymbol..ctor -> Metadata.DotNetSemanticDataLoader.GetAssembly

@@ -6,6 +6,7 @@ import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.IO.*
 import System.Reflection.*
+import System.Runtime.CompilerServices.*
 import System.Runtime.Loader.*
 import System.Threading.*
 import Raven.CodeAnalysis.Metadata.*
@@ -63,10 +64,27 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         }
     }
 
+    // Cache only successful name reads. Each lookup still observes the caller's
+    // assembly order and load contexts without keeping collectible assemblies alive.
+    private static readonly field s_loadedNames: ConditionalWeakTable<Assembly, string> = ConditionalWeakTable<Assembly, string>()
+
+    private static func GetLoadedName(assembly: Assembly) -> string? {
+        if s_loadedNames.TryGetValue(assembly, out var cached) {
+            return cached
+        }
+
+        if let name: string = assembly.GetName().Name {
+            s_loadedNames.TryAdd(assembly, name)
+            return name
+        }
+
+        return null
+    }
+
     internal static func FindLoadedAssembly(assemblies: Assembly[], name: string) -> Assembly? {
         for assembly in assemblies {
             try {
-                if string.Equals(assembly.GetName().Name, name, StringComparison.OrdinalIgnoreCase) &&
+                if string.Equals(GetLoadedName(assembly), name, StringComparison.OrdinalIgnoreCase) &&
                     AssemblyLoadContext.GetLoadContext(assembly) is not FrameworkLoadContext {
                     return assembly
                 }

@@ -476,6 +476,16 @@ per-compilation metadata-to-runtime assembly associations, local path registrati
 and local runtime assembly caches. Trusted-platform discovery and the shared
 path and assembly caches have process lifetime.
 
+Both .NET host implementations cache a successfully read simple name by
+assembly object in a `ConditionalWeakTable`. This avoids rebuilding the
+reflection identity for every candidate on every reference lookup. The
+key is weak so this cache cannot keep a collectible assembly alive.
+A missing name or an unreadable identity remains retryable. Each scan
+still uses the supplied assembly order and checks the load context of
+each matching candidate. No name-to-winner mapping or negative result
+is stored by the scan. Reading the current assembly list from the runtime
+still allocates an array.
+
 For an explicit `Microsoft.AspNetCore.App.Ref` reference, the .NET host
 resolves the implementation before consulting caches keyed by simple name.
 When the host already supplies ASP.NET Core for its own major version, that

@@ -381,7 +381,7 @@ The compilation still collects results across trees. The shared regression
 test measures the narrower operation on one warmed model, which allocated
 zero bytes across 1,000 observations in both implementations.
 
-### Where to investigate next
+### Locating the runtime assembly scans
 
 Two separate C# seed allocation traces of the 32-file body case included
 startup, warmup and five rounds of ten edits. In the baseline, 29.7% of
@@ -394,12 +394,60 @@ not CPU shares. See the [baseline](incremental-diagnostics/before.txt)
 and [updated](incremental-diagnostics/after.txt) summaries. The first line
 is sampled bytes, followed by allocated types, inclusive frames and call paths.
 
-Investigate repeated assembly enumeration and identity lookup first.
-Any index must preserve load order, see newly loaded assemblies, respect
-framework isolation and avoid rooting collectible contexts. Also measure
-the cost of checking compiler plugin markers on ordinary projects before
-changing macro discovery. Recheck edits that introduce and remove macros
-and changes to external macro inputs separately.
+### Reusing loaded assembly names on .NET
+
+Even a whitespace edit with zero binding passes ran compilation setup.
+Each reference lookup scanned loaded assemblies, repeatedly constructing
+their reflection identities. Both hosts now remember the simple name on a
+weak key for each assembly. The [lookup contract](../metadata-import.md)
+preserves load order, framework isolation and collectible contexts.
+The shared warm scan test measured zero managed bytes for 1,000 pairs of
+hits and misses on a supplied array. Acquiring the array still allocates.
+
+The benchmark isolates the change against the pre-rebase `417c9011b`
+sources. The inputs exclude the subsequent desktop and repeatability fixes.
+Use the [probe](../../../tools/IncrementalDiagnosticsProbe/README.md) with
+`--no-roslyn --cases trivia body` and the four libraries recorded in the
+[input manifest](incremental-diagnostics/assembly-lookup/normal/inputs.json).
+The seed is the C# implementation and self is the Raven-built library.
+The `old-` prefix identifies the baseline. Both use the same 176 references.
+Figures are medians of five rounds of six edits after warmup. MB denotes
+one million allocated bytes per operation.
+
+| 32 files | Compiler | Allocated MB before → after | Wall ms before → after | CPU ms before → after |
+| --- | --- | ---: | ---: | ---: |
+| Trivia | C# | 16.02 → 6.61 | 32.33 → 21.19 | 32.34 → 21.21 |
+| Trivia | Raven | 16.05 → 6.63 | 31.06 → 19.56 | 31.06 → 19.56 |
+| Body | C# | 17.69 → 8.28 | 31.65 → 23.07 | 31.66 → 23.09 |
+| Body | Raven | 17.76 → 8.34 | 29.65 → 21.14 | 29.67 → 21.15 |
+
+Reversing compiler order for trivia confirmed the roughly 59% allocation
+reduction at 32 files. Wall time fell from 29.11 to 20.41 ms for C# and
+28.20 to 20.12 ms for Raven in that pass. Both sizes saved about 9.4 MB
+per edit. Timing and resident memory depend on machine load. These
+measurements cover workspace diagnostics, excluding editor rendering.
+All trivia edits recorded zero binding passes. Body edits recorded one
+incremental pass apiece. The [first checks](incremental-diagnostics/assembly-lookup/normal/checks.jsonl)
+and [reverse checks](incremental-diagnostics/assembly-lookup/reverse/checks.jsonl)
+agreed across all four binaries. See the [first rounds](incremental-diagnostics/assembly-lookup/normal/rounds.csv)
+and [reverse rounds](incremental-diagnostics/assembly-lookup/reverse/rounds.csv)
+for both project sizes, retained bytes and resident memory.
+
+The two lookup candidates passed the same 195 focused tests and 657
+neoCLR-targeted tests on .NET 11. Both emitted identical native consumer
+images against an existing System.Runtime. The consumer verified and
+returned 42 on the neoCLR interpreter and JIT.
+
+### Remaining setup costs
+
+In a separate 32-file C# trivia trace, loaded assembly lookup accounted for
+56.8% of inclusive allocation samples [before](incremental-diagnostics/assembly-lookup/before.txt).
+It dropped out of the largest frames [after](incremental-diagnostics/assembly-lookup/after.txt).
+The updated trace attributes 20.7% to compiler plugin marker checks, 14.7%
+to locating the reference core identity and 12.7% to reading assembly names
+from metadata. Investigate reusing marker reads across compatible snapshots.
+Check replacement at the same path, unreadable files, introducing and
+removing a plugin, and external macro inputs before caching discovery results.
 
 ## Instrumentation during compiler porting
 
