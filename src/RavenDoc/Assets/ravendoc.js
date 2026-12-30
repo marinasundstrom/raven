@@ -26,6 +26,11 @@ for (const code of document.querySelectorAll('pre code[class]')) {
 if (samples.length) {
     import('./sample-languages.js').then(languages => {
         for (const [name, grammar] of Object.entries(languages)) hljs.registerLanguage(name, grammar);
+        // Plain command lines often contain no Bash keywords or shell operators.
+        hljs.getLanguage('bash').contains.unshift({
+            scope: 'title.function',
+            match: /^[ \t]*(?:rvn|rvnc|dotnet|neoclr|python3|curl|docker|code|nanoff|cc)(?=\s|$)/
+        });
         hljs.registerAliases('shell', { languageName: 'bash' });
         for (const { code, language } of samples) {
             if (hljs.getLanguage(language)) hljs.highlightElement(code);
@@ -35,6 +40,26 @@ if (samples.length) {
 
 (() => {
     const navigation = document.querySelector(".reference-navigation");
+    // A reading menu can link to several headings on the same page.
+    const topics = new Map();
+    for (const link of navigation?.querySelectorAll(".documentation-navigation a") ?? []) {
+        if (link.origin === location.origin && link.pathname === location.pathname) {
+            link.removeAttribute("aria-current");
+            topics.set(link.hash, link);
+        }
+    }
+    let currentTopic;
+    const selectTopic = hash => {
+        const topic = topics.get(hash) ?? topics.get("");
+        if (topic === currentTopic) return;
+        currentTopic?.removeAttribute("aria-current");
+        currentTopic = topic;
+        topic?.setAttribute("aria-current", topic.hash ? "location" : "page");
+    };
+    if (topics.size) {
+        selectTopic(location.hash);
+        window.addEventListener("hashchange", () => selectTopic(location.hash));
+    }
     (async () => {
         const panel = navigation?.querySelector("[data-navigation-src]");
         if (panel) {
@@ -79,8 +104,8 @@ if (samples.length) {
         }
         const filter = document.querySelector("#navigation-filter");
         const links = [...navigation?.querySelectorAll("a") ?? []];
-        const pageLinks = links.filter(link => new URL(link.href).pathname === window.location.pathname);
-        if (pageLinks.length) {
+        const pageLinks = links.filter(link => link.origin === location.origin && link.pathname === location.pathname);
+        if (!topics.size && pageLinks.length) {
             for (const link of links) link.removeAttribute("aria-current");
             for (const link of pageLinks) link.setAttribute("aria-current", "page");
         }
@@ -149,7 +174,7 @@ if (samples.length) {
     const entries = [];
     let currentLink;
     const trackSection = () => {
-        if (!entries.length || !outline.clientHeight) return;
+        if (!entries.length || (!outline.clientHeight && !topics.size)) return;
         const threshold = parseFloat(getComputedStyle(entries[0].heading).scrollMarginTop) + 1;
         let first = 0;
         let end = entries.length;
@@ -160,8 +185,16 @@ if (samples.length) {
         }
         const atBottom = window.scrollY > 0 &&
             window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
-        const link = entries[atBottom ? entries.length - 1 : Math.max(0, first - 1)].link;
-        if (link === currentLink) return;
+        // Several headings can share the last scroll position. Honor an
+        // explicit destination there, even if it is not the final heading.
+        const target = topics.size && atBottom && location.hash
+            ? entries.find(entry => entry.link.hash === location.hash &&
+                entry.heading.getBoundingClientRect().top >= threshold - 2)
+            : null;
+        const entry = target ?? entries[atBottom ? entries.length - 1 : Math.max(0, first - 1)];
+        if (topics.size) selectTopic(first || atBottom ? entry.topicHash : "");
+        const link = entry.link;
+        if (link === currentLink || !outline.clientHeight) return;
         currentLink?.removeAttribute("aria-current");
         currentLink = link;
         link.setAttribute("aria-current", "location");
@@ -185,6 +218,7 @@ if (samples.length) {
         entries.length = 0;
         currentLink = null;
         outline.replaceChildren();
+        let topicHash = "";
         for (const heading of document.querySelectorAll(".api-content h2, .api-content h3")) {
             if (!heading.id || heading.closest("[hidden]")) continue;
             const link = document.createElement("a");
@@ -192,7 +226,8 @@ if (samples.length) {
             link.textContent = heading.textContent?.trim() ?? "";
             link.dataset.level = heading.tagName === "H3" ? "3" : "2";
             outline.append(link);
-            entries.push({ heading, link });
+            if (topics.has(link.hash)) topicHash = link.hash;
+            entries.push({ heading, link, topicHash });
         }
         scheduleTracking();
     };
@@ -342,7 +377,8 @@ if (samples.length) {
     observer.observe(header);
     const notice = document.querySelector(".release-notice");
     if (notice) observer.observe(notice);
-    measure();
+    // Measure after the mobile menu collapses, before positioning deep links.
+    schedule();
 })();
 
 
