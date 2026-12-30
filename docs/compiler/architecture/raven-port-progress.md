@@ -22,6 +22,19 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share .NET runtime and closed hierarchy coverage (2026-12-30)
+
+Both parity projects include all five CodeGen/Runtime files and the
+separate CodeGen/SealedHierarchyCodeGenTests.cs once. The two hierarchy
+classes have different namespaces. Omitting the latter loses six cases.
+
+All 26 cases matched the original baseline by name and multiplicity on
+.NET 11 in the original project, the C# parity host and the standalone
+Raven library built from `b7d9263d9`. These include ASP.NET Core minimal
+API round trips and OpenAPI schemas with generated delegates enabled and
+disabled, generic union metadata import, partial types, extern methods
+and closed hierarchy contracts for .NET 10 and 11 reference assemblies.
+
 ## Share function emission and verify runtime resolution (2026-12-30)
 
 Both parity projects include all 19 CodeGen/Functions files once. Eight

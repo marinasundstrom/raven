@@ -6,6 +6,7 @@ using Raven.CodeAnalysis.Testing;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
+[Trait("Target", "DotNet")]
 public sealed class AspNetCoreUnionInteropTests
 {
     [Theory]

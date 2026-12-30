@@ -13,6 +13,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
+[Trait("Target", "DotNet")]
 public class UnionGenericsTests
 {
     private const string GenericUnionSample = """

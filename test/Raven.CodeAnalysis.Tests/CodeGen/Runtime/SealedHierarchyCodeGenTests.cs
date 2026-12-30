@@ -13,6 +13,7 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen;
 
+[Trait("Target", "DotNet")]
 public class SealedHierarchyCodeGenTests
 {
     [Fact]
