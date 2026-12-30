@@ -1502,7 +1502,7 @@ if (!noEmit)
         try
         {
             using (var stream = File.Open(tempOutputFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var pdbStream = File.Open(tempPdbFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var pdbStream = new StagedPdbStream(tempPdbFilePath, pdbFilePath))
             {
                 result = compilation.Emit(
                     stream,
@@ -3528,6 +3528,14 @@ enum DocumentationTool
 {
     RavenDoc,
     CommentEmitter
+}
+
+// Both emitters derive the CodeView filename from the stream. Keep the staging
+// path private so debuggers can locate the PDB after the atomic rename.
+file sealed class StagedPdbStream(string temporaryPath, string destinationPath)
+    : FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+{
+    public override string Name { get; } = Path.GetFullPath(destinationPath);
 }
 
 readonly record struct CompilerExecutionOptions(

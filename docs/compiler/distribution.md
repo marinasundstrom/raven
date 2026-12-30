@@ -279,6 +279,12 @@ it does not prove that the next stage is ready.
 
 ## NuGet packages
 
+For .NET symbol packages, verify that each DLL’s CodeView entry names the
+matching PDB in the same target framework directory. The driver stages
+output in temporary files and records the final PDB filename in the DLL.
+NuGet validates symbols separately after accepting the package upload.
+A successful upload alone does not confirm symbol availability.
+
 Raven's initial NuGet family contains:
 
 - `Raven.Core`: core types and runtime support for compiled Raven programs.
