@@ -1,15 +1,20 @@
 namespace Raven.CodeAnalysis.Text
 
-public extension TextSpanExtensions for TextSpan {
-    func Contains(innerSpan: TextSpan) -> bool {
-        return self.Start <= innerSpan.Start && self.End >= innerSpan.End
+import System.Runtime.CompilerServices.*
+
+public static class TextSpanExtensions {
+    [Extension]
+    static func Contains(outerSpan: TextSpan, innerSpan: TextSpan) -> bool {
+        return outerSpan.Start <= innerSpan.Start && outerSpan.End >= innerSpan.End
     }
 
-    func Contains(position: int) -> bool {
-        return position >= self.Start && position < self.End
+    [Extension]
+    static func Contains(span: TextSpan, position: int) -> bool {
+        return position >= span.Start && position < span.End
     }
 
-    func IntersectsWith(otherSpan: TextSpan) -> bool {
-        return self.Start < otherSpan.End && otherSpan.Start < self.End
+    [Extension]
+    static func IntersectsWith(span: TextSpan, otherSpan: TextSpan) -> bool {
+        return span.Start < otherSpan.End && otherSpan.Start < span.End
     }
 }

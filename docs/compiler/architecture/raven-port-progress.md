@@ -22,6 +22,21 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Preserve public extension receiver names (2026-12-30)
+
+Prefer an explicit static method with `[Extension]` when a public C# API
+already names its receiver. This keeps both extension invocation and
+named static calls. The ANSI regex now lives in its owning static class.
+The C# implementation already exposed the intended signatures.
+
+The .NET 11 baseline matched 48 cases. Four consumer tests reproduced
+nine CS1739 errors with the older standalone Raven assembly. All four
+passed against the recompiled components and the C# seed. The original
+C# project passed the same 52 cases. Link `ExtensionReceiverNameTests.cs`
+into the shared projects after the current pinned test build and verify
+the next whole-library build. See the [API review](post-port-design-review.md#preserve-net-source-compatibility-when-changing-compiler-implementations)
+for the remaining generated member differences.
+
 ## Restore TypeSymbol.ResolveMembers extension calls (2026-12-30)
 
 The method signature matched, but the Raven port lacked the extension

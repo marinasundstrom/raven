@@ -1,12 +1,11 @@
 namespace Raven.CodeAnalysis.Text
 
+import System.Runtime.CompilerServices.*
 import System.Text.RegularExpressions.*
 
-// Extension members have no backing storage; keep the compiled regex on a helper.
-internal static class AnsiRegexCache {
-    internal static readonly field Pattern: Regex = Regex("\u001B\\[[0-9;:]*m", RegexOptions.Compiled)
-}
+public static class AnsiExtensions {
+    private static readonly field s_ansiRegex: Regex = Regex("\u001B\\[[0-9;:]*m", RegexOptions.Compiled)
 
-public extension AnsiExtensions for string {
-    func StripAnsiCodes() -> string => AnsiRegexCache.Pattern.Replace(self, string.Empty)
+    [Extension]
+    static func StripAnsiCodes(text: string) -> string => s_ansiRegex.Replace(text, string.Empty)
 }

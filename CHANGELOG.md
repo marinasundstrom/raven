@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Restored C# receiver parameter names on nine Raven compiler extension
+  methods for text, tokens, documentation IDs and workspaces. Static calls
+  that used the Raven port's generated `self` parameter must use the
+  corresponding C# name or pass the receiver positionally.
+
 - Restored C# extension-call syntax for `TypeSymbol.ResolveMembers(name)`
   when referencing the Raven-written compiler library.
 

@@ -1,8 +1,11 @@
 namespace Raven.CodeAnalysis.Documentation
 
+import System.Runtime.CompilerServices.*
+
 /// Looks up documentation identities shared by source and imported symbols.
-public extension DocumentationIdExtensions for Symbol {
+public static class DocumentationIdExtensions {
     /// Gets the XML documentation ID of a documentable declaration, including its overload signature.
-    func TryGetDocumentationId(out id: string) -> bool =>
-        DocumentationCommentIdBuilder.TryGetMemberId(self, out id)
+    [Extension]
+    static func TryGetDocumentationId(symbol: Symbol, out id: string) -> bool =>
+        DocumentationCommentIdBuilder.TryGetMemberId(symbol, out id)
 }

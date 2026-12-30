@@ -87,15 +87,27 @@ Classify the impact by how a consumer calls the API.
   This broke named C# calls with CS1739. Explicit methods now preserve the C#
   names. The shared tests cover reordered named `out` arguments and positional
   deconstruction. Verify the complete libraries again before freezing the seed.
-- **Extensions.** Nine extension receiver parameters use `self` in Raven. Test
-  static calls that name the receiver as well as receiver-style calls. Also
-  check whether existing consumers reference the C# `SymbolExtensions` container
-  directly. Raven emits some extension properties in separate containers. Decide
-  which static entry points need forwarding members before changing the library.
-- **Generated members.** The copy constructors of `CompletionItem` and `TypeInfo`
-  use `original` versus `other`. The conversion from `ChildSyntaxListItem` uses
-  `childSyntaxListItem` versus `item`. Check derived constructors and reflection
-  consumers before treating those names as a compatibility commitment.
+- **Extensions.** At `24711ed7b`, a C# consumer compiled all nine receiver
+  calls and positional static calls against both libraries. Naming the
+  receiver in static calls produced nine CS1739 errors in Raven. Explicit
+  receiver parameters and `[Extension]` now preserve the C# names. Test
+  this as a source contract whenever converting a class to an extension
+  block. Separately, review callers that name the C# `SymbolExtensions`
+  container directly. Raven emits some properties in separate containers.
+- **Generated members.** The same consumer could derive records from
+  `CompletionItem` and `TypeInfo` in both libraries with positional base
+  calls. Naming the argument `original` produced CS1739 in Raven, which
+  uses `other`. A global rename would also change the public signatures
+  of user-defined records. Check existing named calls before making that
+  change. The implicit conversion from `ChildSyntaxListItem` uses
+  `childSyntaxListItem` versus `item`. Its parameter name can be observed
+  through reflection.
+- **Required members.** The C# constructors of `SyntaxNodeReflectionExtensions.Child`
+  and `ChildGroup` carry an obsolete marker absent in Raven. With the .NET
+  11 SDK compiler, both libraries accepted complete initializers and rejected
+  omissions with CS9035 under both C# 10 and latest language settings.
+  These settings do not exercise an older compiler binary. Check legacy
+  callers separately before promising compatibility with those compilers.
 
 ## Legacy and experimental behavior
 
