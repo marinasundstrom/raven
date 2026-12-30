@@ -1102,6 +1102,30 @@ project evaluation succeeds. Include both SDK-style and plain project tests.
 Check `ReferencePath` and the restored runtime assets separately when changing
 how a harness resolves these dependencies.
 
+### Check what the parity projects actually run
+
+Start with the original C# test project. For a mixed fixture, keep the
+in-process compiler assertions in the linked source file. Move methods
+that launch the repository driver or generate a RavenDoc site to a
+separate partial class included only by the original project. A child
+process can load the same C# compiler in both test runs. Keep testing that
+integration separately. See the [test project boundaries](../../../test/Raven.CodeAnalysis.Tests/README.md#project-boundaries).
+
+For each parity project, inspect the evaluated inputs with
+`dotnet msbuild <project> -getItem:Compile -p:WarningLevel=0`. Compare
+resolved paths and check that each shared file occurs once. Check discovery
+with `dotnet vstest <test-assembly> --ListTests` before a long run.
+Use the full namespace and class name when filtering. Two different suites
+are named `SealedHierarchyCodeGenTests`.
+
+Compare completed runs by test name, theory arguments, multiplicity and
+outcome. Account separately for Raven-only symbol ownership and generation
+checks. Discovery alone cannot establish execution. Record which compiler
+DLL each host loaded, especially when testing a single rebuilt component.
+Repeat the affected tests with an independently rebuilt Raven library before
+claiming whole-library parity. A neoCLR profile exercised on a .NET host
+establishes only the compiler behavior covered by that test.
+
 ### Rebuild the compiler library with itself (.NET only)
 
 Run `scripts/test-compiler-self-build.sh` from the repository. This runs the
