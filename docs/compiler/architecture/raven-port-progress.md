@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share submission execution across the scripting suite (2026-12-30)
+
+All three CodeGen/Scripting files are linked once in each parity project.
+The original C# project, C# parity host and standalone Raven library built
+from `b7d9263d9` passed the same 26 cases on .NET 11. Five newly shared
+cases execute emitted submissions that read and update earlier variables,
+call functions and overloads, and use types defined in previous submissions.
+
 ## Share .NET runtime and closed hierarchy coverage (2026-12-30)
 
 Both parity projects include all five CodeGen/Runtime files and the
