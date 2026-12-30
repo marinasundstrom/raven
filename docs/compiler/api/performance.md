@@ -483,15 +483,56 @@ pass each. Both compilers passed the same 280 focused tests and 658
 neoCLR-targeted tests on the .NET host. The warmed session test measured
 zero managed allocations for 100 checks of an unmarked image.
 
-### Remaining setup costs
-
 A separate C# allocation trace of 32-file trivia with warmup and 50
 measured edits sampled 411 MB [before](incremental-diagnostics/plugin-markers/before.txt)
 and 326 MB [after](incremental-diagnostics/plugin-markers/after.txt).
 Plugin checks accounted for 20.9% of the earlier samples and fell out of
-the largest frames. The remaining metadata paths to investigate are
-`FindReferenceCoreAssemblyIdentity` (18.1%) and `ReadAssemblyName` (14.6%).
-Any reuse must preserve input order, host registration and failure retries.
+the largest frames.
+
+### Reusing core and reference identities on .NET
+
+Both compilers [reuse successful identity reads](../metadata-import.md#reusing-reference-identities)
+when the ordered metadata inputs match. A previous failure before the
+selected core still triggers discovery. Each loader registers the paths
+with its own host and builds its own symbols.
+
+The [probe](../../../tools/IncrementalDiagnosticsProbe/README.md) replayed
+`--no-roslyn --cases trivia body` at two and 32 files with 176 references.
+The [manifest](incremental-diagnostics/reference-identities/normal/inputs.json)
+records the previous slice (`b627e3cff`, `old-seed` and `old-self`) and the
+updated C# and Raven-built libraries (`seed` and `self`). Both baseline
+hashes match the preceding plugin marker run. Each number is the median
+of five round averages of six edits after warmup. MB is decimal.
+
+| 32 files, first run | Compiler | Allocated MB before → after | Wall ms before → after | CPU ms before → after |
+| --- | --- | ---: | ---: | ---: |
+| Trivia | C# | 5.09 → 3.13 | 14.31 → 5.06 | 14.34 → 5.10 |
+| Trivia | Raven | 5.12 → 3.17 | 14.31 → 4.47 | 14.30 → 4.50 |
+| Body | C# | 6.78 → 4.81 | 17.24 → 7.22 | 17.23 → 7.24 |
+| Body | Raven | 6.83 → 4.88 | 15.69 → 6.09 | 15.70 → 6.13 |
+
+Both orders saved about 1.95 MB per edit at both sizes. At 32 files this
+reduced allocations by about 38% for trivia and 29% for body edits. In
+reverse order, 32-file trivia fell from 14.37 to 5.01 ms for C# and
+13.64 to 4.57 ms for Raven. The timing covers workspace diagnostics and
+excludes editor rendering. See the [first rounds](incremental-diagnostics/reference-identities/normal/rounds.csv)
+and [reverse rounds](incremental-diagnostics/reference-identities/reverse/rounds.csv)
+for CPU, live memory and resident size.
+
+All [first-run checks](incremental-diagnostics/reference-identities/normal/checks.jsonl)
+and [reverse checks](incremental-diagnostics/reference-identities/reverse/checks.jsonl)
+agreed across the four binaries. Trivia needed no binding passes and body
+edits needed one incremental pass each. Both implementations passed the
+same 348 focused tests and 658 neoCLR-targeted tests on the .NET host.
+
+A separate C# trace of 32-file trivia, including warmup and 50 measured
+edits, sampled 326 MB [before](incremental-diagnostics/reference-identities/before.txt)
+and 216 MB [after](incremental-diagnostics/reference-identities/after.txt).
+Core discovery and reference name reads accounted for 18.2% and 16.7%
+of the earlier samples. Both dropped out of the largest allocation paths.
+The next area to inspect is construction of module symbols and resolution
+of their assembly references. Keep symbols local to each compilation when
+considering which underlying metadata can be shared.
 
 ## Instrumentation during compiler porting
 

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Both compilers reuse the discovered .NET core identity and loaded reference
+  names across compatible edits. Core discovery retries previously inaccessible
+  candidates in their original order.
+
 - Both compilers skip repeated plugin marker reads for ordinary .NET
   references when edits reuse a validated metadata session.
 

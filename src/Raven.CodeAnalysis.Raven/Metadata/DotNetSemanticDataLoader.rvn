@@ -41,15 +41,19 @@ internal partial class DotNetSemanticDataLoader(session: DotNetMetadataSession, 
             return cachedByPath
         }
         var identity: System.Reflection.AssemblyName? = null
+        var simpleName = _session.GetLoadedSimpleName(fullPath)
         try {
-            identity = DotNetMetadataContextFactory.ReadAssemblyName(fullPath)
-            if let name: string = identity!.Name {
+            if simpleName is null {
+                identity = DotNetMetadataContextFactory.ReadAssemblyName(fullPath)
+                simpleName = identity!.Name
+            }
+            if let name: string = simpleName {
                 hostRuntime.RegisterMetadataAssemblyPath(name, fullPath)
             }
         } catch {
             // Fall through and attempt to load by path directly.
         }
-        let assembly = _session.LoadFromPath(fullPath, identity)
+        let assembly = _session.LoadFromPath(fullPath, identity, simpleName)
         _lazyMetadataAssemblies[fullPath] = assembly
         return assembly
     }

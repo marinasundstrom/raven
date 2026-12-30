@@ -27,8 +27,10 @@ internal sealed partial class DotNetSemanticDataLoader
         var inputs = DotNetMetadataInputSnapshot.Capture(paths, importOptions);
 
         // Establish the target type universe before adding optional host fallbacks.
-        var coreAssemblyName = importOptions?.CoreAssemblyName ??
-            FindReferenceCoreAssemblyIdentity(paths);
+        // A failed probe could hide an earlier core. Retry it even when the file stamps match.
+        var reliable = false;
+        var coreAssemblyName = importOptions?.CoreAssemblyName ?? previousSession?.GetDiscoveredCoreName(inputs);
+        coreAssemblyName ??= FindReferenceCoreAssemblyIdentity(paths, out reliable);
         if (importOptions is not null && coreAssemblyName is null)
             throw new TargetInitializationException("The supplied references do not contain a core library defining System.Object.");
 
@@ -61,7 +63,7 @@ internal sealed partial class DotNetSemanticDataLoader
 
         try
         {
-            return DotNetMetadataSession.Create(references, coreAssemblyName, inputs);
+            return DotNetMetadataSession.Create(references, coreAssemblyName, inputs, reliable);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BadImageFormatException or TypeLoadException)
         {
@@ -70,8 +72,9 @@ internal sealed partial class DotNetSemanticDataLoader
         }
     }
 
-    private static string? FindReferenceCoreAssemblyIdentity(IEnumerable<string> paths)
+    private static string? FindReferenceCoreAssemblyIdentity(IEnumerable<string> paths, out bool reliable)
     {
+        reliable = true;
         foreach (var path in paths)
         {
             try
@@ -100,10 +103,11 @@ internal sealed partial class DotNetSemanticDataLoader
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BadImageFormatException)
             {
-                // Reference loading reports invalid/unavailable inputs separately.
+                reliable = false;
             }
         }
 
+        reliable = false;
         return null;
     }
 }

@@ -42,6 +42,96 @@ public sealed class DotNetSemanticLoaderContractTests
     }
 
     [Fact]
+    public void ReusedSessionRegistersImageNameWithNewHostWithoutReopeningFile()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.Copy(CorePath, path, overwrite: true);
+            var reference = MetadataReference.CreateFromFile(path);
+            var options = new MetadataImportOptions();
+            var host = new Host();
+            var first = DotNetSemanticDataLoader.OpenSession([reference], options, host, null);
+            var original = Create(first, host).LoadReference(reference);
+            Assert.NotNull(original);
+
+            var nextHost = new Host();
+            var reused = DotNetSemanticDataLoader.OpenSession([reference], options, nextHost, first);
+            Assert.Same(first, reused);
+            File.Delete(path);
+            var current = Create(reused, nextHost).LoadReference(reference);
+            Assert.NotNull(current);
+            Assert.NotSame(original, current);
+            Assert.Equal((typeof(object).Assembly.GetName().Name!, path), Assert.Single(nextHost.MetadataPaths));
+            Assert.Contains(path, nextHost.RuntimePaths);
+            Assert.Throws<TargetInitializationException>(() =>
+                DotNetSemanticDataLoader.OpenSession([reference], options, new Host(), reused));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void CoreDiscoveryRequiresMatchingOrderedInputsAndOptions()
+    {
+        var other = typeof(Enumerable).Assembly.Location;
+        var options = new MetadataImportOptions();
+        var session = DotNetSemanticDataLoader.OpenSession(
+            [MetadataReference.CreateFromFile(other), MetadataReference.CreateFromFile(CorePath)],
+            options, new Host(), null);
+        var inputs = DotNetMetadataInputSnapshot.Capture([other, CorePath], options);
+        Assert.Equal(typeof(object).Assembly.FullName, session.GetDiscoveredCoreName(inputs));
+        Assert.Null(session.GetDiscoveredCoreName(DotNetMetadataInputSnapshot.Capture([CorePath, other], options)));
+        Assert.Null(session.GetDiscoveredCoreName(DotNetMetadataInputSnapshot.Capture([other, CorePath], null)));
+    }
+
+    [Fact]
+    public void EarlierUnavailableCoreIsRetriedEvenWhenFileStampsMatch()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            using (var assembly = Mono.Cecil.AssemblyDefinition.CreateAssembly(
+                new Mono.Cecil.AssemblyNameDefinition("EarlierCore", new Version(1, 0)),
+                "EarlierCore", Mono.Cecil.ModuleKind.Dll))
+            {
+                assembly.MainModule.Types.Add(new Mono.Cecil.TypeDefinition("System", "Object",
+                    Mono.Cecil.TypeAttributes.Public | Mono.Cecil.TypeAttributes.Class));
+                assembly.Write(path);
+            }
+
+            MetadataReference[] references = [MetadataReference.CreateFromFile(path), MetadataReference.CreateFromFile(CorePath)];
+            var options = new MetadataImportOptions();
+            var inputs = DotNetMetadataInputSnapshot.Capture([path, CorePath], options);
+            DotNetMetadataSession first;
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                first = DotNetSemanticDataLoader.OpenSession(references, options, new Host(), null);
+                Assert.Equal(typeof(object).Assembly.FullName, first.CoreAssembly.FullName);
+                Assert.Null(first.GetDiscoveredCoreName(inputs));
+            }
+
+            Assert.True(inputs.Matches(DotNetMetadataInputSnapshot.Capture([path, CorePath], options)));
+            var current = DotNetSemanticDataLoader.OpenSession(references, options, new Host(), first);
+            Assert.NotSame(first, current);
+            Assert.Equal("EarlierCore", current.CoreAssembly.GetName().Name);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void HostFallbackIsNotAReferenceCoreDiscovery()
+    {
+        var session = DotNetSemanticDataLoader.OpenSession([], null, new Host(), null);
+        Assert.Null(session.GetDiscoveredCoreName(DotNetMetadataInputSnapshot.Capture([], null)));
+    }
+
+    [Fact]
     public void ExplicitEmptyReferencesReportMissingCore()
     {
         var host = new Host();

@@ -13,7 +13,12 @@ internal partial class DotNetSemanticDataLoader {
     internal static func OpenSession(metadataReferences: IEnumerable<MetadataReference>, importOptions: MetadataImportOptions?, hostRuntime: DotNetMetadataHost, previousSession: DotNetMetadataSession?) -> DotNetMetadataSession {
         let paths = metadataReferences.OfType<PortableExecutableReference>().Select(func(reference) => reference.FilePath).ToList()
         let inputs = DotNetMetadataInputSnapshot.Capture(paths, importOptions)
-        var coreAssemblyName = importOptions?.CoreAssemblyName ?? FindReferenceCoreAssemblyIdentity(paths)
+        // A failed probe could hide an earlier core. Retry it even when the file stamps match.
+        var reliable = false
+        var coreAssemblyName = importOptions?.CoreAssemblyName ?? previousSession?.GetDiscoveredCoreName(inputs)
+        if coreAssemblyName is null {
+            coreAssemblyName = FindReferenceCoreAssemblyIdentity(paths, out reliable)
+        }
         if importOptions is not null && coreAssemblyName is null {
             throw TargetInitializationException("The supplied references do not contain a core library defining System.Object.")
         }
@@ -41,13 +46,14 @@ internal partial class DotNetSemanticDataLoader {
             }
         }
         try {
-            return DotNetMetadataSession.Create(references, coreAssemblyName, inputs)
+            return DotNetMetadataSession.Create(references, coreAssemblyName, inputs, reliable)
         } catch (Exception exception) when exception is IOException or UnauthorizedAccessException or BadImageFormatException or TypeLoadException {
             throw TargetInitializationException("The metadata core '${coreAssemblyName}' could not be loaded: ${exception.Message}", exception)
         }
     }
 
-    private static func FindReferenceCoreAssemblyIdentity(paths: IEnumerable<string>) -> string? {
+    private static func FindReferenceCoreAssemblyIdentity(paths: IEnumerable<string>, out reliable: bool) -> string? {
+        reliable = true
         for path in paths {
             try {
                 use stream = File.OpenRead(path)
@@ -66,9 +72,10 @@ internal partial class DotNetSemanticDataLoader {
                     }
                 }
             } catch (Exception exception) when exception is IOException or UnauthorizedAccessException or BadImageFormatException {
-                // Reference loading reports invalid/unavailable inputs separately.
+                reliable = false
             }
         }
+        reliable = false
         return null
     }
 }

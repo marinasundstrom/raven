@@ -51,20 +51,24 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
             return cachedByPath;
 
         System.Reflection.AssemblyName? identity = null;
+        var simpleName = _session.GetLoadedSimpleName(fullPath);
         try
         {
-            identity = DotNetMetadataContextFactory.ReadAssemblyName(fullPath);
-            if (identity.Name is not null)
+            if (simpleName is null)
             {
-                hostRuntime.RegisterMetadataAssemblyPath(identity.Name, fullPath);
+                identity = DotNetMetadataContextFactory.ReadAssemblyName(fullPath);
+                simpleName = identity.Name;
             }
+
+            if (simpleName is not null)
+                hostRuntime.RegisterMetadataAssemblyPath(simpleName, fullPath);
         }
         catch
         {
             // Fall through and attempt to load by path directly.
         }
 
-        var assembly = _session.LoadFromPath(fullPath, identity);
+        var assembly = _session.LoadFromPath(fullPath, identity, simpleName);
 
         _lazyMetadataAssemblies[fullPath] = assembly;
 

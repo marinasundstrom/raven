@@ -1865,6 +1865,25 @@ detect an in-place rewrite that preserves both values. Failed loads and
 identity-based fallback results never fill a path slot. Native neoCLR
 semantic loading uses a separate loader.
 
+### Reusing reference identities
+
+Both compilers retain the discovered core identity in the .NET metadata
+session. With matching ordered inputs and import options, the loader can
+skip opening the references again to find the first definition of
+`System.Object`. This requires a successful discovery with no failed
+probes before the winning reference. An inaccessible earlier file could
+become readable without a change to its stamp. In that case the next
+compilation repeats discovery. An explicitly named core and the host
+fallback remain separate from discovery.
+
+A directly loaded image can also retain the simple name read from its
+path. A new loader registers that name and path with its own host, even
+when it reuses the image. No mutable `AssemblyName`, host registration
+or symbol is shared. A load by fallback identity cannot populate a path
+slot. Missing names remain retryable. The same size and timestamp
+limitation applies to these identity checks. Native neoCLR metadata
+loading continues to use its own loader.
+
 ### Reusing compiler plugin marker checks
 
 During compilation setup, both compiler implementations ask the target's

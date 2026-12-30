@@ -17,16 +17,21 @@ internal class DotNetMetadataSession {
 
     private readonly field _coreAssemblyName: string?
 
+    private readonly field _hasReliableCoreDiscovery: bool
+
+    private class LoadedImage(val Value: Assembly, val SimpleName: string?) { }
+
     // Only explicit inputs validated by CanReuse get slots. A null slot is still retryable.
-    private readonly field _imagesByPath = ConcurrentDictionary<string, Assembly?>(StringComparer.Ordinal)
+    private readonly field _imagesByPath = ConcurrentDictionary<string, LoadedImage?>(StringComparer.Ordinal)
 
     private readonly field _unmarkedImages = ConcurrentDictionary<string, byte>(StringComparer.Ordinal)
 
     private init(context: MetadataLoadContext, coreAssemblyName: string?, inputs: DotNetMetadataInputSnapshot?,
-        interfaceMetadata: DotNetInterfaceMetadata) {
+        interfaceMetadata: DotNetInterfaceMetadata, hasReliableCoreDiscovery: bool) {
         _context = context
         _coreAssemblyName = coreAssemblyName
         _inputs = inputs
+        _hasReliableCoreDiscovery = hasReliableCoreDiscovery
         _interfaceMetadata = interfaceMetadata
         if let snapshot: DotNetMetadataInputSnapshot = inputs {
             for path in snapshot.GetExistingPaths() {
@@ -36,10 +41,10 @@ internal class DotNetMetadataSession {
     }
 
     internal static func Create(references: DotNetMetadataReferenceSet, coreAssemblyName: string?,
-        inputs: DotNetMetadataInputSnapshot? = null) -> DotNetMetadataSession {
+        inputs: DotNetMetadataInputSnapshot? = null, hasReliableCoreDiscovery: bool = false) -> DotNetMetadataSession {
         let interfaces = DotNetInterfaceMetadata()
         let context = DotNetMetadataContextFactory.Create(references, coreAssemblyName, interfaces.Capture)
-        return DotNetMetadataSession(context, coreAssemblyName, inputs, interfaces)
+        return DotNetMetadataSession(context, coreAssemblyName, inputs, interfaces, hasReliableCoreDiscovery)
     }
 
     // Only skip scans for explicit images in this validated session.
@@ -60,6 +65,19 @@ internal class DotNetMetadataSession {
     internal func ReadInterfaces(type: System.Reflection.TypeInfo) -> ImmutableArray<DotNetInterfaceDeclaration>
         => _interfaceMetadata.Read(type, _context)
 
+    internal func GetDiscoveredCoreName(inputs: DotNetMetadataInputSnapshot) -> string? {
+        return if _hasReliableCoreDiscovery && _inputs?.Matches(inputs) == true {
+            _coreAssemblyName
+        } else {
+            null
+        }
+    }
+
+    internal func GetLoadedSimpleName(fullPath: string) -> string? {
+        _imagesByPath.TryGetValue(fullPath, out let image)
+        return image?.SimpleName
+    }
+
     internal func CanReuse(inputs: DotNetMetadataInputSnapshot, coreAssemblyName: string) -> bool
         => _coreAssemblyName == coreAssemblyName && _inputs?.Matches(inputs) == true
 
@@ -67,10 +85,11 @@ internal class DotNetMetadataSession {
 
     internal func LoadFromAssemblyName(identity: AssemblyName) -> Assembly => _context.LoadFromAssemblyName(identity)
 
-    internal func LoadFromPath(fullPath: string, fallbackIdentity: AssemblyName?) -> Assembly {
+    // The fallback identity alone is not evidence of a successful path name read.
+    internal func LoadFromPath(fullPath: string, fallbackIdentity: AssemblyName?, simpleName: string? = null) -> Assembly {
         let tracked = _imagesByPath.TryGetValue(fullPath, out let cached)
-        if let loaded: Assembly = cached {
-            return loaded
+        if let loaded: LoadedImage = cached {
+            return loaded.Value
         }
 
         try {
@@ -79,7 +98,7 @@ internal class DotNetMetadataSession {
             _interfaceMetadata.Capture(assembly, bytes)
             // Publish only after capturing interfaces. Never cache identity fallback by path.
             if tracked {
-                _imagesByPath.TryUpdate(fullPath, assembly, null)
+                _imagesByPath.TryUpdate(fullPath, LoadedImage(assembly, simpleName), null)
             }
             return assembly
         } catch when fallbackIdentity is not null {
