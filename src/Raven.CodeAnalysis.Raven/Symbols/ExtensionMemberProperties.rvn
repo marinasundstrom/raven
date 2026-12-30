@@ -1,5 +1,7 @@
 namespace Raven.CodeAnalysis
 
+import Raven.CodeAnalysis.*
+
 public extension MethodSymbolExtensions for MethodSymbol {
     val ExtensionMemberKind: ExtensionMemberKind => SymbolExtensions.GetExtensionMemberKind(self)
 
@@ -20,4 +22,28 @@ public extension PropertySymbolExtensions for PropertySymbol {
 
 public extension NamedTypeSymbolExtensions for NamedTypeSymbol {
     val HasStaticExtensionMembers: bool => ExtensionMemberFacts.HasStaticExtensionMembers(self)
+}
+
+// C# emits all ten callable getters on SymbolExtensions. Raven groups
+// extension properties by receiver, so retain the static C# entry points.
+public static partial class SymbolExtensions {
+    static func get_ExtensionMemberKind(method: MethodSymbol) -> ExtensionMemberKind => method.ExtensionMemberKind
+
+    static func get_IsInstanceExtensionMember(method: MethodSymbol) -> bool => method.IsInstanceExtensionMember
+
+    static func get_IsStaticExtensionMember(method: MethodSymbol) -> bool => method.IsStaticExtensionMember
+
+    static func get_ExtensionMemberKind(property: PropertySymbol) -> ExtensionMemberKind => property.ExtensionMemberKind
+
+    static func get_IsExtensionProperty(property: PropertySymbol) -> bool => property.IsExtensionProperty
+
+    static func get_IsInstanceExtensionMember(property: PropertySymbol) -> bool => property.IsInstanceExtensionMember
+
+    static func get_IsStaticExtensionMember(property: PropertySymbol) -> bool => property.IsStaticExtensionMember
+
+    static func get_HasStaticExtensionMembers(type: NamedTypeSymbol) -> bool => type.HasStaticExtensionMembers
+
+    static func get_IsByRef(refKind: RefKind) -> bool => refKind.IsByRef
+
+    static func get_IsByRefParameter(parameter: ParameterSymbol) -> bool => parameter.IsByRefParameter
 }

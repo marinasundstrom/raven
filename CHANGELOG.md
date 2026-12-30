@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Restored the ten callable `SymbolExtensions` getters in the Raven
+  compiler library. C# consumers can use the same named arguments for
+  static calls as they do with the C# compiler library.
+
 - Fixed .NET emission of minimal APIs after opening projects that use
   different ASP.NET Core versions in the same compiler process. A prior
   metadata lookup could leave `WebApplication` without its matching

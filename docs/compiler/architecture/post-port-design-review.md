@@ -92,8 +92,12 @@ Classify the impact by how a consumer calls the API.
   receiver in static calls produced nine CS1739 errors in Raven. Explicit
   receiver parameters and `[Extension]` now preserve the C# names. Test
   this as a source contract whenever converting a class to an extension
-  block. Separately, review callers that name the C# `SymbolExtensions`
-  container directly. Raven emits some properties in separate containers.
+  block. C# also accepts direct calls to the ten static getters on
+  `SymbolExtensions`, including named arguments and calls through
+  `using static`. Raven groups these properties by receiver. Keep the
+  forwarding methods until both emitters can preserve the original
+  container and signatures. Check receiver calls and static callers before
+  removing them. The generated marker types still differ by compiler.
 - **Generated members.** The same consumer could derive records from
   `CompletionItem` and `TypeInfo` in both libraries with positional base
   calls. Naming the argument `original` produced CS1739 because the Raven

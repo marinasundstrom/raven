@@ -22,6 +22,25 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Preserve static symbol extension property calls (2026-12-30)
+
+The whole library at `37f21e840` passed 173 focused .NET 11 cases.
+Separate C# consumers accepted receiver calls, positional and named
+extension arguments, and both forms of the derived record copy call
+against both libraries. An API comparison found ten property getters
+on different containers. Receiver syntax compiled against both. Direct
+`SymbolExtensions.get_…` and imported static calls failed only on Raven
+with CS0117 and CS0103 respectively.
+
+Keep the Raven extension properties and forward the original static
+entry points to them. The C# implementation already has these methods.
+All 44 adjacent baseline cases matched. The new named-call test passed
+on C#, failed to compile at all ten calls on the older Raven assembly,
+and passed with the Raven extension component selected via a test-only
+assembly alias. That probe shared the older assembly's enum identity.
+The ordinary test uses the same source against both complete libraries.
+Whole-library and self-host verification of these getters is pending.
+
 ## Isolate ASP.NET Core runtime dependencies by framework directory (2026-12-30)
 
 The earlier C# run passed 21,303 tests. Its Raven counterpart failed to
