@@ -42,3 +42,23 @@ func @match(@return: int) -> int {
 ```
 
 The function's name is `match`. Use `@match` when calling it from Raven.
+
+## Macro calls
+
+Write `!` directly after the macro name. The space in `if !ready`
+makes `!` a logical negation. In `Double!(21)`, the name and `!`
+together introduce the macro call.
+
+```raven
+import Raven.CodeAnalysis.Syntax.SyntaxFactory.*
+
+macro Double(value: int) {
+    expand ParseExpression((value * 2).ToString())
+}
+
+System.Console.WriteLine(Double!(21))
+```
+
+This prints `42`. The macro runs during compilation and `expand` supplies
+the expression used at the call site. See [macros](../features/macros.md)
+for block inputs and other invocation forms.

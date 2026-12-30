@@ -394,7 +394,15 @@ try {
   const referenceHierarchy = await readingLinks();
   assert.notDeepEqual(referenceHierarchy, hierarchy, 'Reference has an intentional separate hierarchy');
   assert.equal(await page.locator('#api-browser-heading').textContent(), 'Language reference');
-  for (const route of ['/lang/spec/functions.html', '/lang/spec/type-system.html']) {
+  // Topics on the same page still need distinct, working destinations.
+  for (const route of referenceHierarchy) {
+    const [path, fragment] = route.split('#');
+    if (!fragment) continue;
+    const html = readFileSync(resolve(root, '.' + path), 'utf8');
+    assert.ok(html.includes(`id="${decodeURIComponent(fragment)}"`), `Missing reference heading: ${route}`);
+  }
+  assert.ok(referenceHierarchy.includes('/lang/spec/neoclr-features.html#associated-types'));
+  for (const route of ['/lang/spec/functions.html', '/lang/spec/type-system.html', '/lang/spec/neoclr-features.html']) {
     const href = await page.locator('.documentation-navigation a').evaluateAll((links, path) =>
       links.find(a => new URL(a.href).pathname === path && !new URL(a.href).hash)?.getAttribute('href'), route);
     const target = page.locator(`.documentation-navigation a[href="${href}"]`).first();

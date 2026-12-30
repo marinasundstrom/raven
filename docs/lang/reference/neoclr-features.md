@@ -3,37 +3,98 @@
 **neoCLR only** · The native target is experimental. The SDK and
 introductory examples use .NET by default.
 
-## Organizing code
+## Modules
 
-Use a `module` declaration for native neoCLR code where you would use
-a `namespace` declaration on .NET. When moving a program, also check
-its imports against the libraries available on the target.
+Use `module Example` in a native project where you would write
+`namespace Example` on .NET. Your project selects the [target platform](../../tools/target-platforms.md).
+Changing the declaration alone does not switch runtimes.
 
-## Self and associated types
+## Native Self contracts
 
-Use `Self` in an interface when an operation must return or accept the
-implementing type. For example, a parser returning `Self` produces the
-particular type that implements the parser interface. A `where Self: struct`
-constraint limits implementations to value types.
+`Self` in an interface stands for the implementing type. Lowercase
+`self` refers to the current value.
 
-Use an associated type when each implementation chooses a related type,
-such as the element type of a collection.
+```raven
+module Example
+
+public interface Cloneable {
+    func Clone() -> Self
+}
+
+public struct Count : Cloneable {
+    func Clone() -> Self => self
+}
+```
+
+Calling `Clone` on a `Count` returns a `Count`. To restrict an interface
+to value types, add `where Self: struct` to its declaration.
+
+## Associated types
+
+An interface can give a name to a type that each implementation chooses.
+
+```raven
+module Example
+
+public interface Source {
+    type Item
+}
+
+public struct Text : Source {
+    type Item = string
+}
+```
+
+Inside `Source`, `Self::Item` refers to that choice. In generic code
+with `where T: Source`, use `T::Item`. For `Text`, the type is `string`.
+On .NET, express this relationship with a generic parameter such as
+`Source<TItem>`.
 
 ## Intersection types
 
-A parameter of type `A & B` lets you use members of both contracts on
-one value. Compare that with a union `A | B`, where you usually
-[match the value](../features/patterns.md) to find which case you have.
+A parameter of type `A & B` accepts a value that satisfies both contracts.
 
-On .NET you can still express both requirements on a generic parameter
-with [generic constraints](type-system.md#generic-constraints).
+```raven
+module Example
 
-See [target platforms](../../tools/target-platforms.md) before choosing
-a runtime for your application.
+public interface Named {
+    func Name() -> string
+}
 
-## Function types
+public interface Counted {
+    func Count() -> int
+}
 
-A nominal callable declaration gives a function signature its own type
-identity. Use it when the name should distinguish two operations with
-the same arguments and result. Use `where T: func` when a generic
-operation requires a native function type.
+public class Inventory {
+    func Size(item: Named & Counted) -> int => item.Count()
+}
+```
+
+Inside `Size`, both `item.Name()` and `item.Count()` are available.
+A [union](unions.md) `Named | Counted` accepts either alternative.
+
+On .NET, use a generic parameter with `where T: Named & Counted`.
+That [constraint](type-system.md#generic-constraints) requires both
+interfaces and is equivalent to `where T: Named, Counted`.
+
+## Nominal callable declarations
+
+A callable declaration gives a function signature its own type identity.
+Two declarations can have identical parameters and results and still
+distinguish overloads.
+
+```raven
+module Example
+
+public type Adder = (left: int, right: int) -> int
+```
+
+An assignment such as `let add: Adder = (x, y) => x + y` gives both
+lambda parameters the type `int`. Calling `add(6, 7)` returns `13`.
+
+## Structural function category constraints
+
+`where T: func` requires a structural function type. A nominal callable
+such as `Adder` does not satisfy this constraint. Ordinary
+[function types and lambdas](functions.md#passing-a-function) work on
+both targets.

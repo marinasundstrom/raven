@@ -40,3 +40,16 @@ The parameter type tells Raven that `x` is an `int`. The result is `8`.
 See [Option and Result](../features/option-and-result.md) for handling
 both outcomes and [calling .NET APIs](../features/dotnet-interop.md) for
 methods that write to an `out` argument.
+
+## Calling .NET methods
+
+A method can return one value and write another to an `out` argument.
+Declare the output at the call site with `out let`.
+
+```raven
+let quotient = System.Math.DivRem(17, 5, out let remainder)
+System.Console.WriteLine("$quotient with $remainder left")
+```
+
+This prints `3 with 2 left`. Use `out var` if you need to reassign the
+output later.

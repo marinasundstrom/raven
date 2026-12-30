@@ -1,10 +1,72 @@
 - name: Find a feature
   href: index.md
-- name: Names and imports
-  href: lexical-structure.md
-- name: Types and collections
-  href: type-system.md
-- name: Functions and arguments
-  href: functions.md
+- name: Names and values
+  items:
+    - name: Names and imports
+      href: lexical-structure.md
+    - name: Escaped identifiers
+      href: lexical-structure.md#keywords-as-names
+    - name: Bindings and constants
+      href: control-flow.md
+    - name: Types and inference
+      href: type-system.md
+    - name: Collections and spread
+      href: type-system.md#collections
+    - name: Operators and precedence
+      href: operators.md
+    - name: Ranges and indexes
+      href: operators.md#ranges-and-indexes
+- name: Functions and calls
+  items:
+    - name: Functions and arguments
+      href: functions.md
+    - name: Lambdas and function types
+      href: functions.md#passing-a-function
+    - name: Output arguments
+      href: functions.md#calling.net-methods
+    - name: Macro calls
+      href: lexical-structure.md#macro-calls
+- name: Data types
+  items:
+    - name: Records
+      href: unions.md
+    - name: Named unions
+      href: unions.md#named-unions
+    - name: Structural unions
+      href: unions.md#structural-unions
+    - name: Generic constraints
+      href: type-system.md#generic-constraints
+- name: Control flow and patterns
+  items:
+    - name: Conditions
+      href: control-flow.md#conditions
+    - name: Loops, break, and continue
+      href: control-flow.md#loops
+    - name: Pattern matching
+      href: fundamental-patterns.md
+    - name: Conditional binding
+      href: fundamental-patterns.md#conditional-binding
+- name: Absence and failure
+  items:
+    - name: Nullable types
+      href: type-system.md#nullable-types
+    - name: Optional and Result
+      href: async-and-error-propagation.md
+    - name: Propagation and unwrapping
+      href: async-and-error-propagation.md#propagation-and-unwrapping
+    - name: Await and try
+      href: async-and-error-propagation.md#await-and-try
 - name: neoCLR only
-  href: neoclr-features.md
+  items:
+    - name: Modules
+      href: neoclr-features.md
+    - name: Self
+      href: neoclr-features.md#native-self-contracts
+    - name: Associated types
+      href: neoclr-features.md#associated-types
+    - name: Intersection types
+      href: neoclr-features.md#intersection-types
+    - name: Nominal callable types
+      href: neoclr-features.md#nominal-callable-declarations
+    - name: Function constraints
+      href: neoclr-features.md#structural-function-category-constraints

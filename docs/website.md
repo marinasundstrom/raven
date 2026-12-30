@@ -84,6 +84,20 @@ instructions distinct from neoCLR’s platform and runtime guides.
 | API reference | What can I pass and what do I get back? | Signature, inputs, return values, failure behavior, and relevant examples |
 | Release status | Can I use this in the released SDK? | The release or development status, requirements, and limits that affect the decision |
 
+### Write a language reference entry
+
+Start with the form a reader might search for. State what it means, show a
+small example and give its result. Change one input if it explains a boundary,
+such as the difference between an inclusive and an exclusive range. Use a
+table when the question is which spelling to use.
+
+Group related forms on one page. Give each a heading and link directly to it
+from the reference menu and finder. For example, someone looking up
+[associated types](lang/reference/neoclr-features.md#associated-types) should
+land on the declaration and its use. Link to a feature guide for a longer
+application example. Keep the grammar and implementation details in the
+repository.
+
 ### Show the behavior
 
 - **Change one input.** In [Raven in 60 seconds](raven-in-60-seconds.md),

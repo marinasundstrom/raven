@@ -159,20 +159,40 @@
       "output": "lang/spec/index.html"
     },
     {
-      "source": "lang/reference/functions.md",
-      "output": "lang/spec/functions.html"
-    },
-    {
-      "source": "lang/reference/neoclr-features.md",
-      "output": "lang/spec/neoclr-features.html"
-    },
-    {
       "source": "lang/reference/lexical-structure.md",
       "output": "lang/spec/lexical-structure.html"
     },
     {
+      "source": "lang/reference/control-flow.md",
+      "output": "lang/spec/control-flow.html"
+    },
+    {
       "source": "lang/reference/type-system.md",
       "output": "lang/spec/type-system.html"
+    },
+    {
+      "source": "lang/reference/functions.md",
+      "output": "lang/spec/functions.html"
+    },
+    {
+      "source": "lang/reference/operators.md",
+      "output": "lang/spec/operators.html"
+    },
+    {
+      "source": "lang/reference/unions.md",
+      "output": "lang/spec/unions.html"
+    },
+    {
+      "source": "lang/reference/fundamental-patterns.md",
+      "output": "lang/spec/fundamental-patterns.html"
+    },
+    {
+      "source": "lang/reference/async-and-error-propagation.md",
+      "output": "lang/spec/async-and-error-propagation.html"
+    },
+    {
+      "source": "lang/reference/neoclr-features.md",
+      "output": "lang/spec/neoclr-features.html"
     },
     {
       "source": "compiler/index.md"
