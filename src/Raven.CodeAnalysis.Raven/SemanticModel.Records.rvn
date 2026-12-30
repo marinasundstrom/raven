@@ -24,8 +24,30 @@ public open partial class SemanticModel {
         let ns = NamespaceSymbolExtensions.AsSourceNamespace(binder.CurrentNamespace)
         let location = declaration.GetLocation()
         let references = Array.Empty<SyntaxReference>()
+        if unitType is null {
+            return
+        }
+
+        // Copy construction does not depend on Object equality members. A source core
+        // can declare the record before those members have been registered.
+        if !HasCopyConstructor(owner) {
+            let access = if owner.IsValueType {
+                Accessibility.Internal
+            } else if owner.IsClosed {
+                Accessibility.Private
+            } else {
+                Accessibility.ProtectedAndProtected
+            }
+            let copy = SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
+                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Constructor,
+                declaredAccessibility: access)
+            let parameterName = if owner.IsValueType then "other" else "original"
+            copy.SetParameters([SourceParameterSymbol(parameterName, owner, copy, owner, ns, [location], references)])
+            copy.MarkRecordCopyConstructor()
+        }
+
         if objectType is null || boolType is null || intType is null ||
-            unitType is null || stringType is null || systemType is null {
+            stringType is null || systemType is null {
             return
         }
 
@@ -144,22 +166,6 @@ public open partial class SemanticModel {
 
         SynthesizeRecordOperator("op_Equality", owner, comparisonType, boolType, ns, location)
         SynthesizeRecordOperator("op_Inequality", owner, comparisonType, boolType, ns, location)
-        if !HasCopyConstructor(owner) {
-            let access = if owner.IsValueType {
-                Accessibility.Internal
-            } else if owner.IsClosed {
-                Accessibility.Private
-            } else {
-                Accessibility.ProtectedAndProtected
-            }
-            let copy = SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
-                owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Constructor,
-                declaredAccessibility: access)
-            let parameterName = if owner.IsValueType then "other" else "original"
-            copy.SetParameters([SourceParameterSymbol(parameterName, owner, copy, owner, ns, [location], references)])
-            copy.MarkRecordCopyConstructor()
-        }
-
         if owner.IsValueType {
             return
         }

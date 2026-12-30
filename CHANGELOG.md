@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed unstable native core output across project loads. Both compiler
+  implementations preserve project document order and synthesize a record's
+  copy constructor even when the source core is still declaring Object equality
+  members.
+
 - RavenDoc highlights the current section in “On this page” as you read. Long
   outlines scroll independently and keep the active link in view.
 
