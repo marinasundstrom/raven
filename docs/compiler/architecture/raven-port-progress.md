@@ -22,6 +22,16 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Separate custom union import checks from site generation (2026-12-30)
+
+All 494 Semantics files are included once per parity project. Three cases
+import a typed union from an independent C# assembly built with .NET 10
+references. They check declared case types, the absence of a boxed Value
+and rejection of unrelated shapes. These and three adjacent C# interop
+cases passed on .NET 11 across the original suite, C# parity host and
+standalone Raven library from `b7d9263d9`. The original project also built
+the separate RavenDoc partial class. Site generation was not run.
+
 ## Share package-backed regressions and incomplete field recovery (2026-12-30)
 
 The two Bugs files now run in both parity projects. The linked NuGet

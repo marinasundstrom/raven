@@ -77,8 +77,10 @@ copying enabled when checking that artifact.
 dotnet test test/Raven.CodeAnalysis.Tests/Raven.CodeAnalysis.Tests.csproj --filter 'FullyQualifiedName~MetadataReferenceResolutionTests|FullyQualifiedName~CompilerXmlDocumentationTests' -p:WarningLevel=0 -p:RavenGenerateDocumentation=false
 ```
 
-The `documentation-e2e` profile owns the separate RavenDoc site assertions
-in `AttributedCustomUnionTests`. Routine compiler parity does not generate a site.
+`AttributedCustomUnionTests` checks imported union metadata on both compilers.
+Its separate RavenDoc partial class in `Documentation` owns the site and
+cross-reference assertions. Run those only in the `documentation-e2e` profile.
+Routine compiler parity does not generate a site.
 
 ## Coverage Gaps
 
