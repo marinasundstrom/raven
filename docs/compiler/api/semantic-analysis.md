@@ -1341,6 +1341,12 @@ Both queries check the files observed by freestanding macros before reusing
 cached syntax. A change to a dependency invalidates the expanded root and
 declaration sections on that semantic model. Either query can run first.
 
+Each semantic model creates its attached and freestanding expansion caches
+independently on first use. Checking a model for stale expansions or observed
+paths before any freestanding invocation leaves that cache uninitialized.
+A later expansion can still add dependencies. Diagnostics and emission must
+continue checking them, even on an otherwise unchanged source snapshot.
+
 ### Statement ranges and data flow
 
 `AnalyzeDataFlow(firstStatement, lastStatement)` accepts an inclusive range

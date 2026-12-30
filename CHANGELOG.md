@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Both compiler implementations now allocate macro expansion caches on first
+  use. Diagnostic queries on ordinary files skip empty macro dependency scans.
+
 - Fixed unstable native core output across project loads. Both compiler
   implementations preserve project document order and synthesize a record's
   copy constructor even when the source core is still declaring Object equality

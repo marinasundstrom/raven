@@ -10,10 +10,9 @@ import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel : NamespaceMacroModel {
-    private readonly field _macroExpansionCache =
-        ConcurrentDictionary<SyntaxNode, ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?>>()
+    private field _macroExpansionCache: ConcurrentDictionary<SyntaxNode, ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?>>? = null
 
-    private readonly field _freestandingMacroExpansionCache = ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>()
+    private field _freestandingMacroExpansionCache: ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>? = null
 
     private field _expandedRoot: CompilationUnitSyntax?
 
@@ -38,7 +37,9 @@ public open partial class SemanticModel : NamespaceMacroModel {
             return null
         }
 
-        let expansions = _macroExpansionCache.GetOrAdd(target, static func(syntax, state) =>
+        let cache = LazyInitializer.EnsureInitialized(ref _macroExpansionCache,
+            static func() => ConcurrentDictionary<SyntaxNode, ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?>>())!
+        let expansions = cache.GetOrAdd(target, static func(syntax, state) =>
             MacroExpansionService.ExpandAttachedMacros(
                 SemanticModelMacroExpansionServices(state.Model.Compilation, state.Model),
                 syntax, state.Model._declarationDiagnostics, state.Token),
@@ -69,12 +70,14 @@ public open partial class SemanticModel : NamespaceMacroModel {
         cancellationToken: CancellationToken) -> FreestandingMacroExpansionResult? {
         use semanticAccess = EnterSemanticAccess(cancellationToken)
         ArgumentNullException.ThrowIfNull(invocation, nameof(invocation))
-        if _freestandingMacroExpansionCache.TryGetValue(invocation, out let cached) {
+        let cache = LazyInitializer.EnsureInitialized(ref _freestandingMacroExpansionCache,
+            static func() => ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>())!
+        if cache.TryGetValue(invocation, out let cached) {
             if cached.IsCurrent() {
                 return cached.Result
             }
 
-            InvalidateFreestandingMacroExpansion(invocation)
+            InvalidateFreestandingMacroExpansion(cache, invocation)
         }
 
         if !FreestandingMacroInvocation.TryCreate(invocation, out let carrier) {
@@ -84,7 +87,7 @@ public open partial class SemanticModel : NamespaceMacroModel {
         let result = MacroExpansionService.ExpandFreestandingMacro(
             SemanticModelMacroExpansionServices(Compilation, self), carrier,
             _declarationDiagnostics, cancellationToken, registerGeneratedSyntax: true)
-        _freestandingMacroExpansionCache[invocation] = FreestandingMacroExpansionCacheEntry(result)
+        cache[invocation] = FreestandingMacroExpansionCacheEntry(result)
         _diagnostics = null
         _documentDiagnostics = null
         return result
@@ -101,15 +104,20 @@ public open partial class SemanticModel : NamespaceMacroModel {
     }
 
     private func InvalidateStaleFreestandingMacroExpansions() {
-        for entry in _freestandingMacroExpansionCache {
+        let cache: ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry> = Volatile.Read(ref _freestandingMacroExpansionCache) else {
+            return
+        }
+
+        for entry in cache {
             if !entry.Value.IsCurrent() {
-                InvalidateFreestandingMacroExpansion(entry.Key)
+                InvalidateFreestandingMacroExpansion(cache, entry.Key)
             }
         }
     }
 
-    private func InvalidateFreestandingMacroExpansion(invocation: SyntaxNode) {
-        _freestandingMacroExpansionCache.TryRemove(invocation, out _)
+    private func InvalidateFreestandingMacroExpansion(
+        cache: ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>, invocation: SyntaxNode) {
+        cache.TryRemove(invocation, out _)
         _declarationDiagnostics.ClearDiagnostics(invocation.Span)
         _diagnostics = null
         _documentDiagnostics = null
@@ -118,8 +126,13 @@ public open partial class SemanticModel : NamespaceMacroModel {
         _macroReplacementSyntaxMap.Clear()
     }
 
-    internal func GetObservedMacroFilePaths() -> IEnumerable<string> =>
-        _freestandingMacroExpansionCache.Values
+    internal func GetObservedMacroFilePaths() -> IEnumerable<string> {
+        let cache: ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry> = Volatile.Read(ref _freestandingMacroExpansionCache) else {
+            return Array.Empty<string>()
+        }
+
+        return cache.Values
             .SelectMany(static func(entry) => entry.Result?.FileDependencies ?? ImmutableArray<MacroFileDependency>.Empty)
             .Select(static func(dependency) => dependency.Path)
+    }
 }

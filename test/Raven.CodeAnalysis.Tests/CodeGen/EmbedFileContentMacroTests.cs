@@ -71,6 +71,22 @@ public sealed class EmbedFileContentMacroTests
         }
     }
 
+    [Fact, Trait("Target", "Shared")]
+    public void ObservingDependencies_AfterDiagnosticsWithoutMacros_DoesNotAllocate()
+    {
+        var tree = SyntaxTree.ParseText("class Plain {}");
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        Assert.Empty(model.GetDiagnostics());
+        Assert.Empty(model.GetObservedMacroFilePaths());
+
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1_000; i++)
+            GC.KeepAlive(model.GetObservedMacroFilePaths());
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+
+        Assert.Equal(0, allocated);
+    }
+
     [Fact]
     public void EmbedFileContent_CachedExpansionRefreshesAfterChangeDeleteAndRecreate()
     {
@@ -94,6 +110,7 @@ public sealed class EmbedFileContentMacroTests
                 .OfType<FreestandingMacroExpressionSyntax>()
                 .Single();
 
+            Assert.Empty(model.GetObservedMacroFilePaths());
             var initial = model.GetMacroExpansion(invocation);
             Assert.Equal("first", GetEmbeddedValue(initial));
             Assert.Single(initial!.FileDependencies);

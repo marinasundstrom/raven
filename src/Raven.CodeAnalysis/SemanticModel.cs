@@ -22,8 +22,8 @@ public partial class SemanticModel : MacroLoweringServices
     private static readonly CompletionService s_completionService = new();
     private readonly SemanticBindingState _bindingState = new();
     private readonly ConcurrentDictionary<SyntaxNodeMapKey, byte> _asyncLoweringInProgress = new();
-    private readonly ConcurrentDictionary<SyntaxNode, ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?>> _macroExpansionCache = new();
-    private readonly ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry> _freestandingMacroExpansionCache = new();
+    private ConcurrentDictionary<SyntaxNode, ImmutableDictionary<DeclarationAttachmentSyntax, MacroExpansionResult?>>? _macroExpansionCache;
+    private ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry>? _freestandingMacroExpansionCache;
     private readonly ConcurrentDictionary<DeclarationAttachmentSyntax, ImmutableArray<SyntaxNode>> _expandedDeclarationCache = new();
     private readonly ConcurrentDictionary<MacroSyntaxKey, SyntaxNode> _macroReplacementSyntaxMap = new();
     private readonly ConcurrentDictionary<MacroSyntaxKey, BaseTypeDeclarationSyntax> _macroContainingTypeSyntaxMap = new();
@@ -1271,7 +1271,8 @@ public partial class SemanticModel : MacroLoweringServices
         if (TryGetMacroTarget(attribute) is not { } targetDeclaration)
             return null;
 
-        var expansionMap = _macroExpansionCache.GetOrAdd(
+        var cache = LazyInitializer.EnsureInitialized(ref _macroExpansionCache);
+        var expansionMap = cache.GetOrAdd(
             targetDeclaration,
             static (syntax, state) => MacroExpansionService.ExpandAttachedMacros(
                 state.Model.Compilation,
@@ -1308,12 +1309,13 @@ public partial class SemanticModel : MacroLoweringServices
         using var semanticAccess = EnterSemanticAccess(cancellationToken);
 
         ArgumentNullException.ThrowIfNull(invocation);
-        if (_freestandingMacroExpansionCache.TryGetValue(invocation, out var cached))
+        var cache = LazyInitializer.EnsureInitialized(ref _freestandingMacroExpansionCache);
+        if (cache.TryGetValue(invocation, out var cached))
         {
             if (cached.IsCurrent())
                 return cached.Result;
 
-            InvalidateFreestandingMacroExpansion(invocation);
+            InvalidateFreestandingMacroExpansion(cache, invocation);
         }
 
         if (!FreestandingMacroInvocation.TryCreate(invocation, out var carrier))
@@ -1325,8 +1327,7 @@ public partial class SemanticModel : MacroLoweringServices
             _declarationDiagnostics,
             cancellationToken,
             registerGeneratedSyntax: true);
-        _freestandingMacroExpansionCache[invocation] =
-            new FreestandingMacroExpansionCacheEntry(result);
+        cache[invocation] = new FreestandingMacroExpansionCacheEntry(result);
         _diagnostics = null;
         _documentDiagnostics = null;
         return result;
@@ -1355,16 +1356,20 @@ public partial class SemanticModel : MacroLoweringServices
 
     private void InvalidateStaleFreestandingMacroExpansions()
     {
-        foreach (var (invocation, entry) in _freestandingMacroExpansionCache)
+        if (Volatile.Read(ref _freestandingMacroExpansionCache) is not { } cache)
+            return;
+
+        foreach (var (invocation, entry) in cache)
         {
             if (!entry.IsCurrent())
-                InvalidateFreestandingMacroExpansion(invocation);
+                InvalidateFreestandingMacroExpansion(cache, invocation);
         }
     }
 
-    private void InvalidateFreestandingMacroExpansion(SyntaxNode invocation)
+    private void InvalidateFreestandingMacroExpansion(
+        ConcurrentDictionary<SyntaxNode, FreestandingMacroExpansionCacheEntry> cache, SyntaxNode invocation)
     {
-        _freestandingMacroExpansionCache.TryRemove(invocation, out _);
+        cache.TryRemove(invocation, out _);
         _declarationDiagnostics.ClearDiagnostics(invocation.Span);
         _diagnostics = null;
         _documentDiagnostics = null;
@@ -1374,10 +1379,15 @@ public partial class SemanticModel : MacroLoweringServices
     }
 
     internal IEnumerable<string> GetObservedMacroFilePaths()
-        => _freestandingMacroExpansionCache.Values
+    {
+        if (Volatile.Read(ref _freestandingMacroExpansionCache) is not { } cache)
+            return Array.Empty<string>();
+
+        return cache.Values
             .SelectMany(static entry =>
                 entry.Result?.FileDependencies ?? ImmutableArray<MacroFileDependency>.Empty)
             .Select(static dependency => dependency.Path);
+    }
 
     // A green node may occur more than once or be shared across syntax trees.
     private readonly record struct MacroSyntaxKey(object Owner, GreenNode Green, int Position);
