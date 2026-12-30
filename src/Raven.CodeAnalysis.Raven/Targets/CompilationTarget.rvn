@@ -50,6 +50,9 @@ internal class CompilationTarget {
 
     internal val EmitCoreAssembly: Assembly => InitializedDotNet.EmitCoreAssembly
 
+    internal func HasCompilerPluginMarker(path: string) -> bool
+        => _dotNet.HasCompilerPluginMarker(path)
+
     internal func AdoptMetadataReuseFrom(previous: CompilationTarget) {
         // Native semantic import has no .NET metadata session to reuse.
         if !_usesNativeMetadata {

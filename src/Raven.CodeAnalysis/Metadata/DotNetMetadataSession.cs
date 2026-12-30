@@ -4,6 +4,8 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Macros;
+
 namespace Raven.CodeAnalysis.Metadata;
 
 // Shared only between compilations with compatible options and references.
@@ -19,6 +21,8 @@ internal sealed class DotNetMetadataSession
 
     // Only explicit inputs validated by CanReuse get slots. A null slot is still retryable.
     private readonly ConcurrentDictionary<string, Assembly?> _imagesByPath = new(StringComparer.Ordinal);
+
+    private readonly ConcurrentDictionary<string, byte> _unmarkedImages = new(StringComparer.Ordinal);
 
     private DotNetMetadataSession(MetadataLoadContext context, string? coreAssemblyName, DotNetMetadataInputSnapshot? inputs, DotNetInterfaceMetadata interfaceMetadata)
     {
@@ -41,6 +45,20 @@ internal sealed class DotNetMetadataSession
         var interfaces = new DotNetInterfaceMetadata();
         return new(DotNetMetadataContextFactory.Create(references, coreAssemblyName, interfaces.Capture),
             coreAssemblyName, inputs, interfaces);
+    }
+
+    // Only skip scans for explicit images in this validated session.
+    // Always recheck executable plugins and retry failures or identity fallbacks.
+    internal bool HasCompilerPluginMarker(string path)
+    {
+        if (_unmarkedImages.ContainsKey(path))
+            return false;
+
+        var marker = MacroAssemblyMetadata.ReadCompilerPluginMarker(path);
+        if (marker == false && _imagesByPath.TryGetValue(path, out var image) && image is not null)
+            _unmarkedImages.TryAdd(path, 0);
+
+        return marker == true;
     }
 
     internal ImmutableArray<DotNetInterfaceDeclaration> ReadInterfaces(System.Reflection.TypeInfo type)

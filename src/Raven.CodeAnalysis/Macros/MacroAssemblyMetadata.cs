@@ -15,6 +15,10 @@ internal static class MacroAssemblyMetadata
            GetAssemblyName(path) is "Raven.CodeAnalysis" or "Raven.CodeAnalysis.Raven";
 
     public static bool HasCompilerPluginMarker(string assemblyPath)
+        => ReadCompilerPluginMarker(assemblyPath) == true;
+
+    // A failed probe is distinct from a successfully scanned, unmarked image.
+    internal static bool? ReadCompilerPluginMarker(string assemblyPath)
     {
         try
         {
@@ -33,16 +37,12 @@ internal static class MacroAssemblyMetadata
                 if (IsCompilerPluginAttribute(reader, attribute.Constructor))
                     return true;
             }
+            return false;
         }
-        catch (Exception exception) when (
-            exception is BadImageFormatException or
-                IOException or
-                InvalidOperationException or
-                UnauthorizedAccessException)
+        catch (Exception exception) when (IsMetadataReadFailure(exception))
         {
+            return null;
         }
-
-        return false;
     }
 
     public static string? GetAssemblyName(string assemblyPath)

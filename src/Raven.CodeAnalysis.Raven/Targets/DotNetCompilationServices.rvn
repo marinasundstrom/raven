@@ -26,6 +26,9 @@ internal class DotNetCompilationServices {
 
     internal val EmitCoreAssembly: Assembly => _metadata.EmitCoreAssembly!
 
+    internal func HasCompilerPluginMarker(path: string) -> bool
+        => _metadata.HasCompilerPluginMarker(path)
+
     internal func AdoptMetadataReuseFrom(previous: DotNetCompilationServices) {
         _metadata.AdoptMetadataReuseFrom(previous._metadata)
     }

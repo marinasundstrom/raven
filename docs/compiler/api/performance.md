@@ -438,16 +438,60 @@ neoCLR-targeted tests on .NET 11. Both emitted identical native consumer
 images against an existing System.Runtime. The consumer verified and
 returned 42 on the neoCLR interpreter and JIT.
 
+### Reusing plugin marker checks on .NET
+
+The [assembly lookup trace](incremental-diagnostics/assembly-lookup/after.txt)
+attributed 20.7% of sampled bytes to checking for compiler plugins. Each
+setup reopened ordinary references even after the metadata session had
+validated and loaded their images. Both compilers now remember successful
+negative probes in that session. See the [invalidation rules and file stamp
+limitation](../metadata-import.md#reusing-compiler-plugin-marker-checks).
+
+At 32 files, trivia edits allocated about **1.5 MB less per edit** in both
+implementations, a reduction of roughly 23%. The reversed order reproduced
+that reduction. Body edits saved about 18%. At two files, the savings
+remained close to 1.5 MB. Each project used the same 176 references.
+
+| 32 files, first run | Compiler | Allocated MB before → after | Wall ms before → after | CPU ms before → after |
+| --- | --- | ---: | ---: | ---: |
+| Trivia | C# | 6.61 → 5.09 | 25.86 → 18.77 | 25.32 → 18.40 |
+| Trivia | Raven | 6.63 → 5.12 | 34.79 → 19.38 | 29.77 → 18.82 |
+| Body | C# | 8.30 → 6.78 | 32.56 → 27.56 | 31.57 → 25.72 |
+| Body | Raven | 8.34 → 6.84 | 22.36 → 17.92 | 22.34 → 17.93 |
+
+These are medians of five round averages of six edits after warmup, with
+decimal MB. Wall times varied with machine load. In reverse order, 32-file
+trivia took 21.36 → 15.86 ms for C# and 20.34 → 15.46 ms for Raven.
+Use allocation counts for the more reproducible comparison.
+
+The [probe](../../../tools/IncrementalDiagnosticsProbe/README.md) ran with
+`--no-roslyn --cases trivia body` and repeated trivia in reverse compiler order.
+The [input hashes](incremental-diagnostics/plugin-markers/normal/inputs.json)
+identify the candidates (`seed`, `self`) and baselines. The C# comparison
+uses `63fcd1752` (`old-seed`). The earlier Raven binary (`old-self`) comes
+from the assembly lookup run and predates the desktop and repeatability
+updates. Its paired C# build (`prior-seed`) was included as a control.
+The two C# baselines differed by less than 0.02 MB per operation across
+both runs. The Raven comparison includes those intervening changes.
+
+All [first-run checks](incremental-diagnostics/plugin-markers/normal/checks.jsonl)
+and [reverse checks](incremental-diagnostics/plugin-markers/reverse/checks.jsonl)
+agreed on diagnostics and execution. Across [100 first-run rounds](incremental-diagnostics/plugin-markers/normal/rounds.csv)
+and [50 reversed rounds](incremental-diagnostics/plugin-markers/reverse/rounds.csv),
+trivia edits recorded zero binding passes and body edits one incremental
+pass each. Both compilers passed the same 280 focused tests and 658
+neoCLR-targeted tests on the .NET host. The warmed session test measured
+zero managed allocations for 100 checks of an unmarked image.
+
 ### Remaining setup costs
 
-In a separate 32-file C# trivia trace, loaded assembly lookup accounted for
-56.8% of inclusive allocation samples [before](incremental-diagnostics/assembly-lookup/before.txt).
-It dropped out of the largest frames [after](incremental-diagnostics/assembly-lookup/after.txt).
-The updated trace attributes 20.7% to compiler plugin marker checks, 14.7%
-to locating the reference core identity and 12.7% to reading assembly names
-from metadata. Investigate reusing marker reads across compatible snapshots.
-Check replacement at the same path, unreadable files, introducing and
-removing a plugin, and external macro inputs before caching discovery results.
+A separate C# allocation trace of 32-file trivia with warmup and 50
+measured edits sampled 411 MB [before](incremental-diagnostics/plugin-markers/before.txt)
+and 326 MB [after](incremental-diagnostics/plugin-markers/after.txt).
+Plugin checks accounted for 20.9% of the earlier samples and fell out of
+the largest frames. The remaining metadata paths to investigate are
+`FindReferenceCoreAssemblyIdentity` (18.1%) and `ReadAssemblyName` (14.6%).
+Any reuse must preserve input order, host registration and failure retries.
 
 ## Instrumentation during compiler porting
 

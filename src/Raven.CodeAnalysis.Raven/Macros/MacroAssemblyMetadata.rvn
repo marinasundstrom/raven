@@ -22,7 +22,11 @@ internal static class MacroAssemblyMetadata {
         return identity == "Raven.CodeAnalysis" || identity == "Raven.CodeAnalysis.Raven"
     }
 
-    static func HasCompilerPluginMarker(assemblyPath: string) -> bool {
+    static func HasCompilerPluginMarker(assemblyPath: string) -> bool
+        => ReadCompilerPluginMarker(assemblyPath) == true
+
+    // A failed probe is distinct from a successfully scanned, unmarked image.
+    internal static func ReadCompilerPluginMarker(assemblyPath: string) -> bool? {
         try {
             use stream = File.OpenRead(assemblyPath)
             use peReader = PEReader(stream)
@@ -39,9 +43,10 @@ internal static class MacroAssemblyMetadata {
                     return true
                 }
             }
+            return false
         } catch (Exception exception) when IsMetadataReadFailure(exception) {
+            return null
         }
-        return false
     }
 
     static func GetAssemblyName(assemblyPath: string) -> string? {

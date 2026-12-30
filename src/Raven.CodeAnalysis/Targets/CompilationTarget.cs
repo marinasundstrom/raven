@@ -44,6 +44,9 @@ internal sealed class CompilationTarget
     internal Assembly RuntimeCoreAssembly => InitializedDotNet.RuntimeCoreAssembly;
     internal Assembly EmitCoreAssembly => InitializedDotNet.EmitCoreAssembly;
 
+    internal bool HasCompilerPluginMarker(string path)
+        => _dotNet.HasCompilerPluginMarker(path);
+
     internal void AdoptMetadataReuseFrom(CompilationTarget previous)
     {
         // Native semantic import has no .NET metadata session to reuse.

@@ -47,6 +47,96 @@ public sealed partial class DotNetMetadataResolutionTests
     }
 
     [Fact]
+    public void ReusedSessionSkipsRepeatedScansOfUnmarkedImages()
+    {
+        var path = CreateAssembly("candidate.dll", "1.0.0.0", "Plain");
+        var first = OpenSession([path]);
+        first.LoadFromPath(path, null);
+        Assert.False(first.HasCompilerPluginMarker(path));
+
+        var reused = OpenSession([path], first);
+        Assert.Same(first, reused);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var found = false;
+        for (var i = 0; i < 100; i++)
+            found |= reused.HasCompilerPluginMarker(path);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.False(found);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void CompilationRediscoversPluginAfterReplacementAtSamePath()
+    {
+        var path = CreateAssembly("candidate.dll", "1.0.0.0", "Plain");
+        var reference = MetadataReference.CreateFromFile(path);
+        var core = MetadataReference.CreateFromFile(typeof(object).Assembly.Location);
+        var options = CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary);
+        Compilation Create() => Compilation.Create("Consumer", [], [core, reference], options);
+
+        var original = Create();
+        Assert.Empty(original.MacroReferences);
+        var edited = Create();
+        edited.AdoptIncrementalReuseFrom(original);
+        Assert.Empty(edited.MacroReferences);
+
+        WritePlugin(path);
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+        var marked = Create();
+        marked.AdoptIncrementalReuseFrom(edited);
+        Assert.Equal(path, Assert.Single(marked.MacroReferences).Display);
+        Assert.Empty(edited.MacroReferences);
+
+        CreateAssembly("candidate.dll", "1.0.0.0", "PlainAgain");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(10));
+        var plain = Create();
+        plain.AdoptIncrementalReuseFrom(marked);
+        Assert.Empty(plain.MacroReferences);
+        Assert.Equal(path, Assert.Single(marked.MacroReferences).Display);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FailedMarkerScanIsRetryableForLoadedImage(bool missing)
+    {
+        var path = CreateAssembly("candidate.dll", "1.0.0.0", "Original");
+        var session = OpenSession([path]);
+        session.LoadFromPath(path, null);
+        if (missing)
+            File.Delete(path);
+        else
+            File.WriteAllText(path, "invalid PE");
+
+        Assert.False(session.HasCompilerPluginMarker(path));
+        WritePlugin(path);
+        Assert.True(session.HasCompilerPluginMarker(path));
+        File.Delete(path);
+        Assert.False(session.HasCompilerPluginMarker(path));
+    }
+
+    [Fact]
+    public void UntrackedPluginProbeDoesNotRememberAnUnmarkedFile()
+    {
+        var path = CreateAssembly("candidate.dll", "1.0.0.0", "Plain");
+        var session = OpenSession([]);
+        session.LoadFromPath(path, null);
+        Assert.False(session.HasCompilerPluginMarker(path));
+        WritePlugin(path);
+        Assert.True(session.HasCompilerPluginMarker(path));
+    }
+
+    private static void WritePlugin(string path)
+    {
+        using var assembly = Mono.Cecil.AssemblyDefinition.CreateAssembly(
+            new Mono.Cecil.AssemblyNameDefinition(AssemblySimpleName, new Version(1, 0)),
+            AssemblySimpleName, Mono.Cecil.ModuleKind.Dll);
+        var marker = typeof(Raven.CodeAnalysis.Macros.RavenCompilerPluginAttribute).GetConstructor(Type.EmptyTypes)!;
+        assembly.CustomAttributes.Add(new Mono.Cecil.CustomAttribute(assembly.MainModule.ImportReference(marker)));
+        assembly.Write(path);
+    }
+
+    [Fact]
     public void IdentityFallbackDoesNotPopulateTheFailedPath()
     {
         var bad = Path.Combine(_directory, "bad.dll");

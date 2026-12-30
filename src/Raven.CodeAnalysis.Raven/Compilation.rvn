@@ -240,7 +240,7 @@ public open partial class Compilation : FunctionExpressionServices, CallbackInfe
             }
 
             let path = Path.GetFullPath(file.FilePath)
-            if assemblyPaths?.Contains(path) == true || !File.Exists(path) || !MacroAssemblyMetadata.HasCompilerPluginMarker(path) {
+            if assemblyPaths?.Contains(path) == true || !File.Exists(path) || !_target.HasCompilerPluginMarker(path) {
                 continue
             }
 

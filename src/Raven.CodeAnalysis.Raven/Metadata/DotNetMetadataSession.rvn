@@ -5,6 +5,7 @@ import System.Collections.Concurrent.*
 import System.Collections.Immutable.*
 import System.IO.*
 import System.Reflection.*
+import Raven.CodeAnalysis.Macros.*
 
 // Compilations with matching inputs can share this context and its immutable image facts.
 internal class DotNetMetadataSession {
@@ -18,6 +19,8 @@ internal class DotNetMetadataSession {
 
     // Only explicit inputs validated by CanReuse get slots. A null slot is still retryable.
     private readonly field _imagesByPath = ConcurrentDictionary<string, Assembly?>(StringComparer.Ordinal)
+
+    private readonly field _unmarkedImages = ConcurrentDictionary<string, byte>(StringComparer.Ordinal)
 
     private init(context: MetadataLoadContext, coreAssemblyName: string?, inputs: DotNetMetadataInputSnapshot?,
         interfaceMetadata: DotNetInterfaceMetadata) {
@@ -37,6 +40,21 @@ internal class DotNetMetadataSession {
         let interfaces = DotNetInterfaceMetadata()
         let context = DotNetMetadataContextFactory.Create(references, coreAssemblyName, interfaces.Capture)
         return DotNetMetadataSession(context, coreAssemblyName, inputs, interfaces)
+    }
+
+    // Only skip scans for explicit images in this validated session.
+    // Always recheck executable plugins and retry failures or identity fallbacks.
+    internal func HasCompilerPluginMarker(path: string) -> bool {
+        if _unmarkedImages.ContainsKey(path) {
+            return false
+        }
+
+        let marker = MacroAssemblyMetadata.ReadCompilerPluginMarker(path)
+        if marker == false && _imagesByPath.TryGetValue(path, out let image) && image is not null {
+            _unmarkedImages.TryAdd(path, 0)
+        }
+
+        return marker == true
     }
 
     internal func ReadInterfaces(type: System.Reflection.TypeInfo) -> ImmutableArray<DotNetInterfaceDeclaration>

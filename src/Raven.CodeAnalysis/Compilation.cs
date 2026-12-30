@@ -476,7 +476,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
             var path = Path.GetFullPath(file.FilePath);
             if (assemblyPaths?.Contains(path) == true || !File.Exists(path) ||
-                !MacroAssemblyMetadata.HasCompilerPluginMarker(path))
+                !_target.HasCompilerPluginMarker(path))
             {
                 continue;
             }

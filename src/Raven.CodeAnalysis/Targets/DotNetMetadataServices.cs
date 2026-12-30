@@ -1,5 +1,6 @@
 using System.Reflection;
 
+using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Targets;
@@ -27,6 +28,9 @@ internal sealed class DotNetMetadataServices
     internal Assembly? CoreAssembly { get; private set; }
     internal Assembly? RuntimeCoreAssembly { get; private set; }
     internal Assembly? EmitCoreAssembly { get; private set; }
+
+    internal bool HasCompilerPluginMarker(string path)
+        => _metadataSession?.HasCompilerPluginMarker(path) ?? MacroAssemblyMetadata.HasCompilerPluginMarker(path);
 
     internal void AdoptMetadataReuseFrom(DotNetMetadataServices previous)
     {

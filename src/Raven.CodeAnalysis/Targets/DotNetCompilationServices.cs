@@ -24,6 +24,9 @@ internal sealed class DotNetCompilationServices
     internal Assembly RuntimeCoreAssembly => _metadata.RuntimeCoreAssembly!;
     internal Assembly EmitCoreAssembly => _metadata.EmitCoreAssembly!;
 
+    internal bool HasCompilerPluginMarker(string path)
+        => _metadata.HasCompilerPluginMarker(path);
+
     internal void AdoptMetadataReuseFrom(DotNetCompilationServices previous)
         => _metadata.AdoptMetadataReuseFrom(previous._metadata);
 

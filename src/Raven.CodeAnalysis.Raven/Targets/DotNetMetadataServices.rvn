@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis.Targets
 import System.*
 import System.Collections.Generic.*
 import System.Reflection.*
+import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Metadata.*
 
 // Per-compilation metadata lifecycle, independent of artifact emission.
@@ -34,6 +35,9 @@ internal class DotNetMetadataServices {
     internal var RuntimeCoreAssembly: Assembly? { get; private set; } = null
 
     internal var EmitCoreAssembly: Assembly? { get; private set; } = null
+
+    internal func HasCompilerPluginMarker(path: string) -> bool
+        => _metadataSession?.HasCompilerPluginMarker(path) ?? MacroAssemblyMetadata.HasCompilerPluginMarker(path)
 
     internal func AdoptMetadataReuseFrom(previous: DotNetMetadataServices) {
         // Retain only compilation-independent metadata, never the previous owner.

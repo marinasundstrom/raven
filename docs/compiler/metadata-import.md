@@ -1865,6 +1865,26 @@ detect an in-place rewrite that preserves both values. Failed loads and
 identity-based fallback results never fill a path slot. Native neoCLR
 semantic loading uses a separate loader.
 
+### Reusing compiler plugin marker checks
+
+During compilation setup, both compiler implementations ask the target's
+metadata services whether a file reference carries `RavenCompilerPluginAttribute`.
+The .NET metadata session remembers a successful negative check only for an
+explicit path whose image loaded directly. Reusing the session avoids opening
+an ordinary reference again just to look for assembly attributes. The cache
+has the lifetime of the session and contains ordinal paths. It holds no
+symbols, plugin instances, file handles or expansion results.
+
+The same input validation and size/time limitation described above apply.
+Replacing an unmarked DLL with a plugin must change its size or write time
+for a subsequent snapshot to detect the replacement reliably. A marked
+assembly is probed again. Failed probes, untracked paths and fallback loads
+remain retryable. Explicit macro references still take precedence, and
+changes to external macro inputs still invalidate expansions independently.
+Direct package discovery and callers without an active .NET metadata session
+use the file reader. Native neoCLR metadata does not create a .NET session
+for this check.
+
 ## Assembly-reference normalizer source parity (2026-12-03)
 
 AssemblyReferenceNormalizer is maintained in C# and Raven. The Raven translation
