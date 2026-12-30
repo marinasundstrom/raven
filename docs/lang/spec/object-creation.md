@@ -223,8 +223,11 @@ members retain their referenced objects unless replaced by an update.
 including base-typed references and generic records.
 
 A synthesized record-class copy constructor is protected on an inheritable
-record and private on a sealed record. A derived copy constructor calls its
-parent copy constructor even when the parent comes from another assembly.
+record and private on a sealed record. Its parameter is named `original`,
+so a derived C# record can call `base(original: value)`. A declared copy
+constructor retains the name chosen by its author. A derived copy constructor
+calls its parent copy constructor even when the parent comes from another
+assembly.
 
 ### Copy conventions for other types
 

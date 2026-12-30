@@ -3892,15 +3892,15 @@ public partial class SemanticModel
                 declaredAccessibility: recordSymbol.IsValueType ? Accessibility.Internal :
                     recordSymbol.IsClosed ? Accessibility.Private : Accessibility.ProtectedAndProtected);
 
-            var otherParameter = new SourceParameterSymbol(
-                "other",
+            var copyParameter = new SourceParameterSymbol(
+                recordSymbol.IsValueType ? "other" : "original",
                 recordSymbol,
                 copyConstructor,
                 recordSymbol,
                 namespaceSymbol,
                 [location],
                 references);
-            copyConstructor.SetParameters(ImmutableArray.Create(otherParameter));
+            copyConstructor.SetParameters(ImmutableArray.Create(copyParameter));
             copyConstructor.MarkRecordCopyConstructor();
         }
 

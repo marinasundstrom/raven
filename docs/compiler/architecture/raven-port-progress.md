@@ -22,6 +22,23 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Match C# record-class copy parameter names (2026-12-30)
+
+Both binders now name the synthesized record-class copy parameter
+`original`. This is a source break for callers naming the previous
+`other` parameter when they recompile against a rebuilt library. No
+such base calls were found in repository sources. The internal record
+struct copy parameter remains `other`. Explicit parameters and equality
+methods retain their names.
+
+The 83-case .NET 11 baseline matched by name and count. Both older
+implementations failed two source symbol checks and the derived C#
+consumer with CS1739. The updated C# compiler passed those cases, two
+controls and all 83 baseline cases, plus four extension cases. Add
+`RecordCopyParameterTests.cs` alongside `ExtensionReceiverNameTests.cs`
+to the next parity manifest. Both changes await an updated Raven library
+and self-build.
+
 ## Preserve public extension receiver names (2026-12-30)
 
 Prefer an explicit static method with `[Extension]` when a public C# API

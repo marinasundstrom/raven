@@ -155,7 +155,8 @@ public open partial class SemanticModel {
             let copy = SourceMethodSymbol(".ctor", unitType, ImmutableArray<SourceParameterSymbol>.Empty,
                 owner, owner, ns, [location], references, isStatic: false, methodKind: MethodKind.Constructor,
                 declaredAccessibility: access)
-            copy.SetParameters([SourceParameterSymbol("other", owner, copy, owner, ns, [location], references)])
+            let parameterName = if owner.IsValueType then "other" else "original"
+            copy.SetParameters([SourceParameterSymbol(parameterName, owner, copy, owner, ns, [location], references)])
             copy.MarkRecordCopyConstructor()
         }
 

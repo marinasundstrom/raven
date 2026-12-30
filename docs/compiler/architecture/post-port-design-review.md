@@ -96,10 +96,11 @@ Classify the impact by how a consumer calls the API.
   container directly. Raven emits some properties in separate containers.
 - **Generated members.** The same consumer could derive records from
   `CompletionItem` and `TypeInfo` in both libraries with positional base
-  calls. Naming the argument `original` produced CS1739 in Raven, which
-  uses `other`. A global rename would also change the public signatures
-  of user-defined records. Check existing named calls before making that
-  change. The implicit conversion from `ChildSyntaxListItem` uses
+  calls. Naming the argument `original` produced CS1739 because the Raven
+  compiler synthesized `other`. Both compilers now use `original` for record
+  classes. The regression includes a C# record deriving from an emitted
+  Raven record. Verify derived calls against both compiler libraries before
+  freezing the seed. The implicit conversion from `ChildSyntaxListItem` uses
   `childSyntaxListItem` versus `item`. Its parameter name can be observed
   through reflection.
 - **Required members.** The C# constructors of `SyntaxNodeReflectionExtensions.Child`

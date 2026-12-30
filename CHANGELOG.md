@@ -4,6 +4,12 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- **Breaking change** for named calls to synthesized record-class copy
+  constructors. The parameter is now `original`, matching C#. When recompiling
+  against a rebuilt library, change `other:` to `original:` or pass the
+  argument positionally. Explicit constructor parameters and record structs
+  keep their existing names.
+
 - Restored C# receiver parameter names on nine Raven compiler extension
   methods for text, tokens, documentation IDs and workspaces. Static calls
   that used the Raven port's generated `self` parameter must use the
