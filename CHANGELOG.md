@@ -38,6 +38,8 @@ implementations remain in the repository and share regression tests.
 - **Language.** Added `T[](count)` array allocation, constructor delegation
   through `: self(...)`, stored properties and additional constructors in
   records, the uninhabited type `!`, and bare rethrow in catch bodies.
+- **.NET code generation.** Preserved present null values in unconstrained
+  generic captures.
 - **Editor.** Fixed missing .NET framework types and event parameter hover
   in SDK projects. Preserved inlay hints during partial refreshes and added
   optional propagation hints and metadata polling.

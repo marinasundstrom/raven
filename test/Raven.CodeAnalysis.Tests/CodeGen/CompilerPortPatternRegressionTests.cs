@@ -7,6 +7,27 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class CompilerPortPatternRegressionTests
 {
+    [Fact]
+    public void UnconstrainedCaseCapturePreservesPresentNull()
+    {
+        const string source = """
+            union Box<T> {
+                case Present(T)
+                case Empty
+
+                func HasPresentCase() -> bool => self is Present(let value)
+            }
+
+            class Probe {
+                static func Run() -> bool {
+                    let box: Box<string?> = .Present(null)
+                    return box.HasPresentCase()
+                }
+            }
+            """;
+        Assert.True(Run<bool>(source));
+    }
+
     [Theory]
     [InlineData(null, -1)]
     [InlineData("abc", 3)]

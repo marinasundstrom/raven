@@ -95,7 +95,11 @@ let value = map.Entry("test").OrInsertWith(() => 2)
         Assert.Equal("TEST", entry.Key);
         Assert.Equal("Test", Assert.Single(map).Key);
         Assert.True(entry.HasSome());
-        Assert.True(!Entry(map, "missing").HasSome());
+        Assert.True(entry.TryGetOutput(out var value));
+        Assert.Null(value);
+        var missing = Entry(map, "missing");
+        Assert.False(missing.HasSome());
+        Assert.False(missing.TryGetOutput(out _));
     }
 
     [Fact]
@@ -137,6 +141,15 @@ let value = map.Entry("test").OrInsertWith(() => 2)
         public V OrInsertWith(Func<V> factory) => (V)Call("OrInsertWith", factory)!;
         public EntryHandle<K, V> Set(V value) { Assert.Same(entry, Call("Set", value)); return this; }
         public EntryHandle<K, V> AndModify(Func<V, V> transform) { Assert.Same(entry, Call("AndModify", transform)); return this; }
+        public bool TryGetOutput(out object? value)
+        {
+            var option = Call("Find")!;
+            object?[] args = [null];
+            var found = (bool)option.GetType().GetMethod("TryGetOutput")!.Invoke(option, args)!;
+            value = args[0];
+            return found;
+        }
+
         public bool HasSome()
         {
             var option = Call("Find")!;

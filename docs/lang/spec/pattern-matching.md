@@ -134,6 +134,11 @@ A non-nullable reference pattern rejects a runtime null even if the input
 has the same static type. For example, `if let text: string = value` skips
 its body when a .NET caller supplies null for a `string` parameter.
 
+An exact capture of an unconstrained type parameter `T` preserves its value,
+including null when the caller supplies a nullable type argument. For example,
+`Some(let value)` matches a present null payload in `Optional<T>`. Only the
+`None` case denotes absence.
+
 In a binding-oriented construct, the leading keyword supplies the mode for bare
 captures and for an optional whole-pattern designation. Use `== name` to compare
 with an existing runtime value instead of capturing a new one.

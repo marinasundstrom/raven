@@ -25,7 +25,9 @@ internal static class DeclarationPatternEmission
         var actual = input.TypeKind == TypeKind.Error ? null : host.ResolveClrType(input);
         var exact = actual is not null && PatternTypeFacts.ClrTypesMatch(
             Generator.InstantiateType(actual), Generator.InstantiateType(declared));
-        if (exact && (type.IsNullable || actual is { IsValueType: true }))
+        // An unconstrained T can itself be nullable. An exact capture must preserve Some(null).
+        if (exact && (type.IsNullable || actual is { IsValueType: true } ||
+            type is TypeParameterSymbol { ConstraintKind: TypeParameterConstraintKind.None }))
         {
             PatternCaptureEmission.FromStack(host, pattern.Designator, scope);
             il.Emit(OpCodes.Ldc_I4_1);
