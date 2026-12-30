@@ -25249,3 +25249,12 @@ owner, then emits a consumer. ImportedConversions, RecordCopy and Consumer
 each returned 42 with the debug neoCLR interpreter, the empty System seed
 and SourceCore as the explicit Object root. This verifies nongeneric imported
 conversions. Native generic extension execution, JIT and AOT remain untested.
+
+### Early exits in native array literals
+
+The portable emitter keeps the array and current item in locals while evaluating
+an initializer containing a lowered value block at a statement boundary.
+This allows `?` to return from its enclosing method and `!` to take its terminal
+failure path with an empty operand stack. Nested static call arguments preserve
+left-to-right evaluation. This uses existing local and array instructions and
+requires no runtime-contract configuration or metadata format change.

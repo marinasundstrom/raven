@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Native array literals can propagate failures and unwrap values while building
+  nested call arguments. Elements execute once in source order. A failure skips
+  the remaining items and the enclosing call.
+
 - Preserve checked conversions in classic .NET async methods when operands
   move into state-machine fields. After `await`, `checked((byte)value)` now
   throws `OverflowException` for 256. Rewriting constructor arguments also

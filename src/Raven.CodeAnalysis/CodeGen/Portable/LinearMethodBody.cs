@@ -1369,7 +1369,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             return true;
         }
 
-        bool ArrayLiteral(ArrayTypeSymbol type, IEnumerable<BoundExpression> values, SyntaxNode syntax)
+        bool ArrayLiteral(ArrayTypeSymbol type, IEnumerable<BoundExpression> values, SyntaxNode syntax, bool atStatementBoundary)
         {
             var elements = values.ToArray();
             if (elements is [BoundCollectionComprehensionExpression comprehension])
@@ -1380,6 +1380,29 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 return Reject("array spreads/mixed comprehensions", syntax);
             Add(LinearInstructionKind.Constant, syntax, elements.Length);
             instructions.Add(new(LinearInstructionKind.NewArray, syntax, Type: type.ElementType));
+            // Keep the new array and the current index off the operand stack
+            // while an initializer may return from the method or fail terminally.
+            if (atStatementBoundary && elements.Any(ContainsValueBlock))
+            {
+                if (!TryType(type, false, out var arrayStorage) || !TryType(type.ElementType, false, out var elementStorage))
+                    return Reject("unsupported array initializer spill storage", syntax);
+                var arraySlot = localTypes.Count;
+                localTypes.Add(arrayStorage);
+                var elementSlot = localTypes.Count;
+                localTypes.Add(elementStorage);
+                Add(LinearInstructionKind.StoreLocal, syntax, arraySlot);
+                for (int i = 0; i < elements.Length; i++)
+                {
+                    if (!LowerValue(elements[i], type.ElementType, atStatementBoundary: true)) return false;
+                    Add(LinearInstructionKind.StoreLocal, syntax, elementSlot);
+                    Add(LinearInstructionKind.LoadLocal, syntax, arraySlot);
+                    Add(LinearInstructionKind.Constant, syntax, i);
+                    Add(LinearInstructionKind.LoadLocal, syntax, elementSlot);
+                    instructions.Add(new(LinearInstructionKind.StoreElement, syntax, Type: type.ElementType));
+                }
+                Add(LinearInstructionKind.LoadLocal, syntax, arraySlot);
+                return true;
+            }
             for (int i = 0; i < elements.Length; i++)
             {
                 Add(LinearInstructionKind.Duplicate, syntax);
@@ -1881,7 +1904,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     instructions.Add(new(LinearInstructionKind.NewArray, Syntax(expression), Type: arrayCreation.ArrayType.ElementType));
                     return true;
                 case BoundCollectionExpression collection when SupportedArray(collection.Type):
-                    return ArrayLiteral((ArrayTypeSymbol)collection.Type, collection.Elements, Syntax(expression));
+                    return ArrayLiteral((ArrayTypeSymbol)collection.Type, collection.Elements, Syntax(expression), atStatementBoundary);
                 case BoundCollectionExpression { Type: NamedTypeSymbol { TypeArguments: [var itemType] } view } literal
                     when capabilities?.AllowsSpanLiteral(view) == true:
                     // Reuse ordinary array construction and the library's checked array-to-view conversion.
@@ -1890,12 +1913,12 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     if (!SupportedArray(backingType) || !toView.IsImplicit || !toView.IsUserDefined)
                         return Reject("span literal requires an implicit array conversion", Syntax(expression));
                     var backing = new BoundCollectionExpression(backingType, literal.Elements);
-                    return LowerValue(new BoundConversionExpression(backing, view, toView));
+                    return LowerValue(new BoundConversionExpression(backing, view, toView), atStatementBoundary: atStatementBoundary);
                 case BoundEmptyCollectionExpression { Type: NamedTypeSymbol emptyType } empty
                     when capabilities?.AllowsSpanLiteral(emptyType) == true:
                     return LowerValue(new BoundDefaultValueExpression(empty.Type));
                 case BoundEmptyCollectionExpression empty when SupportedArray(empty.Type):
-                    return ArrayLiteral((ArrayTypeSymbol)empty.Type, [], Syntax(expression));
+                    return ArrayLiteral((ArrayTypeSymbol)empty.Type, [], Syntax(expression), atStatementBoundary);
                 case BoundArrayAccessExpression access:
                     if (!ArrayReceiverAndIndex(access)) return false;
                     instructions.Add(new(LinearInstructionKind.LoadElement, Syntax(expression), Type: access.ElementType)); return true;
