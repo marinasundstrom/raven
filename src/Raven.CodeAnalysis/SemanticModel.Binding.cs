@@ -2805,6 +2805,11 @@ public partial class SemanticModel
             }
         }
 
+        // A declared Deconstruct can replace the positional method only after its signature is bound.
+        if (classDecl.ParameterList is not null && classBinder.ContainingSymbol is SourceNamedTypeSymbol owner &&
+            !owner.DeconstructProperties.IsDefaultOrEmpty && !HasDeconstruct(owner, owner.DeconstructProperties))
+            SynthesizeDeconstructMethod(classDecl, classBinder, owner, owner.DeconstructProperties);
+
         CompleteNestedTypes(classBinder, nestedClassBinders, nestedInterfaceBinders);
 
         if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { IsRecord: true })
@@ -3453,9 +3458,6 @@ public partial class SemanticModel
             classSymbol.SetRecordProperties(properties);
         classSymbol.SetDeconstructProperties(properties);
 
-        if (!properties.IsEmpty && !HasDeconstruct(classSymbol, properties))
-            SynthesizeDeconstructMethod(classDecl, classBinder, classSymbol, properties);
-
         // For records with a primary constructor that inherit from another record,
         // bind the base constructor call from the PrimaryConstructorBaseTypeSyntax in the base list.
         var baseList = IsStructLikeNominalType(classDecl)
@@ -3874,9 +3876,6 @@ public partial class SemanticModel
         SynthesizeRecordOperator("op_Equality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
         SynthesizeRecordOperator("op_Inequality", recordSymbol, recordComparisonParameterType, boolType, namespaceSymbol, location);
 
-        if (!recordSymbol.RecordProperties.IsDefaultOrEmpty && !HasDeconstruct(recordSymbol))
-            SynthesizeDeconstructMethod(classDecl, classBinder, recordSymbol, GetRecordValueProperties(recordSymbol));
-
         if (!HasCopyConstructor(recordSymbol))
         {
             var copyConstructor = new SourceMethodSymbol(
@@ -3959,42 +3958,29 @@ public partial class SemanticModel
             new SourceParameterSymbol("right", parameterType, method, owner, ns, [location], [])));
     }
 
-    private static bool HasDeconstruct(SourceNamedTypeSymbol typeSymbol, ImmutableArray<SourcePropertySymbol>? deconstructProperties = null)
+    private static bool HasDeconstruct(SourceNamedTypeSymbol owner, ImmutableArray<SourcePropertySymbol> properties)
     {
-        var properties = deconstructProperties ?? GetPublicDeconstructProperties(typeSymbol);
-
-        foreach (var method in typeSymbol.GetDeclaredMembersWithoutEnsuring("Deconstruct").OfType<MethodSymbol>())
+        foreach (var member in owner.GetDeclaredMembersWithoutEnsuring("Deconstruct"))
         {
-            if (method.MethodKind != MethodKind.Ordinary || method.IsStatic)
+            if (member is not MethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, Arity: 0 } method ||
+                method.ReturnType.SpecialType != SpecialType.System_Unit)
                 continue;
 
-            if (method.ReturnType.SpecialType != SpecialType.System_Unit)
+            var parameters = method.Parameters;
+            if (parameters.Length != properties.Length)
                 continue;
 
-            if (method.Parameters.Any(parameter => parameter.RefKind != RefKind.Out))
-                continue;
+            var index = 0;
+            while (index < parameters.Length && parameters[index].RefKind == RefKind.Out &&
+                   SymbolEqualityComparer.Default.Equals(parameters[index].Type, properties[index].Type))
+                index++;
 
-            if (method.Parameters.Length != properties.Length)
-                continue;
-
-            return true;
+            if (index == parameters.Length)
+                return true;
         }
 
         return false;
     }
-
-    private static ImmutableArray<SourcePropertySymbol> GetPublicDeconstructProperties(SourceNamedTypeSymbol typeSymbol)
-    {
-        if (!typeSymbol.DeconstructProperties.IsDefaultOrEmpty)
-            return typeSymbol.DeconstructProperties;
-
-        return GetRecordValueProperties(typeSymbol);
-    }
-
-    private static ImmutableArray<SourcePropertySymbol> GetRecordValueProperties(SourceNamedTypeSymbol typeSymbol)
-        => typeSymbol.RecordProperties.IsDefaultOrEmpty
-            ? ImmutableArray<SourcePropertySymbol>.Empty
-            : typeSymbol.RecordProperties;
 
     private void SynthesizeDeconstructMethod(
         TypeDeclarationSyntax classDecl,

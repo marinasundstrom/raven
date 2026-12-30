@@ -499,6 +499,13 @@ method `func PrintMembers(builder: System.Text.StringBuilder) -> bool` can
 customize the member text. Generic overloads and overloads that take the builder
 by reference leave the generated method in place.
 
+A positional record can declare its own `Deconstruct` method. The same rule
+applies to classes and structs with promoted primary-constructor properties.
+An ordinary, non-generic instance method returning `unit` replaces the generated
+method when it has one `out` parameter per positional property in declaration
+order, with matching types. Parameter names may differ. An overload with a
+different output type leaves the positional method available.
+
 A nonpositional or empty positional record does not acquire a zero-parameter
 `Deconstruct` method.
 

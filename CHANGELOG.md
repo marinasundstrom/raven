@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate `Deconstruct` diagnostics when a positional record, class
+  or struct declares its own matching method. Overloads with different
+  output types no longer suppress the positional method.
+
 - Fixed duplicate .NET closure type names when overloaded methods capture
   variables in lambdas at the same position in each method's lambda sequence.
 

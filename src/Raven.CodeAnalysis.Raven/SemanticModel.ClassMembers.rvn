@@ -48,6 +48,12 @@ public open partial class SemanticModel {
             }
         }
 
+        // A declared Deconstruct can replace the positional method only after its signature is bound.
+        if classDecl.ParameterList is not null && classBinder.ContainingSymbol is SourceNamedTypeSymbol owner &&
+            !owner.DeconstructProperties.IsDefaultOrEmpty && !HasDeconstruct(owner, owner.DeconstructProperties) {
+            SynthesizeDeconstructMethod(classDecl, classBinder, owner, owner.DeconstructProperties)
+        }
+
         CompleteNestedTypes(classBinder, classes, interfaces)
         if classBinder.ContainingSymbol is SourceNamedTypeSymbol { IsRecord: true } {
             RegisterRecordValueMembers(classDecl, classBinder)

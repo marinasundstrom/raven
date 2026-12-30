@@ -150,9 +150,6 @@ public open partial class SemanticModel {
             owner.SetRecordProperties(properties)
         }
         owner.SetDeconstructProperties(properties)
-        if !properties.IsEmpty && !HasDeconstruct(owner, properties) {
-            SynthesizeDeconstructMethod(classDecl, classBinder, owner, properties)
-        }
 
         let bases: BaseListSyntax? = if IsStructLikeNominalType(classDecl) {
             null
@@ -300,27 +297,33 @@ public open partial class SemanticModel {
             _ => Accessibility.Public
         }
 
-    private static func HasDeconstruct(owner: SourceNamedTypeSymbol,
-        deconstructProperties: ImmutableArray<SourcePropertySymbol>? = null) -> bool {
-        let properties = deconstructProperties ?? GetPublicDeconstructProperties(owner)
-        for method in owner.GetDeclaredMembersWithoutEnsuring("Deconstruct").OfType<MethodSymbol>() {
-            if method.MethodKind != MethodKind.Ordinary || method.IsStatic ||
+    private static func HasDeconstruct(owner: SourceNamedTypeSymbol, properties: ImmutableArray<SourcePropertySymbol>) -> bool {
+        for member in owner.GetDeclaredMembersWithoutEnsuring("Deconstruct") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.MethodKind != MethodKind.Ordinary || method.IsStatic || method.Arity != 0 ||
                 method.ReturnType.SpecialType != SpecialType.System_Unit {
                 continue
             }
-            if method.Parameters.Length == properties.Length &&
-                !method.Parameters.Any(static func(parameter) => parameter.RefKind != RefKind.Out) {
+
+            let parameters = method.Parameters
+            if parameters.Length != properties.Length {
+                continue
+            }
+
+            var index = 0
+            while index < parameters.Length && parameters[index].RefKind == RefKind.Out &&
+                SymbolEqualityComparer.Default.Equals(parameters[index].Type, properties[index].Type) {
+                index += 1
+            }
+
+            if index == parameters.Length {
                 return true
             }
         }
         return false
     }
-
-    private static func GetPublicDeconstructProperties(owner: SourceNamedTypeSymbol) -> ImmutableArray<SourcePropertySymbol> =>
-        if owner.DeconstructProperties.IsDefaultOrEmpty then GetRecordValueProperties(owner) else owner.DeconstructProperties
-
-    private static func GetRecordValueProperties(owner: SourceNamedTypeSymbol) -> ImmutableArray<SourcePropertySymbol> =>
-        if owner.RecordProperties.IsDefaultOrEmpty then ImmutableArray<SourcePropertySymbol>.Empty else owner.RecordProperties
 
     private func SynthesizeDeconstructMethod(declaration: TypeDeclarationSyntax, binder: ClassDeclarationBinder,
         owner: SourceNamedTypeSymbol, properties: ImmutableArray<SourcePropertySymbol>) {

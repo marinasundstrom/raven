@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Bind declared deconstruction before positional synthesis (2026-12-30)
+
+Porting the named outputs of two compiler records exposed RAV0111 on a matching explicit method. Both semantic models now register the declared signatures before deciding whether to supply the positional method. They check arity, instance status, return type, parameter direction and each output type. Union cases retain their independent synthesis.
+
+Both .NET 11 hosts passed the 95-case baseline. The new matching-signature cases failed on C# before the correction for record classes, record structs, classes and structs. The different-output overload control passed. All 100 cases and 38 adjacent data and macro cases passed with the updated C# binder. It emitted both translated records and their named calls ran in a separate Raven component. The updated Raven-written binder still needs whole-library validation.
+
 ## Distinguish .NET closure frames in overloads (2026-12-30)
 
 The pinned self-build contained six pairs of duplicate nested definitions, including frames from two overloads of `SyntaxTree.GetDiagnostics`. Both compilers failed the new reflection check before the fix. Allocate an enclosing-type ordinal for named closure frames during .NET emission. Source symbols retain their lambda names. The native neoCLR emitter already numbers frames separately.

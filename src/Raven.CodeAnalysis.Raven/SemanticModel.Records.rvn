@@ -144,10 +144,6 @@ public open partial class SemanticModel {
 
         SynthesizeRecordOperator("op_Equality", owner, comparisonType, boolType, ns, location)
         SynthesizeRecordOperator("op_Inequality", owner, comparisonType, boolType, ns, location)
-        if !owner.RecordProperties.IsDefaultOrEmpty && !HasDeconstruct(owner) {
-            SynthesizeDeconstructMethod(declaration, binder, owner, GetRecordValueProperties(owner))
-        }
-
         if !HasCopyConstructor(owner) {
             let access = if owner.IsValueType {
                 Accessibility.Internal

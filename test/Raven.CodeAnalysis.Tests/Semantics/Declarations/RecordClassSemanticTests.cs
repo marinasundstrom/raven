@@ -241,6 +241,48 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         Assert.Empty(compilation.GetDiagnostics());
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("record Item(Value: int)")]
+    [InlineData("record struct Item(Value: int)")]
+    [InlineData("class Item(val Value: int)")]
+    [InlineData("struct Item(val Value: int)")]
+    public void MatchingDeconstructUsesDeclaredMethod(string declaration)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            {{declaration}} {
+                func Deconstruct(out result: int) {
+                    result = Value + 1
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().Members.OfType<TypeDeclarationSyntax>().Single();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(syntax));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = Assert.Single(owner.GetMembers("Deconstruct").OfType<MethodSymbol>());
+        Assert.Equal("result", Assert.Single(method.Parameters).Name);
+        Assert.IsType<MethodDeclarationSyntax>(Assert.Single(method.DeclaringSyntaxReferences).GetSyntax());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DifferentOutputTypeKeepsGeneratedDeconstruct()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            record Item(Value: int) {
+                func Deconstruct(out text: string) {
+                    text = "item"
+                }
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().Members.OfType<RecordDeclarationSyntax>().Single();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax));
+        var methods = owner.GetMembers("Deconstruct").OfType<MethodSymbol>().ToArray();
+        Assert.Equal(2, methods.Length);
+        Assert.Contains(methods, m => Assert.Single(m.Parameters).Type.SpecialType == SpecialType.System_Int32);
+        Assert.Contains(methods, m => Assert.Single(m.Parameters).Type.SpecialType == SpecialType.System_String);
+    }
+
     [Theory]
     [InlineData("record Empty")]
     [InlineData("record Empty()")]
