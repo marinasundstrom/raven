@@ -1151,6 +1151,12 @@ rebuilt Raven library. Compare test identities and outcomes across generations.
 Different PE timestamps and module IDs can change hashes. Inspect any other
 binary differences before claiming reproducibility.
 
+Inspect each generation for duplicate type definitions even if the normalized
+images match. Include private generated types. For a nested type, compare its
+declaring type and metadata name, including arity. For a top-level type, compare
+its namespace and metadata name. Both generations can reproduce the same defect,
+as happened with capturing lambdas in overloaded methods.
+
 ### Retain and qualify a seed
 
 An immutable build seed and a frozen development line are different things.

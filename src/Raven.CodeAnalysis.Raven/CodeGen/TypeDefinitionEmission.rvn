@@ -15,6 +15,7 @@ internal static class TypeDefinitionEmission {
         let attributes = Attributes(type, hoisted)
         let owner = if declared && !special then TypeMetadataEmission.Owner(type) else type.ContainingType
         var enclosing: TypeBuilder? = null
+        var nestedName: string? = null
         if !hoisted && owner is NamedTypeSymbol containing {
             let parent = codeGen.GetOrCreateTypeGenerator(containing)
             if parent.TypeBuilder is null {
@@ -22,6 +23,14 @@ internal static class TypeDefinitionEmission {
             }
 
             enclosing = parent.TypeBuilder
+            let name = TypeMetadataEmission.NestedName(type)
+            // Lambda ordinals restart in each overload. Keep the generic arity suffix last.
+            let prefix = "<>c__DisplayClass_"
+            nestedName = if name.StartsWith(prefix, StringComparison.Ordinal) {
+                name.Insert(prefix.Length - 1, parent.NextClosureOrdinal().ToString())
+            } else {
+                name
+            }
         }
 
         if declared && !special && enclosing is null && !hoisted && type.TypeKind != TypeKind.Interface &&
@@ -38,7 +47,7 @@ internal static class TypeDefinitionEmission {
         }
 
         let builder = if let container: TypeBuilder = enclosing {
-            container.DefineNestedType(TypeMetadataEmission.NestedName(type), attributes, parentType)
+            container.DefineNestedType(nestedName!, attributes, parentType)
         } else {
             codeGen.ModuleBuilder.DefineType(ModuleName(type, declared || special, hoisted), attributes, parentType)
         }

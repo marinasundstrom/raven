@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed duplicate .NET closure type names when overloaded methods capture
+  variables in lambdas at the same position in each method's lambda sequence.
+
 - Fixed an assembly emission crash for generic extension properties and
   indexers on .NET. Their metadata now uses the declaring type's generic
   parameters for index keys and return values.

@@ -4,6 +4,18 @@ Author-directed design, 2026-10-02. This is the intended contract; the current
 native implementation still has the coupling listed below. It does not claim
 that the importer/emitter separation is complete.
 
+## Generated closure names on .NET
+
+Lambda ordinals are local to a method. Two overloads can each have a first
+capturing lambda. Both frames live under the same enclosing type, so the .NET
+emitter inserts an ordinal from that type's closure counter into each named
+frame before the method-specific part. The generic arity suffix stays last.
+The ordinal belongs to emission and does not change symbol lookup or capture
+analysis. Consumers should treat the generated names as private details.
+
+The native neoCLR emitter assigns its own frame names using the closure field
+table. Its naming scheme already distinguishes frames across overloads.
+
 ## Ownership
 
 Metadata source → importer → Raven symbols → semantic analysis/lowering → emitter

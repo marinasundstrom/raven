@@ -1,3 +1,4 @@
+using System;
 using System.Reflection;
 using System.Reflection.Emit;
 
@@ -16,6 +17,7 @@ internal static class TypeDefinitionEmission
         var attributes = Attributes(type, hoisted);
         var owner = declared && !special ? TypeMetadataEmission.Owner(type) : type.ContainingType;
         TypeBuilder? enclosing = null;
+        string? nestedName = null;
         if (!hoisted && owner is not null)
         {
             var parent = codeGen.GetOrCreateTypeGenerator(owner);
@@ -23,6 +25,12 @@ internal static class TypeDefinitionEmission
                 parent.DefineTypeBuilder();
 
             enclosing = parent.TypeBuilder;
+            var name = TypeMetadataEmission.NestedName(type);
+            // Lambda ordinals restart in each overload. Keep the generic arity suffix last.
+            const string prefix = "<>c__DisplayClass_";
+            nestedName = name.StartsWith(prefix, StringComparison.Ordinal)
+                ? name.Insert(prefix.Length - 1, parent.NextClosureOrdinal().ToString())
+                : name;
         }
 
         if (declared && !special && enclosing is null && !hoisted && type.TypeKind != TypeKind.Interface &&
@@ -33,7 +41,7 @@ internal static class TypeDefinitionEmission
         var baseType = special || type.TypeKind == TypeKind.Struct ? type.BaseType : null;
         var parentType = baseType is null ? null : host.ResolveClrType(baseType);
         var builder = enclosing is not null
-            ? enclosing.DefineNestedType(TypeMetadataEmission.NestedName(type), attributes, parentType)
+            ? enclosing.DefineNestedType(nestedName!, attributes, parentType)
             : codeGen.ModuleBuilder.DefineType(ModuleName(type, declared || special, hoisted), attributes, parentType);
 
         if (type.TypeKind == TypeKind.Enum)

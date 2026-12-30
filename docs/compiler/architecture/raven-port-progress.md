@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Distinguish .NET closure frames in overloads (2026-12-30)
+
+The pinned self-build contained six pairs of duplicate nested definitions, including frames from two overloads of `SyntaxTree.GetDiagnostics`. Both compilers failed the new reflection check before the fix. Allocate an enclosing-type ordinal for named closure frames during .NET emission. Source symbols retain their lambda names. The native neoCLR emitter already numbers frames separately.
+
+The original C# project, the C# parity host and the standalone Raven library with the freshly compiled Raven emission component linked in passed the same 569 closure, capture and related cases on .NET 11, including ten IL verification checks per host. The new test checks nested type uniqueness and executes both overloads. The temporary Raven host needed its deleted seed removed from the dependency manifest. Two additional driver tests in the original project resolved the wrong repository root in a deeper build directory and passed at the expected depth. A whole-library rebuild and duplicate scan are queued separately.
+
 ## Rebuild the pinned Raven library with itself (2026-12-30)
 
 At `b7d9263d9`, the Raven host rebuilt all 3,038 verified sources on .NET 11 without the C# compiler library in its host directory. Both generations emitted 7,807,488 bytes. Clearing only the COFF timestamp and module version ID gave the same SHA-256 digest, `0C7EC0640CB8175DC0C119B69DDD3D14570DCF6268BDAE49C21C5A2D1547F258`. Reproducibility does not establish that the emitted metadata is correct.

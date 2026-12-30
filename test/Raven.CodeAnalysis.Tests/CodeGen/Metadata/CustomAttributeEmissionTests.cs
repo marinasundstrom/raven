@@ -328,6 +328,38 @@ class Widget
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_OverloadedMethods_EmitDistinctClosureTypes()
+    {
+        const string source = """
+            class Overloads {
+                func Read(value: int) -> int {
+                    let getValue = () -> int => value
+                    return getValue()
+                }
+
+                func Read(value: string) -> string {
+                    let getValue = () -> string => value
+                    return getValue()
+                }
+            }
+            """;
+
+        var compilation = Compilation.Create("OverloadedClosures", [SyntaxTree.ParseText(source)],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var output = new MemoryStream();
+        var result = compilation.Emit(output);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var type = Assembly.Load(output.ToArray()).GetType("Overloads", throwOnError: true)!;
+        var nested = type.GetNestedTypes(BindingFlags.NonPublic);
+        Assert.Equal(nested.Length, nested.Select(t => t.FullName).Distinct().Count());
+        var instance = Activator.CreateInstance(type);
+        Assert.Equal(42, type.GetMethod("Read", [typeof(int)])!.Invoke(instance, [42]));
+        Assert.Equal("text", type.GetMethod("Read", [typeof(string)])!.Invoke(instance, ["text"]));
+    }
+
+    [Fact]
     public void ClosureClass_IsNamedDisplayClass_AndHasCompilerGeneratedAttribute()
     {
         const string source = """
