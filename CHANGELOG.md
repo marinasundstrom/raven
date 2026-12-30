@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Both compilers skip enumerating loaded .NET assemblies when runtime
+  registration already has a cached assembly or a known path.
+
 - Both compilers reuse resolved .NET assembly references across compatible
   edits and defer module lookup tables until first use.
 

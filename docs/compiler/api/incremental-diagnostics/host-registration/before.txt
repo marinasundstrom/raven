@@ -1,0 +1,45 @@
+143431096
+16,6% System.Byte[]
+9,4% System.String
+9,4% System.Reflection.RuntimeAssembly[]
+7,9% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem
+4,6% Raven.CodeAnalysis.Syntax.ChildSyntaxListItem[]
+4,2% <DescendantTokens>d__70
+2,7% Raven.CodeAnalysis.Syntax.ClassDeclarationSyntax
+2,3% System.Globalization.CultureInfo
+2,1% System.Reflection.Metadata.MetadataReader
+1,7% System.Reflection.AssemblyName
+1,6% System.IO.FileInfo
+1,6% Node[System.String,System.Reflection.Assembly]
+1,4% System.Reflection.PortableExecutable.CoffHeader
+1,3% Raven.CodeAnalysis.Syntax.ChildSyntaxList
+
+94,4% Workspace.GetDocumentDiagnostics
+75,1% Compilation.CollectDocumentDiagnostics
+75,1% Compilation.GetDocumentDiagnostics
+70,6% Compilation.Setup
+70,6% Compilation.EnsureSetup
+70,6% Compilation+BootstrapCompilationServices.EnsureSetup
+70,6% Compilation.GetSetupDiagnostic
+70,6% Compilation.Raven.CodeAnalysis.DiagnosticSetupServices.GetSetupDiagnostic
+46,3% Compilation.LoadReference
+45,4% Metadata.DotNetSemanticDataLoader.LoadReference
+45,4% Metadata.CompositeSemanticDataLoader.LoadReference
+22,1% Metadata.DotNetSemanticDataLoader.GetAssembly
+21,3% Targets.DotNetHostRuntime.RegisterRuntimeAssembly
+21,3% Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly
+
+14,7% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+6,8% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<ChildNodes>d__24.MoveNext
+6,3% Targets.DotNetHostRuntime.RegisterRuntimeAssembly -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.RegisterRuntimeAssembly -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.BindReferences
+6,2% Syntax.ChildSyntaxList.InitializeChildren -> Syntax.ChildSyntaxList.GetChildren -> Syntax.ChildSyntaxList.GetEnumerator -> Syntax.SyntaxNode+<DescendantTokens>d__70.MoveNext
+5,9% Metadata.DotNetMetadataSession.LoadFromPath -> Metadata.DotNetSemanticDataLoader.LoadMetadataAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+5,9% Metadata.DotNetMetadataContextFactory+StreamBackedPathAssemblyResolver.LoadFromPath -> Metadata.DotNetMetadataContextFactory+StreamBackedPathAssemblyResolver.Resolve -> Metadata.DotNetMetadataSession.LoadFromAssemblyName -> Metadata.DotNetSemanticDataLoader.BindReferences
+2,7% Metadata.DotNetMetadataInputSnapshot.Capture -> Metadata.DotNetSemanticDataLoader.OpenSession -> Targets.DotNetMetadataServices.InitializeSemanticData -> Targets.DotNetCompilationServices.InitializeSemanticData
+2,5% Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference -> Compilation.LoadReference
+2,3% Metadata.DotNetSemanticDataLoader.BindReferences -> Metadata.DotNetSemanticDataLoader.GetAssembly -> Metadata.DotNetSemanticDataLoader.LoadReference -> Metadata.CompositeSemanticDataLoader.LoadReference
+2,2% Syntax.SyntaxNode.DescendantTokens -> Syntax.SyntaxNode.GetFirstToken -> Syntax.SyntaxNode.GetLeadingTrivia -> Documentation.DocumentationCommentUtilities.TryGetDocumentationComment
+2,1% Metadata.DotNetMetadataContextFactory.ReadAssemblyName -> Metadata.DotNetMetadataReferenceSet.TryReadAssemblyName -> Metadata.DotNetMetadataReferenceSet.Create -> Metadata.DotNetSemanticDataLoader.OpenSession
+1,9% Targets.DotNetHostRuntime.EnsureTrustedPlatformAssembliesCached -> Targets.DotNetHostRuntime.GetHostMetadataAssemblyPaths -> Targets.DotNetHostRuntime.Raven.CodeAnalysis.Metadata.DotNetMetadataHost.GetHostMetadataAssemblyPaths -> Metadata.DotNetSemanticDataLoader.OpenSession
+1,8% Syntax.InternalSyntax.ClassDeclarationSyntax.CreateRed -> Syntax.ChildSyntaxListItem.<AsNode>b__12_0 -> Syntax.SyntaxNodeCache.GetValue -> Syntax.ChildSyntaxListItem.AsNode
+1,3% Syntax.SyntaxNode.DescendantTokens -> Syntax.SyntaxNode+<DescendantTokens>d__70.MoveNext -> Syntax.SyntaxNode.GetFirstToken -> Syntax.SyntaxNode.GetLeadingTrivia

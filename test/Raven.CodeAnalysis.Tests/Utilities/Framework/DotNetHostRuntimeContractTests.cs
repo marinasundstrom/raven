@@ -104,6 +104,53 @@ public sealed class DotNetHostRuntimeContractTests
         Assert.Equal(firstPath, first.GetRegisteredMetadataAssemblyPath(name));
     }
 
+    private sealed class NameOnlyAssembly(AssemblyName identity) : Assembly
+    {
+        public override AssemblyName GetName() => identity;
+        public override string Location => string.Empty;
+    }
+
+    [Fact]
+    public void RuntimeRegistrationObservesAnAssemblyLoadedAfterAnEarlierMiss()
+    {
+        var host = new DotNetHostRuntime();
+        var name = "LateRegistration_" + Guid.NewGuid().ToString("N");
+        var version = new Version(1, 0, 0, 0);
+        var metadata = new NameOnlyAssembly(new AssemblyName(name) { Version = version });
+        Assert.Null(host.RegisterRuntimeAssembly(metadata));
+
+        // Load outside the default context so Assembly.Load(identity) cannot satisfy the lookup.
+        using var image = Mono.Cecil.AssemblyDefinition.CreateAssembly(
+            new Mono.Cecil.AssemblyNameDefinition(name, version), name, Mono.Cecil.ModuleKind.Dll);
+        using var stream = new MemoryStream();
+        image.Write(stream);
+        var loaded = Assembly.Load(stream.ToArray());
+        Assert.Same(loaded, host.RegisterRuntimeAssembly(metadata));
+    }
+
+    [Fact]
+    public void CachedRuntimeRegistrationsAllocateLessThanOneHostSnapshotPerReference()
+    {
+        var host = new DotNetHostRuntime();
+        var runtime = typeof(object).Assembly;
+        var identity = runtime.GetName();
+        Assert.Same(runtime, host.RegisterRuntimeAssembly(runtime, runtime.Location));
+        Assert.Same(runtime, host.RegisterRuntimeAssembly(new NameOnlyAssembly(identity)));
+
+        // Distinct metadata objects exercise the runtime name cache, bypassing the object map.
+        var references = Enumerable.Range(0, 64).Select(_ => new NameOnlyAssembly(identity)).ToArray();
+        var snapshotBytes = AppDomain.CurrentDomain.GetAssemblies().Length * IntPtr.Size;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var correct = true;
+        foreach (var reference in references)
+            correct &= ReferenceEquals(runtime, host.RegisterRuntimeAssembly(reference));
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(correct);
+        Assert.True(allocated < snapshotBytes * references.Length,
+            $"Allocated {allocated} bytes for {references.Length} registrations with a {snapshotBytes}-byte host snapshot.");
+    }
+
     [Fact]
     public void RuntimeRegistrationReusesLoadedAssemblyAndResolvesItsTypes()
     {

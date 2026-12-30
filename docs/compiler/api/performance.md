@@ -572,9 +572,48 @@ measured edits, sampled 216 MB [before](incremental-diagnostics/module-reference
 and 143 MB [after](incremental-diagnostics/module-references/after.txt).
 Module construction accounted for 36.7% of the earlier samples and
 dropped out of the largest allocation paths. Runtime registration still
-accounted for 21.2% of the later samples. Investigate repeated host
-assembly enumeration there while preserving explicit paths and version
-isolation between projects.
+accounted for 21.2% of the later samples.
+
+### Avoiding redundant host assembly enumeration on .NET
+
+Both compilers [scan the current host assemblies](../metadata-import.md)
+only when registration has neither a cached assembly nor a known path.
+An earlier miss still allows a later in-memory load to succeed.
+
+The [probe](../../../tools/IncrementalDiagnosticsProbe/README.md) measured
+warm workspace diagnostics for two and 32 files with 176 references on
+.NET 11. The [first manifest](incremental-diagnostics/host-registration/normal/inputs.json)
+and [reverse manifest](incremental-diagnostics/host-registration/reverse/inputs.json)
+use the same binaries. Baseline hashes for `64308c40b` match the updated
+binaries from the module reference run. Values are per edit, using the
+median of five round averages of six edits after warmup. MB is decimal.
+
+| 32 files, first run | Compiler | Allocated MB before → after | Wall ms before → after | CPU ms before → after |
+| --- | --- | ---: | ---: | ---: |
+| Trivia | C# | 1.89 → 1.60 | 4.90 → 3.52 | 4.93 → 3.56 |
+| Trivia | Raven | 1.90 → 1.61 | 3.64 → 2.70 | 3.68 → 2.70 |
+| Body | C# | 3.88 → 3.57 | 7.64 → 5.21 | 7.62 → 5.24 |
+| Body | Raven | 3.91 → 3.62 | 6.31 → 4.08 | 6.27 → 4.11 |
+
+Both the [first rounds](incremental-diagnostics/host-registration/normal/rounds.csv)
+and [reverse rounds](incremental-diagnostics/host-registration/reverse/rounds.csv)
+saved about 0.30 MB per 32-file trivia edit. In reverse order, wall time
+went from 4.61 to 2.94 ms for C# and 3.71 to 2.34 ms for Raven. The size
+of the avoided array depends on the number of assemblies in the host.
+These measurements exclude editor rendering and cold startup.
+
+The [first checks](incremental-diagnostics/host-registration/normal/checks.jsonl)
+and [reverse checks](incremental-diagnostics/host-registration/reverse/checks.jsonl)
+agreed on diagnostics and computed values. Across 160 rounds, trivia
+required no binding passes and body changes required one incremental
+pass per edit. There were no full binding passes during measured edits.
+
+The C# allocation trace for 32-file trivia, including warmup and 50
+measured edits, sampled 143 MB [before](incremental-diagnostics/host-registration/before.txt)
+and 127 MB [after](incremental-diagnostics/host-registration/after.txt).
+Runtime assembly arrays accounted for 9.4% of samples before the change
+and dropped out of the largest allocation sources. A remaining area
+to investigate is child list construction during syntax token traversal.
 
 ## Instrumentation during compiler porting
 

@@ -177,20 +177,11 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         }
         var runtimeAssembly: Assembly? = null
         var resolvedPath: string? = null
-        if let presentIdentityName: string = identityName {
-            let alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), presentIdentityName)
-            if let presentAlreadyLoaded: Assembly = alreadyLoaded {
-                runtimeAssembly = presentAlreadyLoaded
-                if !string.IsNullOrEmpty(presentAlreadyLoaded.Location) {
-                    resolvedPath = presentAlreadyLoaded.Location
-                }
-            }
-        }
+
+        // A cache entry or known path takes precedence. Only a name-only fallback
+        // needs a fresh snapshot of the assemblies currently loaded by the host.
         if identityName is string presentIdentityName && _runtimeAssemblyCache.TryGetValue(presentIdentityName, out let fromCache) {
             runtimeAssembly = fromCache
-            if !string.IsNullOrEmpty(fromCache.Location) {
-                resolvedPath = fromCache.Location
-            }
         } else if identityName is string presentIdentityName && _assemblyPathMap.TryGetValue(presentIdentityName, out let knownPath) {
             let runtimePath = DotNetRuntimeAssemblyPathResolver.FindImplementation(knownPath) ?? knownPath
             runtimeAssembly = LoadRuntimeAssemblyFromPath(identity, runtimePath)
@@ -208,7 +199,10 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
                     knownPath
                 })
             }
+        } else if let name: string = identityName {
+            runtimeAssembly = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), name)
         }
+
         if runtimeAssembly is null && !string.IsNullOrEmpty(explicitPath) {
             let runtimePath = DotNetRuntimeAssemblyPathResolver.FindImplementation(explicitPath) ?? explicitPath
             runtimeAssembly = LoadRuntimeAssemblyFromPath(identity, runtimePath)

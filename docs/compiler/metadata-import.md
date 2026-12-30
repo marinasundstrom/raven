@@ -486,6 +486,15 @@ each matching candidate. No name-to-winner mapping or negative result
 is stored by the scan. Reading the current assembly list from the runtime
 still allocates an array.
 
+Runtime registration checks the runtime cache and known assembly path
+before requesting that array. Those branches already determined the
+winner, so scanning the host first only discarded the result. A name
+with neither a cache entry nor a known path still triggers a fresh scan.
+This allows registration to find an assembly loaded after an earlier
+miss, including an in-memory assembly outside the default load context.
+A failed path lookup retains the existing fallback to loading by identity.
+No snapshot of the host assembly list is retained across edits.
+
 For an explicit `Microsoft.AspNetCore.App.Ref` reference, the .NET host
 resolves the implementation before consulting caches keyed by simple name.
 When the host already supplies ASP.NET Core for its own major version, that

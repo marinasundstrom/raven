@@ -194,23 +194,11 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
         Assembly? runtimeAssembly = null;
         string? resolvedPath = null;
 
-        if (identityName is not null)
-        {
-            var alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), identityName);
-
-            if (alreadyLoaded is not null)
-            {
-                runtimeAssembly = alreadyLoaded;
-                if (!string.IsNullOrEmpty(alreadyLoaded.Location))
-                    resolvedPath = alreadyLoaded.Location;
-            }
-        }
-
+        // A cache entry or known path takes precedence. Only a name-only fallback
+        // needs a fresh snapshot of the assemblies currently loaded by the host.
         if (identityName is not null && _runtimeAssemblyCache.TryGetValue(identityName, out var fromCache))
         {
             runtimeAssembly = fromCache;
-            if (!string.IsNullOrEmpty(runtimeAssembly.Location))
-                resolvedPath = runtimeAssembly.Location;
         }
         else if (identityName is not null && _assemblyPathMap.TryGetValue(identityName, out var knownPath))
         {
@@ -230,6 +218,10 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
                     ? runtimeAssembly.Location
                     : knownPath;
             }
+        }
+        else if (identityName is not null)
+        {
+            runtimeAssembly = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), identityName);
         }
 
         if (runtimeAssembly is null && !string.IsNullOrEmpty(explicitPath))
