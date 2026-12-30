@@ -151,6 +151,51 @@ public sealed class MsBuildSampleProjectCompilationTests(ITestOutputHelper outpu
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void CompilerProject_ReplacesRenamedGeneratedSourcesOnFirstBuild()
+    {
+        var repoRoot = GetRepositoryRoot();
+        var root = CreateTempDirectory();
+        try
+        {
+            var project = Directory.CreateDirectory(Path.Combine(root, "src", "Raven.CodeAnalysis")).FullName;
+            var generated = Directory.CreateDirectory(Path.Combine(project, "Symbols", "generated")).FullName;
+            Directory.CreateDirectory(Path.Combine(root, "eng"));
+            File.Copy(Path.Combine(repoRoot, "eng", "Package.props"), Path.Combine(root, "eng", "Package.props"));
+            File.Copy(Path.Combine(repoRoot, "src", "Raven.CodeAnalysis", "Raven.CodeAnalysis.csproj"),
+                Path.Combine(project, "Raven.CodeAnalysis.csproj"));
+            File.WriteAllText(Path.Combine(generated, "Former.g.cs"), "");
+            File.WriteAllText(Path.Combine(generated, "Unchanged.g.cs"), "");
+            File.WriteAllText(Path.Combine(project, "Probe.targets"), """
+                <Project>
+                  <Target Name="RunNodeGenerator" />
+                  <Target Name="RunDiagnosticsGenerator" />
+                  <Target Name="RunBoundNodeGenerator">
+                    <Delete Files="Symbols/generated/Former.g.cs" />
+                    <Touch Files="Symbols/generated/Current.g.cs" AlwaysCreate="true" />
+                  </Target>
+                </Project>
+                """);
+
+            var result = RunProcess("dotnet",
+                "msbuild Raven.CodeAnalysis.csproj -p:TargetFramework=net11.0 -p:WarningLevel=0 " +
+                $"-p:CustomAfterMicrosoftCommonTargets=\"{Path.Combine(project, "Probe.targets")}\" -t:GenerateSources -getItem:Compile",
+                project, timeoutMilliseconds: 60_000);
+            Assert.True(result.ExitCode == 0, result.StdOut + result.StdErr);
+            using var evaluation = System.Text.Json.JsonDocument.Parse(result.StdOut);
+            var files = evaluation.RootElement.GetProperty("Items").GetProperty("Compile")
+                .EnumerateArray().Select(item => item.GetProperty("Filename").GetString()).ToArray();
+            Assert.DoesNotContain("Former.g", files);
+            Assert.Single(files, file => file == "Current.g");
+            Assert.Single(files, file => file == "Unchanged.g");
+        }
+        finally
+        {
+            DeleteDirectoryIfExists(root);
+        }
+    }
+
+    [Fact]
     [Trait("Target", "NeoCLR")]
     public void RavenLanguageTargets_NeoClrMetadataDoesNotImportCliCore()
         => AssertCoreReference("NeoCLR", expected: false);
