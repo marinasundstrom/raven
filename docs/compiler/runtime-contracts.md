@@ -1,3 +1,9 @@
+**Array spreads (.NET only).** The list-backed array builder evaluates a
+spread that needs an empty evaluation stack before loading the receiver for
+`AddRange`. This lets an enumerator enter and leave its protected region
+without dropping the list receiver. Ordinary array locals still pass directly
+to `AddRange`.
+
 **Type parameter construction.** The binder checks constructor eligibility
 through `SemanticFacts.SatisfiesConstructorConstraint`. The target policy
 in `TypeParameterActivation` selects the public static parameterless

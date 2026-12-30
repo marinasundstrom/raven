@@ -30,7 +30,7 @@ internal static class ArrayLiteralEmission
             // Sizing evaluates the spread sources before filling the array. Only
             // literals may move past a spread, and later calls could mutate earlier arrays.
             if (hasNonLiteral || (spreads != 0 && spread.Expression is not (BoundLocalAccess or BoundParameterAccess)) ||
-                !IsMatchingArray(spread, elementType))
+                MatchingArray(spread, elementType) is null)
                 canCopy = false;
             spreads++;
         }
@@ -78,9 +78,9 @@ internal static class ArrayLiteralEmission
         }
     }
 
-    private static bool IsMatchingArray(BoundSpreadElement spread, TypeSymbol elementType)
+    private static ArrayTypeSymbol? MatchingArray(BoundSpreadElement spread, TypeSymbol elementType)
         => spread.Expression.Type is ArrayTypeSymbol { IsSZArray: true } array &&
-            SymbolEqualityComparer.Default.Equals(array.ElementType, elementType);
+            SymbolEqualityComparer.Default.Equals(array.ElementType, elementType) ? array : null;
 
     private static void EmitCopies(ExpressionGenerator host, TypeSymbol elementType, IReadOnlyList<BoundExpression> items, int spreads)
     {
@@ -188,10 +188,22 @@ internal static class ArrayLiteralEmission
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
-            if (item is BoundSpreadElement spread && addRange is not null && IsMatchingArray(spread, elementType))
+            if (item is BoundSpreadElement spread && addRange is not null &&
+                MatchingArray(spread, elementType) is { } array)
             {
-                il.Emit(OpCodes.Ldloc, local);
-                host.EmitExpression(spread.Expression);
+                // Enter the spread's protected region before loading the AddRange receiver.
+                if (BoundNodeFacts.RequiresEmptyStack(spread.Expression))
+                {
+                    host.EmitExpression(spread.Expression);
+                    var source = AssignmentEmission.Save(host, host.ResolveClrType(array));
+                    il.Emit(OpCodes.Ldloc, local);
+                    il.Emit(OpCodes.Ldloc, source);
+                }
+                else
+                {
+                    il.Emit(OpCodes.Ldloc, local);
+                    host.EmitExpression(spread.Expression);
+                }
                 il.Emit(OpCodes.Callvirt, addRange);
             }
             else

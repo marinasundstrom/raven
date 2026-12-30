@@ -8,6 +8,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 - None recorded.
 
+### Fixes
+
+- Fixed invalid .NET code when an array combines a leading local value with
+  a comprehension that disposes its enumerator.
+
 ### Website
 
 - Fixed a false `RAV1016` on `catch (Exception error)` in the browser

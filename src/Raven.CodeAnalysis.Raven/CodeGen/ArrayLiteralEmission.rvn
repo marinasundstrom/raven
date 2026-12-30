@@ -28,7 +28,7 @@ internal static class ArrayLiteralEmission {
             // Sizing evaluates the spread sources before filling the array. Only
             // literals may move past a spread, and later calls could mutate earlier arrays.
             if hasNonLiteral || (spreads != 0 && spread.Expression is not (BoundLocalAccess or BoundParameterAccess)) ||
-                !IsMatchingArray(spread, elementType) {
+                MatchingArray(spread, elementType) is null {
                 canCopy = false
             }
             spreads++
@@ -70,9 +70,9 @@ internal static class ArrayLiteralEmission {
         }
     }
 
-    private static func IsMatchingArray(spread: BoundSpreadElement, elementType: TypeSymbol) -> bool =>
-        spread.Expression.Type is ArrayTypeSymbol { IsSZArray: true } array &&
-            SymbolEqualityComparer.Default.Equals(array.ElementType, elementType)
+    private static func MatchingArray(spread: BoundSpreadElement, elementType: TypeSymbol) -> ArrayTypeSymbol? =>
+        if spread.Expression.Type is ArrayTypeSymbol { IsSZArray: true } array &&
+            SymbolEqualityComparer.Default.Equals(array.ElementType, elementType) then array else null
 
     private static func EmitCopies(host: ExpressionGenerator, elementType: TypeSymbol, items: IReadOnlyList<BoundExpression>, spreads: int) {
         let il = host.ILGenerator
@@ -180,9 +180,18 @@ internal static class ArrayLiteralEmission {
         let addRange: MethodInfo? = if let method: MethodSymbol = range then host.GetMethodInfo(method) else null
         for i in 0..items.Count {
             let item = items[i]
-            if item is BoundSpreadElement spread && addRange is MethodInfo append && IsMatchingArray(spread, elementType) {
-                il.Emit(OpCodes.Ldloc, local)
-                host.EmitExpression(spread.Expression)
+            if item is BoundSpreadElement spread && addRange is MethodInfo append &&
+                MatchingArray(spread, elementType) is ArrayTypeSymbol array {
+                // Enter the spread's protected region before loading the AddRange receiver.
+                if BoundNodeFacts.RequiresEmptyStack(spread.Expression) {
+                    host.EmitExpression(spread.Expression)
+                    let source = AssignmentEmission.Save(host, host.ResolveClrType(array))
+                    il.Emit(OpCodes.Ldloc, local)
+                    il.Emit(OpCodes.Ldloc, source)
+                } else {
+                    il.Emit(OpCodes.Ldloc, local)
+                    host.EmitExpression(spread.Expression)
+                }
                 il.Emit(OpCodes.Callvirt, append)
             } else {
                 insertion.Emit(item)
