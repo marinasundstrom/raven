@@ -92,6 +92,13 @@ and expression forms on .NET. Run it in the runtime tier with
 input evaluation and which arm runs. The fast `MatchLoweringTests` check
 that the lowered view has eliminated match nodes.
 
+`RuntimeSymbolResolverTests` checks .NET generic method ownership, task
+and value-task suspension, closed union case signatures and JSON overload
+selection. Run it in the runtime tier with
+`scripts/test-feature-suite.sh overload-resolution --runtime`. Keep the
+binding checks alongside execution so a different overload producing the
+same JSON cannot silently pass.
+
 ## Project Boundaries
 
 Keep compiler and editor-adjacent coverage in the project that owns the behavior:
