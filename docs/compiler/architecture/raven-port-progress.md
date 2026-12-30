@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Isolate .NET host runtime type lookup across compilations (2026-12-30)
+
+All 115 generic-method cases passed independently, yet the expanded C# suite lost 16 metadata imports. The failing `NullableInferenceLibrary` images referenced `OrdinaryLibrary` for `TopLevelAttribute`. That assembly came from an earlier neoCLR flow fixture. The .NET host had copied every previously loaded assembly into each new compilation's type lookup.
+
+Both hosts now publish trusted platform names through a lazy snapshot, enumerate loaded assemblies once during discovery and seed unqualified lookup from platform names only. Shared paths and reuse of explicitly registered assemblies remain available. No native neoCLR execution was involved.
+
+The new test failed on both previous implementations and passed on C# and the recompiled standalone Raven runtime component. The earlier baseline matched 38 cases on both hosts. On the fixed C# host, 176 adjacent cases passed in one process with the offending fixture before the generic imports, including all 16 previously failing cases. The four newly emitted nullable inference libraries referenced Raven.Core. A full rerun remains necessary.
+
 ## Preserve named output arguments on compiler records (2026-12-30)
 
 A C# caller compiled against the seed and failed with CS1739 against the pinned Raven library. Keep the primary constructors of `TypedConstant` and `MacroParameterBinding` and implement their public deconstruction methods with the seven existing camel-case output names. Each shared test exercises ordinary positional deconstruction and reordered named output arguments.

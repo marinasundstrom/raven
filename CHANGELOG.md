@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed a .NET host issue where a library loaded for a previous compilation
+  could supply the wrong namespace marker and hide functions from consumers.
+
 - Restored C# named arguments for `TypedConstant.Deconstruct` and
   `MacroParameterBinding.Deconstruct` in the Raven-written compiler library.
 

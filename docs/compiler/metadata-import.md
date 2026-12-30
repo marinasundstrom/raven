@@ -1,5 +1,17 @@
 # Explicit-only metadata import
 
+## .NET host lookup across compilations
+
+A host can reuse a registered path to resolve a dependency. Loading a library
+for one compilation does not make its types available to every later compilation.
+Only trusted platform assemblies seed implicit runtime type lookup. A compilation
+can still explicitly register an assembly and resolve its types.
+
+For example, a test library that declares `TopLevelAttribute` must not supply
+the marker for an unrelated assembly's namespace functions. Consumers without
+a reference to that test library would lose the functions on import. Explicit
+marker references continue to take precedence over host fallback.
+
 ## Semantic-reference dispatch and compilation identity
 
 C# and Raven expose the same internal ISemanticMetadataReference boundary.

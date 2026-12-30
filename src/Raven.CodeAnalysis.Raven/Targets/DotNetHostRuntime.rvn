@@ -37,7 +37,8 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
 
     private static readonly field s_globalRuntimeAssemblyCache: ConcurrentDictionary<string, Assembly> = ConcurrentDictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase)
 
-    private static field s_trustedPlatformAssembliesInitialized: int = default
+    private static readonly field s_platformNames: Lazy<ImmutableArray<string>> =
+        Lazy<ImmutableArray<string>>(ReadPlatformNames, LazyThreadSafetyMode.ExecutionAndPublication)
 
     private field _trustedPlatformAssembliesCached: bool = default
 
@@ -230,41 +231,51 @@ internal class DotNetHostRuntime : DotNetMetadataHost {
         if _trustedPlatformAssembliesCached {
             return
         }
-        if Interlocked.CompareExchange(ref s_trustedPlatformAssembliesInitialized, 1, 0) == 0 {
-            let platformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
-            if !string.IsNullOrWhiteSpace(platformAssemblies) {
-                let candidates = platformAssemblies!.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-                for candidate in candidates {
-                    if string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate) {
-                        continue
-                    }
-                    var candidateIdentity: System.Reflection.AssemblyName? = null
-                    try {
-                        candidateIdentity = DotNetMetadataContextFactory.ReadAssemblyName(candidate)
-                    } catch {
-                        continue
-                    }
-                    if candidateIdentity!.Name is not { Length: > 0 } candidateName {
-                        continue
-                    }
-                    s_globalAssemblyPathMap.TryAdd(candidateName, candidate)
-                    if s_globalRuntimeAssemblyCache.ContainsKey(candidateName) {
-                        continue
-                    }
-                    let alreadyLoaded = FindLoadedAssembly(AppDomain.CurrentDomain.GetAssemblies(), candidateName)
-                    if let presentAlreadyLoaded: Assembly = alreadyLoaded {
-                        s_globalRuntimeAssemblyCache.TryAdd(candidateName, presentAlreadyLoaded)
-                    }
-                }
-            }
-        }
+        let platformNames = s_platformNames.Value
         for (let assemblyName, let path) in s_globalAssemblyPathMap {
             _assemblyPathMap.TryAdd(assemblyName, path)
         }
-        for (let assemblyName, let runtimeAssembly) in s_globalRuntimeAssemblyCache {
-            _runtimeAssemblyCache.TryAdd(assemblyName, runtimeAssembly)
+
+        // A shared path permits dependency resolution. Only platform assemblies provide implicit types.
+        for assemblyName in platformNames {
+            if s_globalRuntimeAssemblyCache.TryGetValue(assemblyName, out let assembly) {
+                _runtimeAssemblyCache.TryAdd(assemblyName, assembly)
+            }
         }
         _trustedPlatformAssembliesCached = true
+    }
+
+    private static func ReadPlatformNames() -> ImmutableArray<string> {
+        let names = ImmutableArray.CreateBuilder<string>()
+        let loaded = AppDomain.CurrentDomain.GetAssemblies()
+        let platformAssemblies = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string
+        if !string.IsNullOrWhiteSpace(platformAssemblies) {
+            let candidates = platformAssemblies!.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            for candidate in candidates {
+                if string.IsNullOrWhiteSpace(candidate) || !File.Exists(candidate) {
+                    continue
+                }
+                var candidateIdentity: System.Reflection.AssemblyName? = null
+                try {
+                    candidateIdentity = DotNetMetadataContextFactory.ReadAssemblyName(candidate)
+                } catch {
+                    continue
+                }
+                if candidateIdentity!.Name is not { Length: > 0 } candidateName {
+                    continue
+                }
+                names.Add(candidateName)
+                s_globalAssemblyPathMap.TryAdd(candidateName, candidate)
+                if s_globalRuntimeAssemblyCache.ContainsKey(candidateName) {
+                    continue
+                }
+                let alreadyLoaded = FindLoadedAssembly(loaded, candidateName)
+                if let presentAlreadyLoaded: Assembly = alreadyLoaded {
+                    s_globalRuntimeAssemblyCache.TryAdd(candidateName, presentAlreadyLoaded)
+                }
+            }
+        }
+        return names.ToImmutable()
     }
 
     private func MapToRuntimeImplementation(identity: System.Reflection.AssemblyName) -> Assembly? {
