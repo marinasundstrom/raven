@@ -1,8 +1,9 @@
 using System;
-using System.Collections.Generic;
+
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
-using Raven.CodeAnalysis.Syntax;
+
 using Raven.CodeAnalysis.Text;
+
 using LspRange = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
 
 namespace Raven.LanguageServer;
@@ -11,31 +12,20 @@ internal static class PositionHelper
 {
     public static int ToOffset(SourceText text, Position position)
     {
-        var content = text.ToString();
-        var lineStarts = TextUtils.ComputeLineStarts(content);
-
-        var clampedLine = Math.Clamp(position.Line, 0, Math.Max(lineStarts.Count - 1, 0));
-        var lineStart = clampedLine < lineStarts.Count ? lineStarts[clampedLine] : content.Length;
-        var nextLineStart = clampedLine + 1 < lineStarts.Count ? lineStarts[clampedLine + 1] : content.Length;
-        var available = Math.Max(0, nextLineStart - lineStart);
-        var character = Math.Clamp(position.Character, 0, available);
-
-        return Math.Min(lineStart + character, content.Length);
+        var lines = text.GetLines();
+        var line = lines[Math.Clamp(position.Line, 0, lines.Count - 1)];
+        return line.Start + Math.Clamp(position.Character, 0, line.EndIncludingLineBreak - line.Start);
     }
 
     public static LspRange ToRange(SourceText text, TextSpan span)
     {
-        var content = text.ToString();
-        var lineStarts = TextUtils.ComputeLineStarts(content);
-        var (startLine, startChar) = GetLinePosition(lineStarts, span.Start);
-        var (endLine, endChar) = GetLinePosition(lineStarts, span.End);
-
-        return new LspRange(new Position(startLine, startChar), new Position(endLine, endChar));
+        var start = ToPosition(text, span.Start);
+        return new LspRange(start, ToPosition(text, span.End));
     }
 
-    private static (int line, int character) GetLinePosition(List<int> lineStarts, int position)
+    public static Position ToPosition(SourceText text, int offset)
     {
-        var (line, column) = TextUtils.GetLineAndColumn(lineStarts, position);
-        return (Math.Max(0, line - 1), Math.Max(0, column - 1));
+        var (line, column) = text.GetLineAndColumn(offset);
+        return new Position(line - 1, column - 1);
     }
 }

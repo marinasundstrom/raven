@@ -17,7 +17,6 @@ namespace Raven.LanguageServer;
 internal sealed class LanguageServerDispatcher
 {
     private const int MaxRecentEvents = 512;
-    private const int MaxCachedInlayHintEntries = 256;
     private const int DiagnosticPresentationGateCount = 64;
 
     private readonly DocumentStore _documents;
@@ -28,7 +27,6 @@ internal sealed class LanguageServerDispatcher
     private readonly ConcurrentDictionary<DocumentUri, SourceText> _lastPublishedDiagnosticSourceTexts = new();
     private readonly ConcurrentDictionary<DocumentUri, DocumentStore.DiagnosticLane> _lastPublishedDiagnosticLanes = new();
     private readonly ConcurrentDictionary<DocumentUri, RavenTextDocumentSyncHandler.VersionedDiagnostics> _lastPublishedAnalyzerDiagnostics = new();
-    private readonly ConcurrentDictionary<InlayHintDocumentCacheKey, ImmutableArray<InlayHint>> _inlayHintCache = new();
     private readonly ConcurrentDictionary<string, InlayHintDocumentCacheEntry> _latestInlayHintDocumentCache = new();
     private readonly ConcurrentQueue<LanguageServerDispatcherEvent> _recentEvents = new();
     private readonly object[] _diagnosticPresentationGates = Enumerable.Range(0, DiagnosticPresentationGateCount)
@@ -460,7 +458,7 @@ internal sealed class LanguageServerDispatcher
         return previousLane;
     }
 
-    public bool TryGetCachedInlayHints(InlayHintParams request, SourceText? currentSourceText, out InlayHint[] hints)
+    public bool TryGetCachedInlayHints(InlayHintParams request, SourceText? currentSourceText, out InlayHint[] hints, bool allowSticky = true)
     {
         var uri = request.TextDocument.Uri;
         hints = [];
@@ -482,9 +480,11 @@ internal sealed class LanguageServerDispatcher
             latestCache.SourceText.ContentEquals(currentSourceText);
 
         if (editorTextMatchesLatestCache &&
-            _inlayHintCache.TryGetValue(CreateInlayCacheKey(document), out var cachedHints))
+            hasLatestCache &&
+            latestCache.DocumentVersion == document.Version &&
+            latestCache.ProjectVersion == document.Project.Version)
         {
-            hints = cachedHints
+            hints = (allowSticky ? latestCache.Hints : latestCache.CurrentHints)
                 .Where(hint => IsInRange(hint.Position, request.Range))
                 .ToArray();
             if (hints.Length > 0)
@@ -499,6 +499,9 @@ internal sealed class LanguageServerDispatcher
                 return true;
             }
         }
+
+        if (!allowSticky)
+            return false;
 
         if (currentSourceText is not null &&
             editorTextMatchesLatestCache &&
@@ -558,27 +561,53 @@ internal sealed class LanguageServerDispatcher
 
     public void CacheInlayHints(InlayHintParams request, Document document, SourceText sourceText, InlayHint[] hints)
     {
-        if (_inlayHintCache.Count >= MaxCachedInlayHintEntries)
-            _inlayHintCache.Clear();
+        var current = hints.ToImmutableArray();
+        var incoming = new InlayHintDocumentCacheEntry(
+            document.Version, document.Project.Version, sourceText, current, current);
+        var updated = _latestInlayHintDocumentCache.AddOrUpdate(
+            request.TextDocument.Uri.ToString(),
+            incoming,
+            (_, previous) =>
+            {
+                // A viewport refresh owns only its range, including when it returns no hints.
+                // Keep the remaining presentation aligned until those ranges are refreshed.
+                if (previous.Hints.IsDefaultOrEmpty ||
+                    (request.Range.Start.Line == 0 && request.Range.Start.Character == 0 &&
+                     IsInRange(PositionHelper.ToPosition(sourceText, sourceText.Length), request.Range)))
+                    return incoming;
 
-        var key = CreateInlayCacheKey(document);
-        var updatedHints = _inlayHintCache.AddOrUpdate(
-            key,
-            hints.ToImmutableArray(),
-            (_, existing) => MergeCachedInlayHints(existing, hints, request.Range));
+                if (previous.DocumentVersion == document.Version)
+                {
+                    if (previous.ProjectVersion != document.Project.Version)
+                        return incoming;
 
-        _latestInlayHintDocumentCache[request.TextDocument.Uri.ToString()] = new InlayHintDocumentCacheEntry(
-            document.Version,
-            document.Project.Version,
-            sourceText,
-            updatedHints);
+                    var merged = MergeCachedInlayHints(previous.Hints, hints, request.Range);
+                    var currentHints = previous.Hints == previous.CurrentHints
+                        ? merged
+                        : MergeCachedInlayHints(previous.CurrentHints, hints, request.Range);
+                    return incoming with { Hints = merged, CurrentHints = currentHints };
+                }
+
+                var changes = sourceText.GetTextChanges(previous.SourceText);
+                var presentation = current.ToBuilder();
+                foreach (var hint in previous.Hints)
+                {
+                    if (TryTranslateHint(previous.SourceText, sourceText, changes, hint, out var moved) &&
+                        !IsInRange(moved.Position, request.Range))
+                        presentation.Add(moved);
+                }
+
+                return presentation.Count == current.Length
+                    ? incoming
+                    : incoming with { Hints = presentation.ToImmutable() };
+            });
 
         RecordInlayPresentationDecision(
             "InlayPresentationCached",
             request.TextDocument.Uri,
             document,
             request.Range,
-            updatedHints.Length,
+            updated.Hints.Length,
             $"outcome=Cached incomingCount={hints.Length}");
     }
 
@@ -667,9 +696,6 @@ internal sealed class LanguageServerDispatcher
             extraDetail: $"range={range.Start.Line}:{range.Start.Character}-{range.End.Line}:{range.End.Character} count={count} {extraDetail}");
     }
 
-    private static InlayHintDocumentCacheKey CreateInlayCacheKey(Document document)
-        => new(document.FilePath ?? document.Name, document.Version, document.Project.Version);
-
     private static ImmutableArray<InlayHint> MergeCachedInlayHints(
         ImmutableArray<InlayHint> existing,
         InlayHint[] incoming,
@@ -735,10 +761,16 @@ internal sealed class LanguageServerDispatcher
     {
         translatedHint = null;
         var oldOffset = PositionHelper.ToOffset(oldText, hint.Position);
+        foreach (var change in changes)
+        {
+            if (change.Span.Start < oldOffset && oldOffset < change.Span.End)
+                return false;
+        }
+
         if (!TryTranslateOffset(changes, oldOffset, out var newOffset))
             return false;
 
-        var newPosition = PositionHelper.ToRange(newText, new TextSpan(newOffset, 0)).Start;
+        var newPosition = PositionHelper.ToPosition(newText, newOffset);
         var translatedTextEdits = TranslateTextEdits(oldText, newText, changes, hint.TextEdits);
         if (hint.TextEdits is not null && translatedTextEdits is null)
             return false;
@@ -974,16 +1006,12 @@ internal readonly record struct DiagnosticPresentationResult(
     ImmutableArray<Diagnostic> Diagnostics,
     bool ShouldPublish);
 
-internal readonly record struct InlayHintDocumentCacheKey(
-    string Uri,
-    VersionStamp DocumentVersion,
-    VersionStamp ProjectVersion);
-
 internal readonly record struct InlayHintDocumentCacheEntry(
     VersionStamp DocumentVersion,
     VersionStamp ProjectVersion,
     SourceText SourceText,
-    ImmutableArray<InlayHint> Hints);
+    ImmutableArray<InlayHint> Hints,
+    ImmutableArray<InlayHint> CurrentHints);
 
 internal readonly record struct WorkspaceSnapshotKey(
     DocumentUri Uri,

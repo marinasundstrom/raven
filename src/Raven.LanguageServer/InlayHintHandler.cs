@@ -167,30 +167,24 @@ internal sealed class InlayHintHandler : IInlayHintsHandler
             var isLargeDocument = sourceText.Length > MaxUnboundedDocumentLength;
             var isBroadDocumentRequest = IsBroadFullDocumentInlayRequest(sourceText, requestSpan, request.Range);
 
-            if (isBroadDocumentRequest &&
-                _dispatcher.TryGetCachedInlayHints(request, sourceText, out var broadCachedHints))
+            if (isBroadDocumentRequest)
             {
-                cacheHit = true;
-                outcome = "BroadCached";
-                resultCount = broadCachedHints.Length;
-                return new InlayHintContainer(broadCachedHints);
-            }
-
-            if (isBroadDocumentRequest &&
-                _documents.HasRecentDocumentChange(
+                var recentEdit = _documents.HasRecentDocumentChange(
                     request.TextDocument.Uri,
-                    TimeSpan.FromMilliseconds(RecentEditFullDocumentInlayDelayMilliseconds)))
-            {
-                if (_dispatcher.TryGetCachedInlayHints(request, sourceText, out var cachedHints))
+                    TimeSpan.FromMilliseconds(RecentEditFullDocumentInlayDelayMilliseconds));
+                if (_dispatcher.TryGetCachedInlayHints(request, sourceText, out var cachedHints, allowSticky: recentEdit))
                 {
                     cacheHit = true;
-                    outcome = "SkippedRecentEditCached";
+                    outcome = recentEdit ? "SkippedRecentEditCached" : "BroadCached";
                     resultCount = cachedHints.Length;
                     return new InlayHintContainer(cachedHints);
                 }
 
-                outcome = "SkippedRecentEdit";
-                return new InlayHintContainer();
+                if (recentEdit)
+                {
+                    outcome = "SkippedRecentEdit";
+                    return new InlayHintContainer();
+                }
             }
 
             stageStopwatch.Restart();

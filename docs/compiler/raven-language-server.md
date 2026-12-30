@@ -212,6 +212,21 @@ the compiler API had to bind or contextually rebind. If the compiler can answer
 from sound available state, fix that path in `Raven.CodeAnalysis`; if it cannot,
 the authoritative bind path should still produce the correct result.
 
+During an edit, keep unaffected hints visible while the semantic model catches
+up. Translate their positions and any source edits together. A completed
+viewport request replaces hints inside its range, including an empty result
+after an explicit annotation. Other ranges retain their translated hints for
+pending edits and busy requests. A settled broad request uses only results
+computed for the current snapshot. Changing another file in the project
+invalidates results for unchanged text.
+
+To check for flicker, replay a line insertion, refresh just one declaration,
+then type an unfinished declaration elsewhere. Check every response for the
+unchanged hint and its insertion position. Change the first initializer's
+type, then add an explicit annotation. The first hint should update and then
+disappear while the second stays in place. This sequence runs in
+`LanguageServerDispatcherTests.InlayHints_PartialRefreshKeepsOtherLinesThroughPendingEditsAsync`.
+
 Large full-document inlay requests are background presentation work and should
 avoid cold expensive binding fallbacks. They may use cached or available
 compiler state and return fewer hints. Small full-document, precise, and

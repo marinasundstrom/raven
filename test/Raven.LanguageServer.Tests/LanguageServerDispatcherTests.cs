@@ -418,6 +418,64 @@ func Test2() -> IDisposable {
         events[2].Detail.ShouldContain("outcome=NoReusableSnapshot");
     }
 
+    [Fact]
+    public async Task InlayHints_PartialRefreshKeepsOtherLinesThroughPendingEditsAsync()
+    {
+        var (store, uri, _) = await CreateTwoFileProjectAsync();
+        var dispatcher = new LanguageServerDispatcher(store, NullLogger<LanguageServerDispatcher>.Instance);
+        var handler = new InlayHintHandler(store, dispatcher, NullLogger<InlayHintHandler>.Instance);
+        async Task<InlayHint[]> ReadAsync(int start, int end)
+        {
+            var result = await handler.Handle(new InlayHintParams
+            {
+                TextDocument = new TextDocumentIdentifier(uri),
+                Range = new OmniSharp.Extensions.LanguageServer.Protocol.Models.Range(
+                    new Position(start, 0), new Position(end, 0))
+            }, CancellationToken.None);
+            return result!.ToArray();
+        }
+
+        const string original = "let first = 1\nlet second = 2\n";
+        await store.UpsertDocumentAsync(uri, SourceText.From(original));
+        var initial = await ReadAsync(0, 2);
+        var stable = initial.Single(h => h.Position.Line == 1);
+        var previous = initial.Single(h => h.Position.Line == 0);
+
+        const string shifted = "// comment\n" + original;
+        store.QueuePendingDocumentChange(uri, SourceText.From(shifted));
+        var moved = (await ReadAsync(2, 3)).ShouldHaveSingleItem();
+        moved.Label.String.ShouldBe(stable.Label.String);
+        moved.Position.ShouldBe(new Position(2, stable.Position.Character));
+        moved.TextEdits!.Single().Range.Start.ShouldBe(moved.Position);
+
+        await store.FlushPendingDocumentChangeAsync(uri, CancellationToken.None);
+        (await ReadAsync(1, 2)).ShouldHaveSingleItem().Label.String.ShouldBe(previous.Label.String);
+
+        store.QueuePendingDocumentChange(uri, SourceText.From(shifted + "let incomplete = "));
+        var pending = await ReadAsync(0, 4);
+        pending.Single(h => h.Position.Line == 2).Label.String.ShouldBe(stable.Label.String);
+        pending.Length.ShouldBe(2);
+
+        store.DiscardPendingDocumentChange(uri);
+        var changed = shifted.Replace("first = 1", "first = \"text\"");
+        await store.UpsertDocumentAsync(uri, SourceText.From(changed));
+        var updated = (await ReadAsync(1, 2)).ShouldHaveSingleItem();
+        updated.Label.String.ShouldNotBe(previous.Label.String);
+        store.QueuePendingDocumentChange(uri, SourceText.From(changed + "// typing"));
+        var latest = await ReadAsync(0, 4);
+        latest.Single(h => h.Position.Line == 1).Label.String.ShouldBe(updated.Label.String);
+        latest.Single(h => h.Position.Line == 2).Label.String.ShouldBe(stable.Label.String);
+
+        store.DiscardPendingDocumentChange(uri);
+        var explicitType = changed.Replace("first =", "first: string =");
+        await store.UpsertDocumentAsync(uri, SourceText.From(explicitType));
+        (await ReadAsync(1, 2)).ShouldBeEmpty();
+        store.QueuePendingDocumentChange(uri, SourceText.From(explicitType + "let x ="));
+        var remaining = (await ReadAsync(0, 4)).ShouldHaveSingleItem();
+        remaining.Label.String.ShouldBe(stable.Label.String);
+        remaining.Position.ShouldBe(moved.Position);
+    }
+
     private async Task<(DocumentStore Store, DocumentUri MainUri, DocumentUri UtilitiesUri)> CreateTwoFileProjectAsync()
     {
         Directory.CreateDirectory(_tempRoot);

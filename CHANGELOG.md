@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- The language server keeps unaffected inlay hints and their insertion
+  positions visible across partial refreshes while edits are pending.
+
 - Both parsers now report `RAV1000` for a missing right operand before a
   closing brace or end of file. Restoring the operand clears the error.
 
