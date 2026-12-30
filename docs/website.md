@@ -87,6 +87,12 @@ instructions distinct from neoCLR’s platform and runtime guides.
 
 ### Choose the reader’s question
 
+Start with what the reader is likely to know. Explain what the operation
+does and show the result. Reserve comparisons with .NET or C# for dedicated
+pages such as [Raven for C# developers](raven-for-csharp-developers.md).
+Mention .NET where readers need it to install tools, choose a target or use
+a library.
+
 | Page | Start with | Keep close to the example |
 | --- | --- | --- |
 | Homepage | What can I write in Raven? | One runnable program, what it prints, and how to change it |

@@ -70,7 +70,7 @@ project references, and subsequent analyzer execution.
 
 Browser WebAssembly projects do not need to register a generator assembly.
 When a Raven compilation contains a method marked `[JSImport]` or `[JSExport]`, the workspace
-automatically runs `JavaScriptInteropGenerator`. The authored API mirrors C#:
+automatically runs `JavaScriptInteropGenerator`.
 
 ```raven
 import System.Runtime.InteropServices.JavaScript.*
@@ -111,7 +111,7 @@ are sorted by normalized hint name using case-sensitive ordinal order.
 Read the new snapshot from the driver returned by
 `RunGeneratorsAndUpdateCompilation`. The original driver retains its results.
 
-Generated trees are in memory by default, as with C# source generators. To also
+Generated trees are in memory by default. To also
 write them during a build, set `<EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>`.
 The default directory is `$(IntermediateOutputPath)generated`, normally
 `obj/Debug/<target-framework>/generated`. `CompilerGeneratedFilesOutputPath`

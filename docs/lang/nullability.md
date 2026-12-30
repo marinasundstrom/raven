@@ -60,13 +60,6 @@ The original storage remains `string?`; `text` is a separate `string` value.
 This rule is predictable for locals, mutable variables, properties, and values
 whose backing storage another call or thread could change.
 
-This intentionally differs from C# nullable flow analysis and from languages
-that smart-cast sufficiently stable storage after a null check. C# needed a
-migration-friendly analysis for an existing nullable-unaware ecosystem. Raven
-starts with nullable types as a strict source-language distinction: checking a
-storage location does not change its type. A successful pattern names the
-non-null value that subsequent code may use.
-
 By default, null checks remain valid conditions but do not change a value's
 type:
 
@@ -110,9 +103,8 @@ through assignments, loops, early exits, equality operators, or arbitrary
 boolean expressions. `if let` and type patterns remain the canonical Raven
 forms because they introduce a stable, explicit non-null binding.
 
-The option changes the spelling of the proof for stable storage, not the
-strictness of nullable types. Code must still establish the `T` case before it
-can use a `T?` as `T`; Raven does not adopt C#'s broader flow-based flexibility.
+With either setting, establish that a value is present before using a `T?`
+as a `T`.
 
 This remains an interop/storage facility, not a domain-modeling recommendation.
 Use `Optional<T>` when a Raven value may meaningfully be present or absent; use
@@ -197,8 +189,7 @@ access. Conditional invocation `callback?(args)` and conditional indexing
 
 For references, `!` inserts no runtime null check. For nullable value types,
 it extracts the underlying value and throws `InvalidOperationException` if
-the value is absent. This value-type extraction goes beyond C#'s
-null-forgiving operator.
+the value is absent.
 
 Suppression is appropriate only when the programmer has knowledge the type
 does not express. Prefer a pattern when the program can prove the state.
@@ -215,10 +206,6 @@ their ABI meaning:
 - conditional flow attributes such as `[NotNullWhen]`, `[NotNullIfNotNull]`,
   and `[MemberNotNull]` do not refine Raven storage locations.
 
-The last rule is an intentional language boundary. Raven consumes the contract
-that determines a value's static type, but it does not adopt C#'s contextual
-null-state machinery.
-
 Generic substitution preserves Raven's unified nullable symbol while retaining
 the projection selected by the original CLR signature. For example, an
 unconstrained `T?` constructed with `int` is still `int?` in the Raven semantic
@@ -233,11 +220,8 @@ the stored value unchanged. By contrast, `!` on an actual `int?` reads
 `Nullable<int>.Value` and throws if the value is absent. Both expressions
 still produce the suppression warning `RAV0403`.
 
-This distinction is especially important at metadata boundaries. C# nullable
-annotations on an unconstrained type parameter are imported as Raven nullable
-types for a unified API experience, while their original underlying-type
-projection is retained. Concrete `int?` continues to project to
-`System.Nullable<int>`, and concrete `string?` continues to project to CLR
+On .NET, `int?` maps to
+`System.Nullable<int>`, and `string?` maps to CLR
 `string` with nullable metadata.
 
 ## Prefer `Optional` for domain absence

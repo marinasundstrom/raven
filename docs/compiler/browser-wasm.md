@@ -97,12 +97,11 @@ document.querySelector('#export').textContent =
     exports.BrowserInterop.FormatGreeting('from the browser');
 ```
 
-Raven's built-in JavaScript interop source generator recognizes the same
-`[JSImport]` and `[JSExport]` declaration shapes used by C#. It supplies import
-partial method bodies and export registration/marshalling wrappers before
-binding and emit. The first supported marshalling slice is deliberately small:
+Raven’s built-in JavaScript interop generator recognizes `[JSImport]` and
+`[JSExport]`. It supplies method bodies for imports and registers exports
+with JavaScript. JavaScript
 imports are static partial methods returning `unit`, with `string` and
-`Action<string>` parameters; exports are static methods with bodies returning
+`Action<string>` parameters. Exports are static methods with bodies returning
 `string` and accepting `string` parameters. Unsupported imports report
 `RVNJS001`, and unsupported exports report `RVNJS002`.
 `JSHost` and `JSObject` remain available for direct property-oriented interop.

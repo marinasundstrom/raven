@@ -29,10 +29,8 @@ Plain functions can be declared directly; they do not require a static utility
 class. Likewise, an application can use top-level statements or a plain `Main`
 function without introducing a `Program` class.
 
-For developers coming from C#, this can require some unlearning. What Raven asks
-you to leave behind is not object-oriented design, but the reflex that all code
-must first be assigned to a class. Model the domain concept first; choose its
-language construct second.
+Start with the concept you want to model. Choose a language construct that
+expresses how you expect to use it.
 
 ## Give domain values their own identity
 

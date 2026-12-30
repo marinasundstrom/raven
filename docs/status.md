@@ -47,8 +47,8 @@ layer. The older spelling remains accepted by the 0.1.11 compiler.
   See the [component showcase](showcases/html-components.md) for scope and examples.
 - **Embedded targets:** .NET nanoFramework has its own runtime and API surface.
   See [embedded IoT](workloads/embedded-iot.md) before choosing a board or workload.
-- **C# interoperability:** Raven uses ordinary CLR types and metadata, but some
-  source semantics intentionally differ. See [Raven for C# developers](raven-for-csharp-developers.md)
+- **C# interoperability:** Raven uses CLR types and metadata.
+  See [Raven for C# developers](raven-for-csharp-developers.md)
   and [nullability](lang/nullability.md).
 
 Use [GitHub issues](https://github.com/marinasundstrom/raven/issues) to report a

@@ -24,7 +24,7 @@ the generic definition. The call to `List<string>()` supplies the element type.
 ## Use NuGet packages and framework references
 
 A `.rvnproj` is an SDK-style .NET project. Add `PackageReference` and
-`FrameworkReference` items in the same way as other .NET projects. Raven code
+`FrameworkReference` items to the project. Raven code
 then imports and calls the exposed namespaces and types.
 
 The [Web API guide](../../workloads/web-api.md) demonstrates ASP.NET Core
