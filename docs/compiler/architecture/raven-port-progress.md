@@ -22,6 +22,14 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share package-backed regressions and incomplete field recovery (2026-12-30)
+
+The two Bugs files now run in both parity projects. The linked NuGet
+project harness builds workspaces against the compiler under test. All
+six .NET 11 cases matched the original suite, C# parity host and standalone
+Raven library from `b7d9263d9`. They cover incomplete field declarations,
+System.Reactive binding and completion, and an EF Core query pipeline.
+
 ## Share workspace diagnostics, project loading and macro tests (2026-12-30)
 
 Both parity projects include 73 workspace files once. Five external
