@@ -1,36 +1,16 @@
 # Raven for absolute beginners
 
-This guide is for people who are new to programming. You do not need to know
-C#, .NET, functional programming, or object-oriented programming.
-
-A program is a set of instructions for a computer. Programming means describing
-those instructions precisely enough for the computer to follow and clearly
-enough for another person to understand.
-
-Raven lets a small program stay small. You can begin with direct instructions,
-then introduce functions and types when they become useful.
+Write a program that prints a greeting, then change the name it greets.
+You can start here even if you have never written a program before.
 
 ## Before you begin
 
-Raven currently runs from a source checkout. Follow the
-build steps in [Getting Started](getting-started.md) first.
-
-Save each example as `beginner.rav`. From the Raven repository root, compile and
-run it with:
-
-```bash
-dotnet run -f net10.0 --project src/Raven.Compiler --property WarningLevel=0 -- \
-  beginner.rav -o /tmp/raven-beginner.dll
-dotnet /tmp/raven-beginner.dll
-```
-
-If the compiler reports an error, start with the first message. It normally
-includes the line and character where Raven became confused.
-
-The examples build on ideas introduced earlier. When a later fragment calls
-`WriteLine`, keep `import System.Console.*` at the top of your file.
+Follow [Install and run Raven](getting-started.md) to install the SDK.
+Open a terminal in a folder where you can save a file.
 
 ## Your first program
+
+Save these lines in a file named `beginner.rvn`.
 
 ```raven
 import System.Console.*
@@ -38,14 +18,30 @@ import System.Console.*
 WriteLine("Hello, Raven!")
 ```
 
+Run the file from the same folder.
+
+```bash
+rvn run beginner.rvn
+```
+
+You should see this greeting in the terminal.
+
+```text
+Hello, Raven!
+```
+
+Replace `Raven` with your name, save the file, and run the same command again.
+If the compiler reports an error, check the line and character in the first
+message.
+
 `WriteLine` displays text in the terminal. Text surrounded by quotation marks is
 called a string.
 
 The `import` line lets the program use the short name `WriteLine` for the .NET
 operation `System.Console.WriteLine`.
 
-The call is written directly in the file. This is a top-level statement. Raven
-does not require you to create a class before your program can do something.
+The call runs directly in the file. This is a *top-level statement*.
+Keep the import at the top when later examples use `WriteLine`.
 
 ## Remembering values
 

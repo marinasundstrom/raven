@@ -1,12 +1,9 @@
 # Raven tools
 
-This section explains the tools needed to create, compile, run, and edit Raven
-programs. The `rvn` command manages projects and developer workflows, while the
-`rvnc` compiler driver compiles `.rav` source files for .NET. The toolchain also
-ships the [Raven Core Library](raven-core-library.md), which is referenced by
-default.
-
-Start with:
+Use `rvn run hello.rvn` to run a file and `rvn build` to build a project.
+The SDK includes `rvnc`, the compiler driver, and references the
+[Raven Core Library](raven-core-library.md) by default. If you need the
+SDK, start with [Install and run Raven](../getting-started.md).
 
 - [Compiler and command-line tools](raven-compiler.md)
 - [Target platforms](target-platforms.md)

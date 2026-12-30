@@ -1,11 +1,12 @@
 # Make decisions with patterns
 
-Patterns let a decision test a value's shape and introduce the data proven by
-that test. They are especially useful with unions, `Optional`, and `Result`.
+A pattern checks which value you received and lets you name the data
+available in that case.
 
 ## Interpret every union case
 
-Use `match` to give behavior to each state of a closed domain:
+Using the [shipping quote](../../raven-in-60-seconds.md), return a message
+for each possible `QuoteResult`. Only a successful quote has an amount.
 
 ```raven
 func Describe(result: QuoteResult) -> string {

@@ -3,13 +3,11 @@
 Look up a language feature, keyword, or operator. For a guided introduction,
 start with the [language tour](../../introduction.md).
 
-.NET remains Raven's primary and default target. Existing samples and walkthroughs
-use .NET unless explicitly stated otherwise.
-
-Shared language features are unmarked. **.NET only** or **neoCLR only** marks an exclusive
-feature or target-specific representation. Library availability and experimental
-support limits are documented separately. Exclusive native capabilities are grouped
-under [neoCLR-only language features](neoclr-features.md); see [target availability](../../compiler/target-platforms.md#reading-target-availability).
+Examples target .NET by default. Shared features have no label.
+**.NET only** and **neoCLR only** mark exclusive syntax or runtime behavior.
+See [neoCLR-only features](neoclr-features.md) for native language features
+and [target availability](../../compiler/target-platforms.md#reading-target-availability)
+for library requirements and current limitations.
 
 <div class="raven-reference-finder" data-reference-finder hidden>
   <label for="reference-query">Find a language feature</label>

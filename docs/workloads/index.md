@@ -1,8 +1,8 @@
 # Build applications with Raven
 
-Choose a guide by the kind of application you want to build. Each workload
-page explains the general application shape, how it is run or deployed, and
-which checked-in samples demonstrate it.
+Start with a [single file](file-based-apps.md) for a script or a
+[web API](web-api.md) for a service. If you already have a project,
+choose a deployment guide for your container or device.
 
 ## Available guides
 
@@ -34,20 +34,14 @@ device.
 Read a temperature sensor on a microcontroller, model unavailable and alarm
 states, drive GPIO output, and package Raven code as a nanoFramework image.
 
-## Workload guide principles
+<a id="workload-guide-principles"></a>
 
-Every guide should answer the same practical questions:
+## Choosing a project
 
-1. What kind of application does this workflow support?
-2. When should I choose it instead of another application shape?
-3. How is the source organized as the application grows?
-4. How do I run, build, publish, or deploy it?
-5. Which Raven and .NET facilities matter at this boundary?
-6. Which checked-in samples can I study and execute?
-
-The workload area will grow from projects that are already exercised in the
-repository. Planned areas include data processing, libraries, background
-services, and mixed Raven/C# solutions.
+A single file works well for a command you run locally. Move to a
+[project](../compiler/project-system.md) when you need multiple source
+files or package references. For a device, check whether you can run a
+.NET executable or need a nanoFramework image before choosing a sample.
 
 For individual language concepts, use the [language feature guides](../lang/features/index.md).
 For compiler and project commands, use the [tooling documentation](../compiler/index.md).

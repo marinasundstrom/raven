@@ -1,9 +1,9 @@
 # Raven for C# developers
 
-Bring your knowledge of .NET types, generics, libraries, asynchronous APIs,
-and object-oriented design. Raven uses those same foundations. This guide
-concentrates on the source rules and modeling choices that affect how you
-write Raven code.
+You can keep using .NET collections, tasks, and libraries. Start with the
+differences that affect a port. Raven classes are closed to inheritance by
+default, `let` prevents reassignment, and some .NET calls expose failure
+through a return value.
 
 For a runnable first look, start with the [language tour](introduction.md).
 Use the [language reference](lang/spec/index.md) for the complete rules.

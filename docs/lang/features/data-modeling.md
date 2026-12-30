@@ -1,8 +1,8 @@
 # Model data with records, unions, and classes
 
-Raven provides several type shapes because applications need to communicate
-different meanings. Choose the shape from what the value represents, not from
-which syntax is shortest.
+A shipment has an ID and a weight. A quote can have a price or a reason
+for rejection. A service can keep track of shipments as they change.
+These choices lead to a record, a union, and a class respectively.
 
 ## Use a record for a value
 

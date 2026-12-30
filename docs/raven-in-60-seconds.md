@@ -1,9 +1,7 @@
 # Raven in 60 seconds
 
-Raven brings expression-oriented code and explicit state modeling to .NET.
-If you write C#, the records, decimal arithmetic, and console call below will
-look familiar. Focus on how the quote's possible outcomes carry their own data
-and how the caller handles them.
+A parcel needs a positive weight to get a shipping quote. Run this program
+to see the price, then try a weight of zero.
 
 <div data-raven-playground="source"></div>
 
@@ -36,18 +34,15 @@ let message = match Quote(shipment) {
 WriteLine(message)
 ```
 
-`Quoted` carries an amount; `Rejected` carries a reason. Each outcome has the
-data it needs, and `match` makes the handling visible in one place.
+With a weight of `3.5m`, the program prints `Quote: 18.625` (or
+`Quote: 18,625` if your system uses a decimal comma). Replace `3.5m` with
+`0m` and run it again. The message changes to
+`Cannot quote: Weight must be positive`.
 
-A few Raven spellings carry the rest of the example:
-
-- `let` declares a binding that cannot be reassigned; `var` allows reassignment.
-- `.Quoted` and `.Rejected` use the type supplied by their context.
-- `let amount` captures a case's payload. The binding keyword makes capture
-  explicit, distinct from comparing with an existing value.
-- `func` declares a function that can live directly in a namespace.
-
-The surrounding .NET APIs remain available in the same program.
+The union keeps the price in `Quoted` and the explanation in `Rejected`.
+The return type lets Raven resolve the short names `.Quoted` and `.Rejected`.
+In the `match` expression, `let amount` captures the price only in the arm
+where it exists.
 
 ## Expected failure is data
 
@@ -73,10 +68,10 @@ local handling is needed.
 
 ## Keep familiar .NET design where it fits
 
-Use a class when identity, mutable state, lifecycle, or open polymorphism is
-part of the model. Use records and unions for value-shaped and closed-domain
-data. Raven does not require choosing between functional and object-oriented
-programming for an entire application.
+Two shipments with the same ID and weight compare equal as records.
+Use a class for an object with its own identity, such as a service that
+tracks shipments. A union describes the different answers that service
+can return.
 
 ## Continue
 

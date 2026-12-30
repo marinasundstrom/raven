@@ -1,8 +1,7 @@
 # Use .NET libraries from Raven
 
-Raven programs compile to .NET assemblies and use framework and package APIs
-directly. Interoperability is an everyday programming model, not a separate
-foreign-function layer.
+Use .NET types directly in a Raven file. This example adds one name to
+a `List<string>` and prints its count.
 
 ## Import a namespace
 
@@ -18,7 +17,7 @@ names.Add("Raven")
 Console.WriteLine(names.Count)
 ```
 
-To bring only the generic list type into scope, replace the second import
+The program prints `1`. To bring only the generic list type into scope, replace the second import
 with `import System.Collections.Generic.List<>`. The empty brackets select
 the generic definition. The call to `List<string>()` supplies the element type.
 See [imports](../spec/namespaces-and-imports.md#imports) for types with more

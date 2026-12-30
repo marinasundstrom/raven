@@ -7,6 +7,12 @@ This file applies to the `docs/` directory and its subdirectories.
 * Consult `docs/lang/spec/index.md` and the relevant feature articles when updating documentation or introducing new language features.
 * Keep the language specification and grammar in sync with any documentation changes.
 
+## Website content
+
+Follow the [editorial guidelines and review checklist](website.md#editorial-guidelines)
+for public pages, examples, and API explanations. Keep the specific contracts
+required by the language and API references.
+
 ## Introductory website content
 
 * In the homepage, short introduction, and language tour, use recognizable .NET

@@ -1,23 +1,14 @@
 # Raven MVP roadmap
 
-Raven has enough language, compiler, tooling, and workload coverage to move from
-feature exploration toward a coherent minimum viable product. The purpose of
-the MVP is not to claim production readiness. It is to let people build and
-evaluate representative .NET applications, understand Raven's design, and get
-useful feedback when something goes wrong.
+The goal of the first stable toolchain is to let you build a .NET application,
+use existing libraries, and diagnose problems in your editor. Each phase below
+has completion criteria. The phases describe planned work without release dates.
 
-This roadmap is outcome-based rather than date-based. A phase is complete when
-its exit criteria are met, not when a particular number of features have been
-implemented.
+For what you can install today, see [Release status and compatibility](status.md).
 
 ## Product promise
 
-Raven is a pragmatic, typed application language for .NET. It makes functional
-composition, algebraic modeling, procedural code, and object-oriented design
-complementary parts of one toolset while retaining direct access to the .NET
-runtime and ecosystem.
-
-The MVP should demonstrate four promises:
+We evaluate the language and tools against four goals.
 
 1. **Expressive application modeling.** Records, unions, patterns, functions,
    `Optional`, and `Result` make domain states and transitions explicit.

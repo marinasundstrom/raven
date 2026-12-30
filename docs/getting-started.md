@@ -1,9 +1,8 @@
 # Install and run Raven
 
-Go from an installed SDK to your first running program. You do not need to
-clone Raven or build the compiler from source.
-
-Want to try it first? [Open the Playground](https://marinasundstrom.github.io/raven/playground/?example=hello).
+Install Raven 0.1.18, run a greeting from a single file, then create a .NET
+console project. You can also [try Raven in your browser](https://marinasundstrom.github.io/raven/playground/?example=hello)
+without installing anything.
 
 ## Prerequisites
 
@@ -56,16 +55,16 @@ SHA-256 checksum, and install it under `~/.raven/sdk/<version>`.
 
 ### Verify the installation
 
-Open a new terminal after making the PATH change, then run:
+In the terminal where you updated `PATH`, run these commands.
 
 ```bash
 rvn sdk path
 rvn doctor
 ```
 
-`rvn doctor` checks the .NET SDK, compiler, language server, core library, macro
-library, and MSBuild assets. `rvn` is the project and developer frontend;
-`rvnc` is the lower-level compiler driver.
+`rvn sdk path` prints the directory of the selected SDK. Check that the path
+ends in `0.1.18`. Use `rvn doctor` to check the .NET SDK, compiler, language
+server, libraries, and MSBuild files.
 
 ## 2. Create your first file
 
@@ -91,9 +90,9 @@ You should see:
 Hello, Raven!
 ```
 
-`func` declares a function, and imports
-make .NET types and members available. A single file is enough for a small
-program; create a project when you need several files or package dependencies.
+Change `"Raven"` to your name and run the file again. The import lets you
+call `System.Console.WriteLine` by its short name. The greeting function
+uses `$name` to insert its argument into the string.
 
 ## 3. Create a project
 
@@ -104,9 +103,9 @@ rvn init --type console --name HelloRaven
 rvn run HelloRaven.rvnproj
 ```
 
-The scaffold creates `src/Main.rvn` and a project file. Edit `Main.rvn` and run
-the same command to compile and execute your changes. Use `rvn build` when you
-only want to build.
+The project prints `Hello from Raven`. Edit the greeting in `src/Main.rvn`
+and run `rvn run HelloRaven.rvnproj` again. Use `rvn build` to compile
+without running the program.
 
 Console projects default to `net11.0`. To target .NET 10, set
 `<TargetFramework>net10.0</TargetFramework>` in the project and install the .NET

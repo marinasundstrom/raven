@@ -1,30 +1,28 @@
 # Learn Raven
 
-There is one recommended path into Raven. It begins with a small program,
-continues through the language's main ideas, and introduces the downloadable SDK when you are ready to run code.
+Run a shipping quote in your browser. Change the parcel weight to zero
+to see how the program explains the rejected quote.
 
 ## Start here
 
-1. Read [Raven in 60 seconds](raven-in-60-seconds.md) for one complete small
-   program and the ideas that matter most.
-2. Continue with the [language introduction](introduction.md) for functions,
-   data modeling, patterns, failure handling, objects, and .NET interop.
-3. Follow [Install and run Raven](getting-started.md) to install the SDK, run a file, and create a project without a source checkout.
-
-Afterward, the [language feature guides](lang/features/index.md) provide short,
-focused explanations, while the [domain-modeling guide](lang/domain-modeling.md)
-shows how to choose among functions, records, unions, classes, and interfaces
-in larger programs. Use the [language reference](lang/spec/index.md) when you
-want a complete account of a feature or need to check a precise rule.
+1. [Run the quote example](raven-in-60-seconds.md) to see how a union gives
+   each outcome its own data.
+2. [Install the SDK](getting-started.md) to run a file from your terminal
+   and create a .NET project.
+3. [Take the language tour](introduction.md) to see how functions, patterns,
+   and .NET libraries work together.
 
 ## Guides for your background
 
-- **New to programming:** [Raven for absolute beginners](raven-for-absolute-beginners.md)
-  introduces values, types, decisions, loops, functions, collections, and
-  domain types without assuming another language.
-- **Coming from C# or .NET:** [Raven for C# developers](raven-for-csharp-developers.md)
-  translates familiar .NET shapes into Raven while retaining direct use of
-  .NET types and libraries.
+- [New to programming?](raven-for-absolute-beginners.md) Write a greeting,
+  name a value, and make your program respond to different inputs.
+- [Coming from C#?](raven-for-csharp-developers.md) Compare familiar .NET
+  types and calls with Raven's rules for inheritance, binding, and failure.
 
-Both are companion guides. If neither describes you, follow the default path;
-the language introduction explains Raven on its own terms.
+## When you have a specific question
+
+Use the [feature guides](lang/features/index.md) for examples or the
+[language reference](lang/spec/index.md) for precise rules.
+If you're choosing between a record, a union, and a class, follow the
+[domain modeling guide](lang/domain-modeling.md). To build a complete
+application, choose a [project guide](workloads/index.md).

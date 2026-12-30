@@ -1,7 +1,7 @@
 # Write asynchronous code
 
-Raven uses .NET's task and async-stream types with `async`, `await`, and
-`await for`.
+Use `await` for one result, such as the contents of a web page. Use
+`await for` when results arrive one at a time in an asynchronous stream.
 
 ## Await a task
 

@@ -1,9 +1,9 @@
 # Build a Web API with ASP.NET Core
 
-Raven can use ASP.NET Core directly. This guide builds a small pet-shelter
-Minimal API with ordinary route mapping and dependency injection, while using
-Raven records, unions, patterns, async functions, and top-level functions for
-the domain layer.
+Build a pet shelter API with ASP.NET Core. Request `GET /pets/1` to look
+up Rex, a Labrador. Change the ID to `2` to get Luna, a cat. Other IDs
+return Pip, the sample’s default bird. You can also stream the full list
+and look up vaccination records asynchronously.
 
 The complete project lives in
 [`samples/projects/aspnet-minimal-api`](https://github.com/marinasundstrom/raven/tree/main/samples/projects/aspnet-minimal-api).

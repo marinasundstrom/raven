@@ -1,8 +1,8 @@
 # Handle absence and failure
 
-Raven uses two common carrier types to make expected control flow visible:
-`Optional<T>` for meaningful absence and `Result<T, E>` for an operation that can
-succeed or fail with useful information.
+A plan lookup may find no matching plan. Return `Optional<RatePlan>` when
+the caller only needs to know whether a plan exists. Use `Result<T, E>`
+when the caller needs a reason, such as an invalid plan code.
 
 ## Represent absence with `Optional`
 

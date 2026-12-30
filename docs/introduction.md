@@ -4,15 +4,10 @@
 
 # A tour of Raven
 
-Raven is a typed language for .NET. If you know C#, you can bring your knowledge
-of classes, interfaces, generics, collections, and asynchronous APIs. This tour
-focuses on Raven's choices for expressing values, modeling outcomes, and
-composing a workflow.
-
-Each example uses familiar application code as its starting point. The
-[language reference](lang/spec/index.md) covers the complete syntax and rules;
-the [beginner guide](raven-for-absolute-beginners.md) introduces programming
-concepts from the beginning.
+Start with a shipping quote, then explore how Raven handles missing values,
+calls .NET libraries, and composes asynchronous operations. The examples
+assume you have written programs before. If you are new to programming,
+start with the [beginner guide](raven-for-absolute-beginners.md).
 
 <a id="a-quick-taste"></a>
 <a id="target-typed-shorthand"></a>
@@ -51,7 +46,8 @@ let message = quote(Shipment(42, 3.5m)) match {
 WriteLine(message)
 ```
 
-The record and arithmetic provide the input; the union expresses the decision.
+The program prints `Total: 18.625` with a decimal point or `Total: 18,625`
+with a decimal comma. A weight of zero produces `Weight must be positive`.
 The caller handles both alternatives in a `match` expression. Exhaustiveness
 checking helps keep that handling complete as the model changes.
 

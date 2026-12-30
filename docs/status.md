@@ -1,26 +1,11 @@
 # Release status and compatibility
 
-Raven's shared compiler has explicit .NET and experimental neoCLR targets.
-**.NET remains the primary and default target.** Existing samples and the SDK's
-getting-started workflow continue to target .NET; neoCLR integration is opt-in.
-Shared language features are unmarked; **.NET only** and **neoCLR only** call out
-exclusive facilities or representations. Runtime/library availability and current
-backend limitations are separate; see [target availability](compiler/target-platforms.md).
+Raven 0.1.18 is a preview release. Install the .NET 11 SDK to run the tools.
+You can build .NET 10 applications too if you install the matching targeting
+packs. Syntax and compiler APIs can change between previews.
 
-Raven is a working language and toolchain in preview. Releases include an SDK,
-project templates, a VS Code extension, and compiler libraries. Syntax and
-compiler APIs can still change between releases.
-
-## Compiler bootstrap
-
-The Raven compiler library can rebuild itself on .NET 11. The repository
-includes both the C# bootstrap compiler and the Raven implementation on
-`main`. We continue to test and maintain both. The SDK and language
-server ship the stabilized C# implementation. The compiler runs on .NET
-even when it produces native neoCLR assemblies.
-
-Read the [bootstrap retrospective](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md)
-for the timeline, test results and lessons from the port.
+The SDK and examples target .NET by default. The experimental neoCLR target
+has separate [runtime and library requirements](compiler/target-platforms.md).
 
 ## Install a release
 
@@ -38,6 +23,17 @@ Follow [Install and run Raven](getting-started.md) for the first-run path.
 
 See [Target platforms](compiler/target-platforms.md) for platform-specific requirements.
 Supporting a target does not imply every .NET workload has the same level of validation.
+
+## Compiler bootstrap
+
+The Raven compiler library can rebuild itself on .NET 11. The repository
+includes both the C# bootstrap compiler and the Raven implementation on
+`main`. We continue to test and maintain both. The SDK and language
+server ship the stabilized C# implementation. The compiler runs on .NET
+even when it produces native neoCLR assemblies.
+
+Read the [bootstrap retrospective](https://github.com/marinasundstrom/raven/blob/main/docs/compiler/architecture/bootstrap-retrospective.md)
+for the timeline, test results and lessons from the port.
 
 ## Release documentation and upcoming changes
 

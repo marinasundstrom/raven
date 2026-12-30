@@ -1,12 +1,7 @@
 # Raven language features
 
-This section explains the Raven features you will use in everyday programs.
-Each guide starts with the problem a feature solves, shows its usual form, and
-points out the choice the feature communicates in your code.
-
-You do not need to learn every feature before building something. Start with
-values and functions, then follow the topic that matches the code you want to
-write.
+Choose a guide for the code you are writing. To follow one example from
+input to output, start with the [shipping quote](../../raven-in-60-seconds.md).
 
 ## Start with the essentials
 
@@ -28,8 +23,6 @@ write.
 - [Transform code with macros](macros.md) introduces explicit compile-time
   transformations and when to choose them.
 
-These guides intentionally describe the useful center of each feature rather
-than every compiler rule or edge case. Follow a topic into the [language
-reference](../spec/index.md) when you need its complete syntax and behavior.
+For exact syntax and edge cases, use the [language reference](../spec/index.md).
 Complete applications are available in the [workload
 guides](../../workloads/index.md).

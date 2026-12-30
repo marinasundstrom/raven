@@ -1,29 +1,10 @@
 # Extend Raven with macros
 
-Raven macros are explicit compile-time programs. A macro receives input from
-one source location, validates or interprets it, and produces ordinary Raven
-syntax. The resulting syntax then follows the normal compiler pipeline: it is
-bound, diagnosed, emitted, debugged, and presented by editor tooling like
-handwritten Raven code.
+A macro runs during compilation and produces Raven syntax. For example,
+`Double!(21)` below expands to the expression `42`. The compiler checks
+the generated expression in the same context as the surrounding code.
 
-Their purpose is to simplify authored code and add expressiveness. A small,
-domain-meaningful form can expand into more complex Raven behavior, whether the
-form looks like a call, an expression or statement header, a token-body DSL, or
-a declaration. In effect, a library can build its own DSL while retaining a
-seamless boundary with Raven syntax, semantics, diagnostics, and tooling.
-
-The spelling deliberately balances integration with honesty. A resolved alias
-such as `component` can be presented like a contextual language keyword, so a
-DSL reads naturally beside built-in Raven declarations. The required `!`
-remains visible as the stable signal that the construct is a macro invocation
-provided by a library rather than syntax fixed into the Raven language.
-
-When an alias uses a language keyword, write the bang directly after its name:
-`if!(condition)`. A separated bang in `if !condition { ... }` negates the ordinary
-conditional's condition. Comments also separate the keyword from the bang.
-
-Macros are experimental. Their syntax and authoring contracts may change while
-the feature is refined.
+**Experimental.** Macro syntax and authoring APIs may change.
 
 ## The simplest macro
 
@@ -43,6 +24,10 @@ let answer = Double!(21)
 typed macro parameter, runs the macro during compilation, and replaces the
 invocation with the returned expression syntax. `expand` supplies that syntax
 and ends the current expansion path.
+
+Write `!` directly after the macro name. Even a keyword can introduce a
+macro invocation, as in `if!(condition)`. In `if !condition { ... }`, the
+space makes `!` a negation operator. A comment also separates the tokens.
 
 A macro is not textual substitution. It consumes typed values or structured
 source and returns immutable syntax. Invalid input should produce diagnostics
