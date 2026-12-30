@@ -64,6 +64,32 @@ machines and omitted the PDB. Machine load also varied. The timings cannot
 tell us which implementation is faster. A benchmark needs the same work,
 options, input paths and repeated measurements for each compiler.
 
+## Performance gains during stabilization
+
+The largest measured speedup came from a question an editor asks often.
+Does this file have syntax errors? The C# workspace used to build a
+compilation for the whole project to answer it. Once it could answer from
+the syntax tree alone, the first query for a valid file in a 32-file project
+went from **2.72 ms to 39 µs** on .NET 11, about **70 times faster**.
+
+| Operation | Before | After | Change |
+| --- | ---: | ---: | --- |
+| [First syntax query for a valid file](../api/performance.md#workspace-syntax-diagnostics), C# | 1,470,220 B | 14,504 B | 99% fewer bytes allocated |
+| Cached syntax query for a malformed file, C# | 512 B | 64 B | 87.5% fewer bytes allocated |
+| [Apply a LINQ code fix](../api/performance.md#linq-code-fix-allocations) in a 16,447-character file, C# | 773,372 B | 739,806 B | 4.3% fewer bytes allocated |
+| [Register 11 built-in analyzers](../api/performance.md#built-in-analyzer-registration) with one existing analyzer | 11 constructions in C# | 1 in each implementation | The existing analyzer was constructed once per registration pass |
+| [Check cached friend assembly access](../api/performance.md#cached-friend-assembly-access) 100,000 times, Raven | 8,000,000 B | 0 B | Matched C# for both granted and denied access |
+
+The [raw workspace measurements](../api/workspace-syntax-measurements.csv)
+show why we tested repeated queries too. The first version of the faster
+path more than doubled allocations for a cached malformed file, from 512 B
+to 1,128 B. Reusing options and pragma information and skipping a sort for
+a single diagnostic brought that down to 64 B.
+
+These comparisons cover individual changes during the port. We still need
+to compile the same projects with the pre-bootstrap and stabilized compilers
+under identical conditions to measure the effect on full builds.
+
 ## What we learned
 
 **A direct port makes useful regression tests.** A closure in
