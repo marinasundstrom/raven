@@ -22,6 +22,12 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share type, union, pattern, object and extension semantics (2026-12-30)
+
+MSBuild resolves all 65 files from the five directories exactly once per project, replacing twelve individual links. The original C# suite and C# parity host passed the same 1,303 cases on .NET 11.
+
+The standalone Raven library at `6e8be086a` initially reported 14 missing-documentation failures in MetadataStaticExtensionMemberSemanticTests. The isolated host had copied Raven.Core.dll without the checked-in Raven.Core.docs fixture already linked by both projects. Copied that fixture, checked the binary and documentation against the C# host and reran all 32 cases in the class. They passed. The other 1,271 cases plus that class matched C# by name and multiplicity. No RavenDoc generation or native runtime execution was needed.
+
 ## Exercise emitted match expressions and public union extraction (2026-12-30)
 
 Linked MatchExpressionCodeGenTests. Replaced the IL decoder and method-call counts with execution of both arms for a closed generic Result. Exactly one public TryGetValue overload must accept each value and expose the expected Value or Message payload. The suite uses the shared metadata references and collectible loader instead of enumerating host assemblies and loading PE copies into the default context.
