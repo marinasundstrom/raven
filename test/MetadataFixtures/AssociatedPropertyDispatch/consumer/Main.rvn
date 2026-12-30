@@ -1,0 +1,11 @@
+import System.*
+import CatalogueTest.*
+
+func StaticInfo<T>() -> Description<T::Unit> where T: Measured => T.Info
+
+func CurrentInfo<T>(value: T) -> Description<T::Unit> where T: CatalogueTest.Measured => value.Current
+
+func Main() -> int {
+    let value = Reading()
+    return if StaticInfo<Reading>().Code + CurrentInfo(value).Code == 42 { 0 } else { 1 }
+}

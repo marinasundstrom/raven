@@ -26034,3 +26034,8 @@ members. A third member had no attributes. The interpreter returned both
 labels directly. The JIT required explicit enum field and custom attribute
 retention through `--reflection-roots`. Without those roots the metadata
 was trimmed. DAM2004 still warns about dynamic dispatch with roots enabled.
+
+
+### Generic property getters with associated types
+
+On neoCLR a generic consumer can read a static interface getter through its constrained type parameter (`T.Info`) or an instance getter through its operand (`value.Info`). Both use constrained dispatch against the selected interface implementation. A call such as `Discover<Length>()` supplies the source-level receiver type. The compiler obtains the associated unit type from its unique matching interface conformance. The [cross-assembly regression](../../test/MetadataFixtures/AssociatedPropertyDispatch/check.sh) compiles the provider and consumer independently and executes both getter forms.

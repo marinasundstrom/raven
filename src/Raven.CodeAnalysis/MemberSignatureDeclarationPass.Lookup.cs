@@ -92,6 +92,22 @@ internal static partial class MemberSignatureDeclarationPass
         return ResolveExactImportedSkeletonType(compilation, metadataName, arity);
     }
 
+    internal static NamedTypeSymbol? LookupConstraintType(Compilation compilation, NameSyntax syntax,
+        NamespaceSymbol? scope, int arity)
+    {
+        if (syntax is not IdentifierNameSyntax id)
+        {
+            var name = NamedTypeLookup.WithArity(TypeNameSyntaxFacts.ImportMetadataName(syntax), arity);
+            return ResolveExactImportedSkeletonType(compilation, name, arity);
+        }
+
+        var simple = id.Identifier.ValueText;
+        if (scope is { IsGlobalNamespace: false } && InNamespace(compilation, scope, simple, arity) is NamedTypeSymbol local)
+            return local;
+        return Imported(compilation, syntax, simple, arity) as NamedTypeSymbol ??
+            InNamespace(compilation, compilation.SourceGlobalNamespace, simple, arity) as NamedTypeSymbol;
+    }
+
     private static TypeSymbol? Imported(Compilation compilation, SyntaxNode context, string name, int arity)
     {
         foreach (var import in compilation.GlobalImportDirectives)

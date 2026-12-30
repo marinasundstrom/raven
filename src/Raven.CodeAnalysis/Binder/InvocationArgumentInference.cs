@@ -35,7 +35,7 @@ internal static class InvocationArgumentInference
                 if (explicitTypeArguments.Length > arity)
                     continue;
 
-                var offset = arity - explicitTypeArguments.Length;
+                var offset = AssociatedTypeBinding.ExplicitArgumentOffset(candidateMethod, explicitTypeArguments.Length);
                 for (int i = 0; i < explicitTypeArguments.Length; i++)
                 {
                     var explicitType = explicitTypeArguments[i];

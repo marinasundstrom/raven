@@ -144,7 +144,7 @@ internal static class MethodTypeInference
 
         // Right-align explicit args to the last type parameters.
         var fixedArgs = new TypeSymbol?[arity];
-        var offset = arity - explicitTypeArguments.Length;
+        var offset = AssociatedTypeBinding.ExplicitArgumentOffset(method, explicitTypeArguments.Length);
         for (int i = 0; i < explicitTypeArguments.Length; i++)
         {
             fixedArgs[offset + i] = OverloadInferenceTypes.NormalizeType(explicitTypeArguments[i]);
@@ -228,6 +228,9 @@ internal static class MethodTypeInference
             if (!TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, argumentType, substitutions, method, allowIdentityInference: true))
                 return null;
         }
+
+        if (offset != arity - explicitTypeArguments.Length)
+            InferFromConstraintViews(method, substitutions, compilation, fixedArgs);
 
         // Produce final type arguments array: fixed args win; otherwise take inferred.
         var finalArgs = new TypeSymbol[arity];
@@ -334,6 +337,31 @@ internal static class MethodTypeInference
                 return null;
         }
 
+        InferFromConstraintViews(method, substitutions, compilation);
+
+        var inferredArguments = new TypeSymbol[method.TypeParameters.Length];
+        for (int i = 0; i < method.TypeParameters.Length; i++)
+        {
+            compilation.ThrowIfCancellationRequested();
+
+            var typeParameter = method.TypeParameters[i];
+            if (!OverloadInferenceTypes.TryGetInferredTypeArgument(typeParameter, substitutions, out var inferred))
+                return null;
+
+            inferredArguments[i] = OverloadInferenceTypes.NormalizeType(inferred);
+        }
+
+        var immutableArguments = ImmutableArray.CreateRange(inferredArguments);
+
+        if (!compilation.SatisfiesMethodConstraints(method, immutableArguments, out constraintFailure))
+            return retainConstraintFailureCandidate ? method.Construct(inferredArguments) : null;
+
+        return method.Construct(inferredArguments);
+    }
+
+    private static void InferFromConstraintViews(MethodSymbol method, TypeInferenceBounds substitutions,
+        MethodTypeInferenceServices compilation, TypeSymbol?[]? fixedArgs = null)
+    {
         // A unique invariant interface view provides exact evidence for a missing
         // parameter. Ambiguous views and parameters already fixed by arguments
         // remain subject to ordinary constraint checking.
@@ -341,11 +369,13 @@ internal static class MethodTypeInference
         do
         {
             previousCount = substitutions.Count;
-            if (previousCount >= method.TypeParameters.Length)
+            if (previousCount >= method.TypeParameters.Length && fixedArgs is null)
                 break;
-            foreach (var parameter in method.TypeParameters)
+            for (var index = 0; index < method.TypeParameters.Length; index++)
             {
-                if (!substitutions.TryGetValue(parameter, out var actual))
+                var parameter = method.TypeParameters[index];
+                var actual = fixedArgs?[index];
+                if (actual is null && !substitutions.TryGetValue(parameter, out actual))
                     continue;
                 foreach (var bound in parameter.ConstraintTypes.OfType<NamedTypeSymbol>())
                 {
@@ -373,24 +403,6 @@ internal static class MethodTypeInference
                 }
             }
         } while (substitutions.Count > previousCount);
-
-        var inferredArguments = new TypeSymbol[method.TypeParameters.Length];
-        for (int i = 0; i < method.TypeParameters.Length; i++)
-        {
-            compilation.ThrowIfCancellationRequested();
-
-            var typeParameter = method.TypeParameters[i];
-            if (!OverloadInferenceTypes.TryGetInferredTypeArgument(typeParameter, substitutions, out var inferred))
-                return null;
-
-            inferredArguments[i] = OverloadInferenceTypes.NormalizeType(inferred);
-        }
-
-        var immutableArguments = ImmutableArray.CreateRange(inferredArguments);
-
-        if (!compilation.SatisfiesMethodConstraints(method, immutableArguments, out constraintFailure))
-            return retainConstraintFailureCandidate ? method.Construct(inferredArguments) : null;
-
-        return method.Construct(inferredArguments);
     }
+
 }

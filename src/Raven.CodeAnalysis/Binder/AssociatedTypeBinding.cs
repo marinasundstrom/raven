@@ -37,6 +37,43 @@ internal static class AssociatedTypeBinding
             : null;
     }
 
+    // Method witnesses follow the source-declared parameters in native signatures.
+    // Explicit partial lists align with source parameters; a full ABI list remains valid.
+    internal static int ExplicitArgumentOffset(MethodSymbol method, int supplied)
+    {
+        var parameters = method.TypeParameters;
+        var count = parameters.Length;
+        while (count > supplied && IsMethodWitness(parameters[count - 1], count - 1, parameters))
+            count--;
+        return count - supplied;
+    }
+
+    private static bool IsMethodWitness(TypeParameterSymbol candidate, int ordinal, ImmutableArray<TypeParameterSymbol> parameters)
+    {
+        if (!candidate.Name.StartsWith("__", StringComparison.Ordinal))
+            return false;
+        foreach (var receiver in parameters)
+        {
+            foreach (var bound in receiver.ConstraintTypes.OfType<NamedTypeSymbol>())
+            {
+                var names = DeclarationNames((NamedTypeSymbol)bound.OriginalDefinition);
+                for (var slot = 0; slot < names.Length && slot < bound.TypeArguments.Length; slot++)
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(candidate, bound.TypeArguments[slot]))
+                        continue;
+                    var prefix = MethodWitnessName(receiver.Name, ordinal, names[slot]);
+                    if (candidate.Name.StartsWith(prefix, StringComparison.Ordinal) &&
+                        candidate.Name.AsSpan(prefix.Length).IndexOfAnyExcept('_') < 0)
+                        return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    internal static string MethodWitnessName(string receiver, int ordinal, string member) =>
+        $"__{receiver}_{ordinal}_{member}";
+
     internal static int Slot(NamedTypeSymbol view, string name) =>
         DeclarationNames((NamedTypeSymbol)view.OriginalDefinition).IndexOf(name);
 

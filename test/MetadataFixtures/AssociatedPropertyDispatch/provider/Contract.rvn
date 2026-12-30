@@ -1,0 +1,27 @@
+module CatalogueTest
+
+import System.*
+
+public class Description<T> {
+    val Code: T
+
+    init(code: T) {
+        Code = code
+    }
+}
+
+public interface Measured {
+    type Unit
+
+    static val Info: Description<Self::Unit> { get }
+
+    val Current: Description<Self::Unit> { get }
+}
+
+public struct Reading : Measured {
+    type Unit = int
+
+    static val Info: Description<int> => Description<int>(41)
+
+    val Current: Description<int> => Description<int>(1)
+}

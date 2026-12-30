@@ -223,6 +223,16 @@ internal readonly struct LinearReceivers(MethodSymbol source, LinearBodyFrame fr
         {
             return emitter.RejectReceiver("lowered expression " + expression.GetType().Name, syntax);
         }
+        if (types.Capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
+            getter is { IsAbstract: true, ContainingType.TypeKind: TypeKind.Interface } &&
+            receiver?.Type is TypeParameterSymbol parameter)
+        {
+            if (!getter.IsStatic && !Constrained(ref emitter, receiver, syntax))
+                return false;
+            var contract = getter is NativeSelfMethodSymbol projected ? projected.AdapterMethod : getter;
+            builder.Add(new(LinearInstructionKind.ConstrainedCall, syntax, Method: contract, Type: parameter));
+            return true;
+        }
         if (!Property(ref emitter, receiver, getter, syntax))
         {
             return false;

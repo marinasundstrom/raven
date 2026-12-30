@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-12-30**.
 
 ## Unreleased
 
+### Compiler
+
+- Fixed native dispatch of static and instance interface property getters on constrained type parameters. Explicit generic calls can infer associated unit types from the receiver’s interface conformance, including calls with no value arguments.
+
 ### Breaking changes
 
 - None recorded.

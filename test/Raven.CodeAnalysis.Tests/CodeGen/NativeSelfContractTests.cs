@@ -67,6 +67,29 @@ public class NativeSelfContractTests
         Assert.Null(compilation.GetSemanticModel(tree).GetAssociatedTypeInfo(projection));
     }
 
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void ExplicitReceiverTypeSuppliesAssociatedPropertyResultType()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public interface Measurement {
+                type Unit
+                static val Symbol: Self::Unit { get }
+            }
+
+            public struct Length : Measurement {
+                type Unit = int
+                static val Symbol: int => 42
+            }
+
+            func Read<T>() -> T::Unit where T: Measurement => T.Symbol
+
+            func Main() -> int => Read<Length>()
+            """);
+        var compilation = Compilation.Create("AssociatedGetter", [tree], References(), SelfOptions());
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
     [Theory]
     [Trait("Target", "NeoCLR")]
     [InlineData(false)]

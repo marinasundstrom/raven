@@ -126,15 +126,17 @@ internal static class TypeParameterInitializer
             if (reference.GetSyntax() is not NameSyntax name ||
                 name is not (IdentifierNameSyntax or QualifiedNameSyntax { Right: IdentifierNameSyntax }))
                 continue;
-            var metadataName = string.Concat(name.DescendantTokens().Select(t => t.ValueText));
-            var owners = compilation.ReferencedAssemblySymbols.Prepend(compilation.Assembly).SelectMany(a => new[] { a.GetTypeByMetadataName(metadataName + "`1"), a.GetTypeByMetadataName(metadataName + "`2") })
-                .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface && !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).Take(2).ToArray();
+            if (MemberSignatureDeclarationPass.LookupConstraintType(compilation, name, receiver.ContainingNamespace, 0) is not null)
+                continue;
+            var owners = Enumerable.Range(1, 2)
+                .Select(arity => MemberSignatureDeclarationPass.LookupConstraintType(compilation, name, receiver.ContainingNamespace, arity))
+                .OfType<NamedTypeSymbol>().Where(t => t.TypeKind == TypeKind.Interface && !AssociatedTypeBinding.DeclarationNames(t).IsEmpty).ToArray();
             if (owners is not [var owner])
                 continue;
             var witnesses = new List<TypeSymbol>();
             foreach (var member in AssociatedTypeBinding.DeclarationNames(owner))
             {
-                var witnessName = $"__{receiver.Name}_{parameters.Count}_{member}";
+                var witnessName = AssociatedTypeBinding.MethodWitnessName(receiver.Name, parameters.Count, member);
                 while (parameters.Any(p => p.Name == witnessName))
                     witnessName += "_";
                 var witness = new SourceTypeParameterSymbol(witnessName,
