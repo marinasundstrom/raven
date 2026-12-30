@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Removed an unintended parameterless constructor from the Raven-written
+  `SemanticModel`. Construction requires a compilation and a syntax tree,
+  as in the C# compiler library.
+
 - Restored the C# compiler library's inheritance metadata in the Raven port.
   .NET consumers can derive from `CompletionService` and `SyntaxReference`.
   `SourceText`, `TextLine` and `TextLineCollection` retain their existing

@@ -1,6 +1,7 @@
 extern alias Seed;
 
 using Raven.CodeAnalysis;
+using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
 using Bootstrap = Seed::Raven.CodeAnalysis;
@@ -22,5 +23,18 @@ public sealed class PublicClassParityTests
         Assert.Equal(seed.FullName, port.FullName);
         Assert.Equal(seed.IsSealed, port.IsSealed);
         Assert.Equal(seed.IsAbstract, port.IsAbstract);
+    }
+
+    [Fact]
+    public void DotNet_SemanticModelRequiresCompilationAndSyntaxTree()
+    {
+        AssertConstructor(typeof(Bootstrap.SemanticModel), typeof(Bootstrap.Compilation), typeof(Bootstrap.Syntax.SyntaxTree));
+        AssertConstructor(typeof(SemanticModel), typeof(Compilation), typeof(SyntaxTree));
+
+        static void AssertConstructor(Type model, Type compilation, Type tree)
+        {
+            var constructor = Assert.Single(model.GetConstructors());
+            Assert.Equal(new[] { compilation, tree }, constructor.GetParameters().Select(parameter => parameter.ParameterType));
+        }
     }
 }

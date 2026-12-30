@@ -296,11 +296,13 @@ suppress that diagnostic and enforce their convention with an analyzer.
 
 ## Initialization model
 
-Raven supports type-header parameters plus `init` blocks as its object
-initialization model:
+A primary constructor takes its parameters from the type header. Its
+optional body is a bare block at the start of the member list. It can
+refer to the primary parameters. A type can have at most one such block.
 
-* a type parameter list on the class/struct header (primary-constructor parameters), plus
-* one or more `init { ... }` blocks for initialization logic.
+Writing `init { ... }` declares a parameterless constructor, even when
+the type already has a primary constructor. Use the bare block when
+construction must require the header arguments.
 
 `static init { ... }` provides type initialization, and `finally { ... }`
 provides finalization logic.
@@ -312,13 +314,14 @@ second static constructor.
 
 ```raven
 class Widget(name: string) {
-    static init {
-        // type initialization
+    {
+        Name = name
     }
 
-    init {
-        // primary initialization logic
-        // primary parameters are in scope here
+    val Name: string { get; }
+
+    static init {
+        // type initialization
     }
 
     finally {
@@ -377,7 +380,7 @@ let years = person.GetAge()
 `init(...)` member declarations are constructor-shape declarations.
 
 * When used alongside the primary model above, they are **secondary constructors**.
-* When used without type-header parameters/`init {}` blocks, they are a valid
+* When used without type-header parameters, they are a valid
   alternative syntax for initializing the object.
 
 ```raven

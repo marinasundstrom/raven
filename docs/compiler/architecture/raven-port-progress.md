@@ -22,6 +22,22 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Require both SemanticModel constructor arguments (2026-12-30)
+
+The reverse API comparison found a public parameterless constructor only
+in the Raven library. A bare first-member block initializes the lookup on
+the primary construction path. Writing `init { ... }` also exposes a
+parameterless constructor. Check this distinction when translating C#
+constructor bodies. The language reference now shows the primary form.
+
+On .NET 11, 89 lifecycle and semantic model baseline cases matched across
+the C# run and earlier Raven batches. The new differential test failed
+against the previous Raven library. All six public class parity cases
+passed on the recompiled components. A focused probe with a stand-in
+lookup verified the model passed itself to the lookup and retained both
+arguments. The reference example compiled. The full build must still
+exercise the real lookup and run the complete suite.
+
 ## Preserve public compiler class inheritance on .NET (2026-12-30)
 
 Raven seals ordinary classes by default. Comparing public type flags found
