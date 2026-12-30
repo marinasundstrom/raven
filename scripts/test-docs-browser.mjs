@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { createReadStream, existsSync, statSync, readdirSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { chromium } from '../src/Raven.Playground/node_modules/playwright/index.mjs';
@@ -72,18 +72,23 @@ try {
   await page.locator('#api-browser').waitFor({ state: 'visible' });
   await page.keyboard.press('Escape');
   assert.equal(await browse.getAttribute('aria-expanded'), 'false');
+  const reference = readFileSync(new URL('../docs/lang/spec/index.md', import.meta.url), 'utf8');
+  const topicCount = reference.match(/\bdata-reference-topic\b/g)?.length ?? 0;
+  assert.ok(topicCount > 0, 'The language reference declares topics');
+  const visibleTopics = page.locator('[data-reference-topic]:visible');
+  assert.equal(await visibleTopics.count(), topicCount, 'All reference topics are initially visible');
   const query = page.locator('#reference-query');
   await query.fill('nullable');
-  assert.ok(await page.locator('[data-reference-topic]:visible').count() > 0);
+  assert.ok(await visibleTopics.count() > 0);
   assert.equal(new URL(page.url()).searchParams.get('q'), 'nullable');
   await query.fill('no-such-raven-feature');
-  assert.equal(await page.locator('[data-reference-topic]:visible').count(), 0);
+  assert.equal(await visibleTopics.count(), 0);
   const clear = page.getByRole('button', { name: 'Clear', exact: true });
   await clear.focus();
   await page.keyboard.press('Enter');
   assert.equal(await query.inputValue(), '');
   assert.equal(await query.evaluate(e => e === document.activeElement), true);
-  assert.equal(await page.locator('[data-reference-topic]:visible').count(), 49);
+  assert.equal(await visibleTopics.count(), topicCount, 'Clearing the filter restores all reference topics');
   await page.goto(`${base}/index.html`);
   const searchToggle = page.getByRole('button', { name: 'Search site', exact: true });
   await searchToggle.click();
