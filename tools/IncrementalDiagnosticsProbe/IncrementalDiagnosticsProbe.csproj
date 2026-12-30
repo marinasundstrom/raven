@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants Condition="'$(UseRoslyn)' == 'true'">$(DefineConstants);ROSLYN</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="Samples/**/*.cs" />
+    <Content Include="Samples/*.cs;Samples/*.rvn" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!-- Keep Roslyn and the Raven compiler's own dependencies in separate processes. -->
+  <ItemGroup Condition="'$(UseRoslyn)' == 'true'">
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.9.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseRoslyn)' != 'true'">
+    <Reference Include="$(CompilerPath)" />
+    <PackageReference Include="System.Reflection.MetadataLoadContext" Version="9.0.0" />
+    <PackageReference Include="Mono.Cecil" Version="0.11.6" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" />
+  </ItemGroup>
+  <Target Name="CheckCompiler" BeforeTargets="ResolveReferences" Condition="'$(UseRoslyn)' != 'true'">
+    <Error Condition="!Exists('$(CompilerPath)')" Text="Supply -p:CompilerPath=/absolute/path/to/compiler.dll or -p:UseRoslyn=true." />
+  </Target>
+</Project>

@@ -1,0 +1,7 @@
+public class Pricing {
+    static func Total(units: int) -> int {
+        return units * 2
+    }
+
+    static func Minimum() -> int => 1
+}

@@ -19,6 +19,33 @@ record the compiler identities and scope of validation.
 Before freezing the seed, review the [compiler API, language and legacy behavior proposals](post-port-design-review.md).
 Record a decision for each affected contract.
 
+## Post-bootstrap stabilization
+
+The self-build established that Raven can compile the library. It did not
+exercise long sequences of edits in a running compiler. Keep both
+implementations active while checking the behavior and cost of these edits.
+Use the [incremental diagnostics suite](../../../tools/IncrementalDiagnosticsProbe/README.md)
+with the exact binaries under test.
+
+1. State the expected outcome before measuring. Include valid edits, broken
+   input and repair, an unchanged caller affected by an API edit, and a
+   request that should reuse existing results.
+2. Compare each incremental snapshot with a fresh compilation of its text.
+   Check diagnostics, emission and execution. Compare the two Raven results
+   directly. A shared error can survive both comparisons, so also check the
+   explicit expectation.
+3. Reduce discrepancies to shared C# regression tests and fix the owning
+   compiler layer in both languages when applicable. Retain the failing
+   edit in the workload. Keep syntax recovery and semantic invalidation
+   checks independent.
+4. Only compare timings for a passing workload. Separate edit latency,
+   CPU, allocation volume and retained memory. Record slower and unchanged
+   results too. Use Roslyn to compare equivalent C# constructs. Track
+   Raven-specific features such as macros separately.
+5. Check the user-facing path when the problem involves cancellation,
+   scheduling, or stale editor responses. Compiler measurements alone
+   cannot establish end-to-end language server latency.
+
 ## Long-term goal
 
 One Raven compiler source tree should build and run on .NET and neoCLR.
@@ -27,8 +54,8 @@ compatibility package provides those contracts over .NET libraries, with
 compiler rewrites where the mapping experiments justify them. The compiler host and the target of programs it compiles remain
 independent. .NET stays the default output target.
 
-Stage 1 is complete. The next stage is to evaluate the compatibility layer
-while maintaining both compilers and addressing remaining stability issues.
+Stage 1 is complete. We are stabilizing both compilers before moving to the
+compatibility layer.
 
 1. **Bootstrap on .NET (complete).** We ported `Raven.CodeAnalysis` to Raven,
    ran the shared C# tests on both implementations and verified a repeatable

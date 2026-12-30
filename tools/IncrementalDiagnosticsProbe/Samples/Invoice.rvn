@@ -1,0 +1,3 @@
+public class Invoice {
+    func Amount(quantity: int) -> int => Pricing.Total(quantity)
+}
