@@ -370,6 +370,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/AttachedMacroCodeGenTests.cs" Link="CodeGen/AttachedMacroCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Async/**/*.cs" Link="CodeGen/Async/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Metadata/**/*.cs" Link="CodeGen/Metadata/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/CollectionExpressionTests.cs" Link="CodeGen/CollectionExpressionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Functions/**/*.cs" Link="CodeGen/Functions/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/SealedHierarchyCodeGenTests.cs" Link="CodeGen/SealedHierarchyCodeGenTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Runtime/**/*.cs" Link="CodeGen/Runtime/%(RecursiveDir)%(Filename)%(Extension)" />

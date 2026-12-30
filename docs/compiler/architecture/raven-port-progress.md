@@ -22,6 +22,19 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share collection execution and diagnostic coverage (2026-12-30)
+
+The original suite passed 67 cases. Seven tests that inspected method
+calls now exercise collection results. Dictionaries use reversed insertion
+order for deconstruction and separate matching, mismatched and missing-key
+cases. The remaining opcode helper lives beside its development-only users.
+Performance of copy strategies needs separate measurement.
+
+All 70 updated cases matched by name and count on .NET 11 across the original
+project, the C# parity host and the standalone library from `b7d9263d9`.
+The original project used a separate output directory to keep the ongoing
+broader baseline intact.
+
 ## Share submission execution across the scripting suite (2026-12-30)
 
 All three CodeGen/Scripting files are linked once in each parity project.

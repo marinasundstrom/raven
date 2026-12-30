@@ -99,6 +99,13 @@ selection. Run it in the runtime tier with
 binding checks alongside execution so a different overload producing the
 same JSON cannot silently pass.
 
+Run `CollectionExpressionTests` and `CollectionExpressionDiagnosticTests`
+together for collection changes. The runtime cases check spread order,
+independent storage, immutable collection results, deconstruction and
+dictionary patterns including missing keys. Measure copy strategies and
+allocation costs separately with benchmarks. The remaining opcode reader
+is local to `CodeGen/Development`.
+
 ## Project Boundaries
 
 Keep compiler and editor-adjacent coverage in the project that owns the behavior:
