@@ -109,9 +109,10 @@ is local to `CodeGen/Development`.
 ## Project Boundaries
 
 Keep target and metadata tests that exercise the compiler library in
-`Utilities/Framework`. The two partial test classes in `Utilities/Driver`
+`Utilities/Framework`. The partial test classes in `Utilities/Driver`
 launch the repository's `rvnc.dll` and run only in the original project.
-Their test names stay unchanged. A passing driver process cannot establish
+These cover platform diagnostics, target references and the ASP.NET Core
+project PDB. Their test names stay unchanged. A passing driver process cannot establish
 which compiler library the parity test host exercised.
 
 Keep compiler and editor-adjacent coverage in the project that owns the behavior:
