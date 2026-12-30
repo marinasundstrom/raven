@@ -22,6 +22,19 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 Track API changes and retirement candidates in the [post-port design review](post-port-design-review.md).
 
+## Share named argument regressions across both compiler builds (2026-12-30)
+
+Linked all four extension receiver cases and five record copy cases in
+both parity projects. The .NET 11 C# parity assembly discovered all nine
+and passed them alongside 83 existing cases. The new whole Raven build
+and its self-rebuild still need to run these tests.
+
+Compared evaluated MSBuild inputs with the manifests used for this run.
+Both projects compile the same 1,883 files once each. Raven adds twelve
+differential files. Of the original project's 1,886 compile items, 1,866
+are shared and the other twenty are accounted for in the
+[source audit](bootstrap-procedure.md#audit-the-test-sources-before-comparing-reports).
+
 ## Match C# record-class copy parameter names (2026-12-30)
 
 Both binders now name the synthesized record-class copy parameter
