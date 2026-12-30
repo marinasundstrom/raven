@@ -98,7 +98,8 @@ results. The release notes above describe the final behavior.
   members.
 
 - RavenDoc highlights the current section in “On this page” as you read. Long
-  outlines scroll independently and keep the active link in view.
+  outlines scroll independently and keep the active link in view. API pages
+  show the indicator at the same viewport widths as articles.
 
 - Windows Forms and WPF project loading now preserves `EnableWindowsTargeting`
   during workspace restore and reads desktop targeting packs from NuGet.

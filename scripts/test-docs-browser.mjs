@@ -134,6 +134,19 @@ try {
       assert.equal(layout.before, layout.after, 'Copy control does not push code downward');
     }
   }
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto(`${base}/libraries/raven-codeanalysis/Raven/CodeAnalysis/Compilation/index.html`);
+  const outlineLinks = page.locator('#page-outline-links a');
+  assert.ok(await outlineLinks.count() > 1, 'API page has multiple sections');
+  const currentOutlineLink = page.locator('#page-outline-links [aria-current="location"]');
+  await currentOutlineLink.waitFor({ state: 'visible' });
+  assert.equal(await currentOutlineLink.getAttribute('href'), await outlineLinks.first().getAttribute('href'));
+  assert.notEqual(await currentOutlineLink.evaluate(link => getComputedStyle(link).boxShadow), 'none',
+    'The active API section has a visible marker');
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }));
+  await page.locator('#page-outline-links a:last-child[aria-current="location"]').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
   // Raven's .NET library uses the same extension presentation as other targets.
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
