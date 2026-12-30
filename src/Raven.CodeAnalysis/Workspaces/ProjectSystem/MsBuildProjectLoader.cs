@@ -168,8 +168,22 @@ internal sealed class MsBuildProjectLoader(
         var desktopPacks = resolvePackages && framework.Contains("-windows", StringComparison.OrdinalIgnoreCase) &&
             evaluation.FrameworkReferences.Any(static item => item.Name is "Microsoft.WindowsDesktop.App"
                 or "Microsoft.WindowsDesktop.App.WindowsForms" or "Microsoft.WindowsDesktop.App.WPF");
-        if (!explicitCore && !desktopPacks && (useHostReferences ?? evaluation.UseHostFrameworkReferences))
-            references.AddRange(frameworkReferences(framework));
+        if (!explicitCore && !desktopPacks)
+        {
+            if (useHostReferences ?? evaluation.UseHostFrameworkReferences)
+            {
+                references.AddRange(frameworkReferences(framework));
+            }
+            else if (useHostReferences is null && evaluation.HasNetCoreReference &&
+                evaluation.CompilationOptions.TargetPlatform == TargetPlatform.DotNet)
+            {
+                // MSBuild passes the SDK pack via ReferencePath. Design-time evaluation
+                // sees the FrameworkReference but does not execute ResolveReferences.
+                var baseTfm = framework.Split('-')[0];
+                foreach (var file in ReferenceAssemblyPaths.GetReferenceAssemblyPaths(targetFramework: baseTfm))
+                    references.Add(MetadataReference.CreateFromFile(file));
+            }
+        }
 
         foreach (var reference in evaluation.MetadataReferencePaths)
             references.Add(MetadataReference.CreateFromFile(reference));

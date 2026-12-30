@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed false editor diagnostics for `string`, `object` and event handlers in
+  SDK projects that disable host framework references but still reference
+  `Microsoft.NETCore.App`.
+
 - Both compilers skip enumerating loaded .NET assemblies when runtime
   registration already has a cached assembly or a known path.
 

@@ -180,8 +180,18 @@ internal class MsBuildProjectLoader(
         let desktopPacks = resolvePackages && framework.Contains("-windows", StringComparison.OrdinalIgnoreCase) &&
             evaluation.FrameworkReferences.Any(static func(item) => item.Name == "Microsoft.WindowsDesktop.App" ||
                 item.Name == "Microsoft.WindowsDesktop.App.WindowsForms" || item.Name == "Microsoft.WindowsDesktop.App.WPF")
-        if !explicitCore && !desktopPacks && (useHostReferences ?? evaluation.UseHostFrameworkReferences) {
-            references.AddRange(frameworkReferences(framework))
+        if !explicitCore && !desktopPacks {
+            if useHostReferences ?? evaluation.UseHostFrameworkReferences {
+                references.AddRange(frameworkReferences(framework))
+            } else if useHostReferences is null && evaluation.HasNetCoreReference &&
+                evaluation.CompilationOptions.TargetPlatform == TargetPlatform.DotNet {
+                // MSBuild passes the SDK pack via ReferencePath. Design-time evaluation
+                // sees the FrameworkReference but does not execute ResolveReferences.
+                let baseTfm = framework.Split('-')[0]
+                for file in ReferenceAssemblyPaths.GetReferenceAssemblyPaths(targetFramework: baseTfm) {
+                    references.Add(MetadataReference.CreateFromFile(file))
+                }
+            }
         }
 
         for reference in evaluation.MetadataReferencePaths {

@@ -5,11 +5,67 @@ using System.Reflection;
 
 using Raven.CodeAnalysis.Testing;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Tests.Workspaces;
 
 public sealed partial class MsBuildProjectSystemServiceTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("net10.0")]
+    [InlineData("net11.0")]
+    public void OpenProject_DesignTimeFrameworkReferenceResolvesPrimitivesAndEventsAfterEdit(string framework)
+    {
+        const string source = """
+            import System.*
+            import System.ComponentModel.*
+
+            class View {
+                var Content: string = ""
+                private val editor: Component = Component()
+
+                init() {
+                    editor.Disposed += (sender, args) => StoreText()
+                }
+
+                private func StoreText() { }
+            }
+            """;
+        var root = CreateTempDirectory();
+        try
+        {
+            var path = Path.Combine(root, "View.rvnproj");
+            File.WriteAllText(path, $$"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>{{framework}}</TargetFramework>
+                    <RavenUseHostFrameworkReferences>false</RavenUseHostFrameworkReferences>
+                  </PropertyGroup>
+                  <ItemGroup><Compile Include="View.rvn" /></ItemGroup>
+                </Project>
+                """);
+            var file = Path.Combine(root, "View.rvn");
+            File.WriteAllText(file, source);
+            var workspace = RavenWorkspace.Create(targetFramework: TestTargetFramework.Default);
+            var id = workspace.OpenProject(path);
+            var project = workspace.CurrentSolution.GetProject(id)!;
+            var document = project.Documents.Single(d => d.FilePath == file);
+            var runtime = Assert.Single(project.MetadataReferences.OfType<PortableExecutableReference>(),
+                r => Path.GetFileName(r.FilePath) == "System.Runtime.dll");
+            Assert.Equal(framework, new DirectoryInfo(Path.GetDirectoryName(runtime.FilePath)!).Name);
+
+            CheckDiagnostics();
+            Assert.True(workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(
+                document.Id, SourceText.From(source.Replace("StoreText() { }", "StoreText() { Content = \"edited\" }")))));
+            CheckDiagnostics();
+
+            void CheckDiagnostics() => Assert.DoesNotContain(workspace.GetDocumentDiagnostics(id, document.Id),
+                d => d.Severity == DiagnosticSeverity.Error);
+        }
+        finally { DeleteDirectoryIfExists(root); }
+    }
+
     [Theory]
     [InlineData("NeoCLR")]
     [InlineData("neoclr")]

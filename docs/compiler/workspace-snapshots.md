@@ -315,6 +315,23 @@ inherited MSBuild paths so the SDK can locate its own tools. The loader
 reads both output streams concurrently and attempts to remove the temporary
 directory on success or failure.
 
+### Resolving the SDK core reference at design time
+
+An SDK project can set `RavenUseHostFrameworkReferences=false` and still
+declare `Microsoft.NETCore.App` through the SDK. At build time MSBuild
+passes the selected pack through `ReferencePath`. The workspace evaluates
+the project without executing `ResolveReferences`, so it records the core
+framework item separately from package restore inputs. It looks up the
+installed `Microsoft.NETCore.App.Ref` pack for the project's base TFM.
+For example, a .NET 11 language server editing a `net10.0` project uses the
+`ref/net10.0` assemblies to resolve `string`, `object` and `EventHandler`.
+
+This lookup requires an evaluated core framework item and a matching
+installed pack. It leaves explicit metadata cores, command-line overrides,
+Windows Desktop pack selection and native neoCLR projects on their own
+resolution paths. A missing pack cannot be replaced by the server's own
+runtime assembly.
+
 ### NuGet framework references on the .NET host
 
 The project loader reads reference pack requests from the selected framework

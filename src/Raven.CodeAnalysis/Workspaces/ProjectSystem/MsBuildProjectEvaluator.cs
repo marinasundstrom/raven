@@ -105,7 +105,10 @@ internal static class MsBuildProjectEvaluator
                 !string.IsNullOrWhiteSpace(item.Version))
             .ToImmutableArray();
 
-        var frameworkReferences = project.GetItems("FrameworkReference")
+        var frameworks = project.GetItems("FrameworkReference");
+        var hasNetCoreReference = frameworks.Any(static item =>
+            string.Equals(item.EvaluatedInclude, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase));
+        var frameworkReferences = frameworks
             .Where(static item => !string.Equals(
                 item.EvaluatedInclude,
                 "Microsoft.NETCore.App",
@@ -317,6 +320,7 @@ internal static class MsBuildProjectEvaluator
             documentationOptions,
             isCompilerPlugin,
             parseOptions,
+            hasNetCoreReference,
             useHostFrameworkReferences,
             GetBooleanProperty(project, "EnableWindowsTargeting") ?? false,
             evaluationInputPaths,
@@ -719,6 +723,7 @@ internal readonly record struct MsBuildProjectEvaluationResult(
     ProjectDocumentationOptions DocumentationOptions,
     bool IsCompilerPlugin,
     ParseOptions ParseOptions,
+    bool HasNetCoreReference,
     bool UseHostFrameworkReferences,
     bool EnableWindowsTargeting,
     ImmutableArray<string> EvaluationInputPaths,

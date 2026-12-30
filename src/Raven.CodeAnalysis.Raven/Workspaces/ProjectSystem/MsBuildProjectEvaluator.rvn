@@ -87,7 +87,10 @@ internal static class MsBuildProjectEvaluator {
             .Select(static func(item) => PackageReferenceInfo(item.EvaluatedInclude, item.GetMetadataValue("Version")))
             .Where(static func(item) => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Version))
             .ToImmutableArray()
-        let frameworkReferences = project.GetItems("FrameworkReference")
+        let frameworks = project.GetItems("FrameworkReference")
+        let hasNetCoreReference = frameworks.Any(static func(item) =>
+            string.Equals(item.EvaluatedInclude, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase))
+        let frameworkReferences = frameworks
             .Where(static func(item) => !string.Equals(item.EvaluatedInclude, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase))
             .Select(static func(item) => FrameworkReferenceInfo(item.EvaluatedInclude))
             .Where(static func(item) => !string.IsNullOrWhiteSpace(item.Name))
@@ -233,7 +236,7 @@ internal static class MsBuildProjectEvaluator {
             analyzerReferencePaths, generatorReferencePaths, packageReferences, frameworkReferences,
             ProjectPreludeOptions(implicitImports && !sdkProvidesImplicitImports, preludeImports),
             generatedSourceDirectory, documentationOptions, isCompilerPlugin, parseOptions,
-            useHostFrameworkReferences, GetBooleanProperty(project, "EnableWindowsTargeting") ?? false, inputs, generatedOutput, properties.ToImmutable())
+            hasNetCoreReference, useHostFrameworkReferences, GetBooleanProperty(project, "EnableWindowsTargeting") ?? false, inputs, generatedOutput, properties.ToImmutable())
     }
 
     private static func ApplyRuntimeContracts(project: MSBuildProject, options: CompilationOptions,
@@ -601,6 +604,7 @@ internal readonly record struct MsBuildProjectEvaluationResult(
     DocumentationOptions: ProjectDocumentationOptions,
     IsCompilerPlugin: bool,
     ParseOptions: ParseOptions,
+    HasNetCoreReference: bool,
     UseHostFrameworkReferences: bool,
     EnableWindowsTargeting: bool,
     EvaluationInputPaths: ImmutableArray<string>,
