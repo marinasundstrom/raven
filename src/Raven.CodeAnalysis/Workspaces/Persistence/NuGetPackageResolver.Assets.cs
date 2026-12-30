@@ -135,7 +135,7 @@ internal static partial class NuGetPackageResolver
             }
         }
 
-        var resolvedFrameworkPackPaths = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots());
+        var resolvedFrameworkPackPaths = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots(), globalPackagesFolder);
 
         return CreatePackageResolution(
             resolvedPackagePaths.Concat(resolvedFrameworkPackPaths),

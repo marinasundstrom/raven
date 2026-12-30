@@ -279,19 +279,33 @@ hidden redundant import diagnostic and editors can offer a remove-import fix.
 
 ## NuGet package references
 
-When a `.rvnproj` includes `<PackageReference>`:
+Raven uses current project assets first. For a package-only project it
+can resolve direct references from the global NuGet cache when no
+transitive restore is needed. It uses `$NUGET_PACKAGES` when set and
+otherwise `~/.nuget/packages`. When references require a restore and the
+host allows one, Raven restores a temporary SDK project and reads its
+compile assets. Framework references also use installed .NET SDK packs.
 
-1. Raven first resolves package assemblies from the global NuGet cache:
-   - `$NUGET_PACKAGES` when set
-   - otherwise `~/.nuget/packages`
-2. If required assets are missing, Raven runs `dotnet restore` for a temporary SDK project.
-3. Raven reads resolved compile assets and adds those assemblies as metadata references.
+### Windows desktop projects on a non-Windows host
 
-When a `.rvnproj` includes `<FrameworkReference>`:
+A Windows Forms or WPF project can be edited on macOS or Linux. Set
+`EnableWindowsTargeting` to `true` in the project or an imported props file
+to allow the .NET SDK to restore Windows targeting packs. This does not
+install a Windows desktop runtime or make a desktop app runnable locally.
 
-1. Raven restores a temporary SDK project that contains those framework references.
-2. Raven resolves the corresponding framework reference packs from installed .NET SDK `packs/`.
-3. Pack reference assemblies are added as metadata references for compilation.
+The workspace reads current `obj/project.assets.json` when available. When
+a temporary restore is necessary it carries the evaluated opt-in and
+imports the evaluated package and framework items. Both compiler libraries
+resolve the base and desktop reference packs from the requested NuGet
+versions or installed SDK packs. For example, `net10.0-windows` uses
+`ref/net10.0` in those packs. Their `FrameworkList.xml` manifests select
+managed references for the requested profiles, including shared assemblies.
+A Windows Forms project does not implicitly import WPF-only types.
+
+If hover cannot resolve package types, check the project-load warning in
+the Raven output channel. An SDK error such as `NETSDK1100` means restore
+failed before semantic lookup. Check the target framework and evaluated
+properties before changing imports in source.
 
 ### Alternative managed runtimes
 

@@ -4,13 +4,14 @@ using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Xml.Linq;
 
 namespace Raven.CodeAnalysis;
 
 internal static class NuGetFrameworkPackResolver
 {
     internal static ImmutableArray<string> Resolve(
-        JsonElement root, string targetFramework, IEnumerable<string> dotnetRoots)
+        JsonElement root, string targetFramework, IEnumerable<string> dotnetRoots, string? globalPackagesFolder = null)
     {
         if (!root.TryGetProperty("project", out var projectElement) || projectElement.ValueKind != JsonValueKind.Object)
             return ImmutableArray<string>.Empty;
@@ -23,6 +24,15 @@ internal static class NuGetFrameworkPackResolver
 
         var requestedPackIds = new List<(string PackId, string SharedFrameworkName, string? Version)>();
         var resolved = ImmutableArray.CreateBuilder<string>();
+
+        const string desktop = "Microsoft.WindowsDesktop.App";
+        const string core = "Microsoft.NETCore.App";
+        var hasReferences = frameworkNode.TryGetProperty("frameworkReferences", out var references) &&
+            references.ValueKind == JsonValueKind.Object;
+        var windows = hasReferences && TargetFrameworkMoniker.TryParse(targetFramework, out var moniker) &&
+            string.Equals(moniker?.TargetPlatform, "windows", StringComparison.OrdinalIgnoreCase) &&
+            (references.TryGetProperty(desktop, out _) || references.TryGetProperty(desktop + ".WindowsForms", out _) ||
+                references.TryGetProperty(desktop + ".WPF", out _));
 
         if (frameworkNode.TryGetProperty("downloadDependencies", out var downloadDependencies) &&
             downloadDependencies.ValueKind == JsonValueKind.Array)
@@ -40,7 +50,11 @@ internal static class NuGetFrameworkPackResolver
                 if (string.IsNullOrWhiteSpace(version))
                     continue;
                 var sharedFrameworkName = name[..^4];
-                if (string.Equals(sharedFrameworkName, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase))
+                if (!windows && string.Equals(sharedFrameworkName, core, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                // SDK downloads can include packs the project never referenced.
+                if (windows && sharedFrameworkName != desktop && !references.TryGetProperty(sharedFrameworkName, out _))
                     continue;
 
                 requestedPackIds.Add((name, sharedFrameworkName, version));
@@ -49,14 +63,16 @@ internal static class NuGetFrameworkPackResolver
 
         // Newer SDKs may omit downloadDependencies for framework references.
         // Fall back to explicit frameworkReferences in the assets file.
-        if (frameworkNode.TryGetProperty("frameworkReferences", out var frameworkReferences) &&
-            frameworkReferences.ValueKind == JsonValueKind.Object)
+        if (hasReferences)
         {
-            foreach (var frameworkRef in frameworkReferences.EnumerateObject())
+            foreach (var frameworkRef in references.EnumerateObject())
             {
                 var sharedFrameworkName = frameworkRef.Name;
-                if (string.Equals(sharedFrameworkName, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase))
+                if (!windows && string.Equals(sharedFrameworkName, core, StringComparison.OrdinalIgnoreCase))
                     continue;
+
+                if (windows && sharedFrameworkName is "Microsoft.WindowsDesktop.App.WindowsForms" or "Microsoft.WindowsDesktop.App.WPF")
+                    sharedFrameworkName = desktop;
 
                 var packId = $"{sharedFrameworkName}.Ref";
                 if (requestedPackIds.Any(x => string.Equals(x.PackId, packId, StringComparison.OrdinalIgnoreCase)))
@@ -76,6 +92,16 @@ internal static class NuGetFrameworkPackResolver
 
         foreach (var (packId, sharedFrameworkName, version) in requestedPackIds)
         {
+            if (windows && sharedFrameworkName is core or desktop)
+            {
+                var baseTfm = targetFramework.Split('-')[0];
+                var directory = FindTargetingPack(roots, globalPackagesFolder, packId, version, baseTfm, requestedFrameworkVersion);
+                if (directory is not null)
+                    resolved.AddRange(ReadTargetingPack(directory, baseTfm, references));
+
+                continue;
+            }
+
             var versionToUse = string.IsNullOrWhiteSpace(version) ? requestedFrameworkVersion : version;
             foreach (var dotnetRoot in roots)
             {
@@ -120,6 +146,60 @@ internal static class NuGetFrameworkPackResolver
         return resolved
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToImmutableArray();
+    }
+
+    private static string? FindTargetingPack(string[] roots, string? packages, string pack, string? version,
+        string baseTfm, string frameworkVersion)
+    {
+        if (version is not null && (Path.GetFileName(version) != version || version is "." or ".."))
+            return null;
+
+        if (version is not null && packages is not null)
+        {
+            var downloaded = Path.Combine(packages, pack.ToLowerInvariant(), version.ToLowerInvariant());
+            if (Directory.Exists(Path.Combine(downloaded, "ref", baseTfm)))
+                return downloaded;
+        }
+
+        foreach (var root in roots)
+        {
+            var packRoot = Path.Combine(root, "packs", pack);
+            if (!Directory.Exists(packRoot))
+                continue;
+
+            var candidate = Path.Combine(packRoot, version ?? SelectInstalledPackVersion(packRoot, frameworkVersion));
+            if (Directory.Exists(Path.Combine(candidate, "ref", baseTfm)))
+                return candidate;
+        }
+
+        return null;
+    }
+
+    // Windows Forms and WPF share one pack. Only expose the selected profiles.
+    private static ImmutableArray<string> ReadTargetingPack(string directory, string baseTfm, JsonElement references)
+    {
+        var manifest = Path.Combine(directory, "data", "FrameworkList.xml");
+        if (!File.Exists(manifest))
+            return ImmutableArray<string>.Empty;
+
+        var result = ImmutableArray.CreateBuilder<string>();
+        var refDir = Path.Combine(directory, "ref", baseTfm);
+        var all = references.TryGetProperty("Microsoft.WindowsDesktop.App", out _);
+        foreach (var file in XDocument.Load(manifest).Descendants("File"))
+        {
+            if (file.Attribute("Type")?.Value != "Managed" || file.Attribute("Path")?.Value is not { } relative)
+                continue;
+
+            if (!all && file.Attribute("Profile")?.Value is { } profiles &&
+                !profiles.Split(';').Any(profile => references.TryGetProperty("Microsoft.WindowsDesktop.App." + profile, out _)))
+                continue;
+
+            var path = Path.Combine(refDir, Path.GetFileName(relative));
+            if (File.Exists(path))
+                result.Add(path);
+        }
+
+        return result.ToImmutable();
     }
 
     private static ImmutableArray<string> ResolveSharedFrameworkRuntimeAssemblies(

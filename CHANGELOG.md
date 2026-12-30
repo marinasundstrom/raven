@@ -7,6 +7,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - RavenDoc highlights the current section in “On this page” as you read. Long
   outlines scroll independently and keep the active link in view.
 
+- Windows Forms and WPF project loading now preserves `EnableWindowsTargeting`
+  during workspace restore and reads desktop targeting packs from NuGet.
+  This restores metadata lookup and hover on non-Windows development hosts.
+
 - Fixed first-build errors after compiler generators rename or delete
   source files in an existing checkout.
 

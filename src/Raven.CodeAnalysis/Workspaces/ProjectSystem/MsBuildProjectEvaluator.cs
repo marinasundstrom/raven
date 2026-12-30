@@ -318,6 +318,7 @@ internal static class MsBuildProjectEvaluator
             isCompilerPlugin,
             parseOptions,
             useHostFrameworkReferences,
+            GetBooleanProperty(project, "EnableWindowsTargeting") ?? false,
             evaluationInputPaths,
             GetBooleanProperty(project, "EmitCompilerGeneratedFiles") == true
                 ? Path.GetFullPath(NormalizePathSeparators(GetOptionalProperty(project, "CompilerGeneratedFilesOutputPath")
@@ -719,6 +720,7 @@ internal readonly record struct MsBuildProjectEvaluationResult(
     bool IsCompilerPlugin,
     ParseOptions ParseOptions,
     bool UseHostFrameworkReferences,
+    bool EnableWindowsTargeting,
     ImmutableArray<string> EvaluationInputPaths,
     string? CompilerGeneratedFilesOutputPath,
     ImmutableDictionary<string, string> TargetProperties);

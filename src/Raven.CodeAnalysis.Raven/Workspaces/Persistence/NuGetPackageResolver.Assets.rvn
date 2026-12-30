@@ -137,7 +137,7 @@ internal static partial class NuGetPackageResolver {
             }
         }
 
-        let frameworkPacks = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots())
+        let frameworkPacks = NuGetFrameworkPackResolver.Resolve(root, targetFramework, ReferenceAssemblyPaths.GetDotNetRoots(), globalPackagesFolder)
         return CreatePackageResolution(
             resolvedPackagePaths.Concat(frameworkPacks),
             resolvedMacroPaths,

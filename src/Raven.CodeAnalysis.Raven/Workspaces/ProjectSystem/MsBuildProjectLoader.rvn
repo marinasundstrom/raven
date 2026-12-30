@@ -175,7 +175,12 @@ internal class MsBuildProjectLoader(
             conventions.GetTargetFrameworkAttributeFileName(evaluation.Name), evaluation.TargetFramework)
         let framework = evaluation.TargetFramework ?? defaultFramework
         let explicitCore = evaluation.CompilationOptions.MetadataImportOptions is not null
-        if !explicitCore && (useHostReferences ?? evaluation.UseHostFrameworkReferences) {
+        // The desktop assets select both the base and profile packs. There is
+        // no Microsoft.NETCore.App.Ref directory named netX.Y-windows.
+        let desktopPacks = resolvePackages && framework.Contains("-windows", StringComparison.OrdinalIgnoreCase) &&
+            evaluation.FrameworkReferences.Any(static func(item) => item.Name == "Microsoft.WindowsDesktop.App" ||
+                item.Name == "Microsoft.WindowsDesktop.App.WindowsForms" || item.Name == "Microsoft.WindowsDesktop.App.WPF")
+        if !explicitCore && !desktopPacks && (useHostReferences ?? evaluation.UseHostFrameworkReferences) {
             references.AddRange(frameworkReferences(framework))
         }
 
@@ -205,7 +210,7 @@ internal class MsBuildProjectLoader(
         }
 
         let packages = NuGetPackageResolver.ResolveReferences(path, framework, evaluation.PackageReferences,
-            evaluation.FrameworkReferences, allowRestore)
+            evaluation.FrameworkReferences, allowRestore, evaluation.EnableWindowsTargeting)
         // Compiler support assemblies take precedence in nested plugin projects too.
         for reference in packages.MetadataReferences {
             if let pe: PortableExecutableReference = reference {

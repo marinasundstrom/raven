@@ -6,12 +6,14 @@ import System.Collections.Immutable.*
 import System.IO.*
 import System.Linq.*
 import System.Text.Json.*
+import System.Xml.Linq.*
 
 internal static class NuGetFrameworkPackResolver {
     private readonly record struct Pack(PackId: string, SharedFrameworkName: string, Version: string?)
 
     internal static func Resolve(
-        root: JsonElement, targetFramework: string, dotnetRoots: IEnumerable<string>) -> ImmutableArray<string> {
+        root: JsonElement, targetFramework: string, dotnetRoots: IEnumerable<string>,
+        globalPackagesFolder: string? = null) -> ImmutableArray<string> {
         if !root.TryGetProperty("project", out var project) || project.ValueKind != JsonValueKind.Object {
             return ImmutableArray<string>.Empty
         }
@@ -27,6 +29,15 @@ internal static class NuGetFrameworkPackResolver {
 
         let requested = List<Pack>()
         let resolved = ImmutableArray.CreateBuilder<string>()
+
+        let desktop = "Microsoft.WindowsDesktop.App"
+        let core = "Microsoft.NETCore.App"
+        let hasReferences = frameworkNode.TryGetProperty("frameworkReferences", out var references) &&
+            references.ValueKind == JsonValueKind.Object
+        let windows = hasReferences && TargetFrameworkMoniker.TryParse(targetFramework, out let parsed) &&
+            string.Equals(parsed?.TargetPlatform, "windows", StringComparison.OrdinalIgnoreCase) &&
+            (references.TryGetProperty(desktop, out _) || references.TryGetProperty(desktop + ".WindowsForms", out _) ||
+                references.TryGetProperty(desktop + ".WPF", out _))
 
         if frameworkNode.TryGetProperty("downloadDependencies", out var dependencies) &&
             dependencies.ValueKind == JsonValueKind.Array {
@@ -53,7 +64,12 @@ internal static class NuGetFrameworkPackResolver {
                 }
 
                 let sharedName = name.Substring(0, name.Length - 4)
-                if string.Equals(sharedName, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase) {
+                if !windows && string.Equals(sharedName, core, StringComparison.OrdinalIgnoreCase) {
+                    continue
+                }
+
+                // SDK downloads can include packs the project never referenced.
+                if windows && sharedName != desktop && !references.TryGetProperty(sharedName, out _) {
                     continue
                 }
 
@@ -62,12 +78,15 @@ internal static class NuGetFrameworkPackResolver {
         }
 
         // Newer SDKs may omit downloadDependencies for framework references.
-        if frameworkNode.TryGetProperty("frameworkReferences", out var references) &&
-            references.ValueKind == JsonValueKind.Object {
+        if hasReferences {
             for reference in references.EnumerateObject() {
-                let sharedName = reference.Name
-                if string.Equals(sharedName, "Microsoft.NETCore.App", StringComparison.OrdinalIgnoreCase) {
+                var sharedName = reference.Name
+                if !windows && string.Equals(sharedName, core, StringComparison.OrdinalIgnoreCase) {
                     continue
+                }
+
+                if windows && (sharedName == "Microsoft.WindowsDesktop.App.WindowsForms" || sharedName == "Microsoft.WindowsDesktop.App.WPF") {
+                    sharedName = desktop
                 }
 
                 let packId = sharedName + ".Ref"
@@ -92,6 +111,15 @@ internal static class NuGetFrameworkPackResolver {
         }
 
         for pack in requested {
+            if windows && (pack.SharedFrameworkName == core || pack.SharedFrameworkName == desktop) {
+                let baseTfm = targetFramework.Split('-', StringSplitOptions.None)[0]
+                if let directory: string = FindTargetingPack(roots, globalPackagesFolder, pack.PackId, pack.Version, baseTfm, requestedVersion) {
+                    resolved.AddRange(ReadTargetingPack(directory, baseTfm, references))
+                }
+
+                continue
+            }
+
             let version = pack.Version ?? requestedVersion
             for dotnetRoot in roots {
                 if !string.IsNullOrWhiteSpace(version) {
@@ -133,6 +161,74 @@ internal static class NuGetFrameworkPackResolver {
         }
 
         return resolved.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray()
+    }
+
+    private static func FindTargetingPack(roots: string[], packages: string?, pack: string, version: string?,
+        baseTfm: string, frameworkVersion: string) -> string? {
+        if let exact: string = version {
+            if Path.GetFileName(exact) != exact || exact == "." || exact == ".." {
+                return null
+            }
+
+            if let folder: string = packages {
+                let downloaded = Path.Combine(folder, pack.ToLowerInvariant(), exact.ToLowerInvariant())
+                if Directory.Exists(Path.Combine(downloaded, "ref", baseTfm)) {
+                    return downloaded
+                }
+            }
+        }
+
+        for root in roots {
+            let packRoot = Path.Combine(root, "packs", pack)
+            if !Directory.Exists(packRoot) {
+                continue
+            }
+
+            let candidate = Path.Combine(packRoot, version ?? SelectInstalledPackVersion(packRoot, frameworkVersion))
+            if Directory.Exists(Path.Combine(candidate, "ref", baseTfm)) {
+                return candidate
+            }
+        }
+
+        return null
+    }
+
+    // Windows Forms and WPF share one pack. Only expose the selected profiles.
+    private static func ReadTargetingPack(directory: string, baseTfm: string, references: JsonElement) -> ImmutableArray<string> {
+        let manifest = Path.Combine(directory, "data", "FrameworkList.xml")
+        if !File.Exists(manifest) {
+            return ImmutableArray<string>.Empty
+        }
+
+        let result = ImmutableArray.CreateBuilder<string>()
+        let refDir = Path.Combine(directory, "ref", baseTfm)
+        let all = references.TryGetProperty("Microsoft.WindowsDesktop.App", out _)
+        for file in XDocument.Load(manifest).Descendants(XName.Get("File")) {
+            if file.Attribute(XName.Get("Type"))?.Value != "Managed" {
+                continue
+            }
+
+            let relative: string = file.Attribute(XName.Get("Path"))?.Value else {
+                continue
+            }
+
+            if let profiles: string = file.Attribute(XName.Get("Profile"))?.Value {
+                if !all && !profiles.Split(';', StringSplitOptions.None).Any(func(profile) => references.TryGetProperty("Microsoft.WindowsDesktop.App." + profile, out _)) {
+                    continue
+                }
+            }
+
+            let name: string = Path.GetFileName(relative) else {
+                continue
+            }
+
+            let path = Path.Combine(refDir, name)
+            if File.Exists(path) {
+                result.Add(path)
+            }
+        }
+
+        return result.ToImmutable()
     }
 
     private static func ResolveSharedFrameworkRuntimeAssemblies(

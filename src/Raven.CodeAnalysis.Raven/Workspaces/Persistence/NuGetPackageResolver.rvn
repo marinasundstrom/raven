@@ -18,13 +18,14 @@ internal static partial class NuGetPackageResolver {
         targetFramework: string,
         packageReferences: ImmutableArray<PackageReferenceInfo>,
         frameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
-        allowRestore: bool = true) -> PackageResolutionResult {
+        allowRestore: bool = true,
+        enableWindowsTargeting: bool = false) -> PackageResolutionResult {
         if packageReferences.IsDefaultOrEmpty && frameworkReferences.IsDefaultOrEmpty {
             return PackageResolutionResult.Empty
         }
 
         return ResolveInFolder(projectFilePath, GetGlobalPackagesFolder(), targetFramework,
-            packageReferences, frameworkReferences, allowRestore)
+            packageReferences, frameworkReferences, allowRestore, enableWindowsTargeting)
     }
 
     internal static func ResolveInFolder(
@@ -33,7 +34,8 @@ internal static partial class NuGetPackageResolver {
         targetFramework: string,
         packageReferences: ImmutableArray<PackageReferenceInfo>,
         frameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
-        allowRestore: bool) -> PackageResolutionResult {
+        allowRestore: bool,
+        enableWindowsTargeting: bool = false) -> PackageResolutionResult {
         let projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory
         let assetsPath = Path.Combine(projectDirectory, "obj", "project.assets.json")
         if File.Exists(assetsPath) && File.GetLastWriteTimeUtc(assetsPath) >= File.GetLastWriteTimeUtc(projectFilePath) {
@@ -49,7 +51,7 @@ internal static partial class NuGetPackageResolver {
 
         return if allowRestore {
             RestoreAndResolveReferencesFromAssets(
-                projectFilePath, globalPackagesFolder, targetFramework, packageReferences, frameworkReferences)
+                projectFilePath, globalPackagesFolder, targetFramework, packageReferences, frameworkReferences, enableWindowsTargeting)
         } else {
             PackageResolutionResult.Empty
         }
@@ -171,7 +173,8 @@ internal static partial class NuGetPackageResolver {
         globalPackagesFolder: string,
         targetFramework: string,
         packageReferences: ImmutableArray<PackageReferenceInfo>,
-        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>) -> PackageResolutionResult {
+        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
+        enableWindowsTargeting: bool) -> PackageResolutionResult {
         let projectDirectory: string = Path.GetDirectoryName(projectFilePath) else {
             throw InvalidOperationException("Unable to determine project directory for '${projectFilePath}'.")
         }
@@ -180,7 +183,7 @@ internal static partial class NuGetPackageResolver {
         Directory.CreateDirectory(scratchDir)
         let tempProjectPath = Path.Combine(scratchDir, "Restore.csproj")
         try {
-            WriteTemporaryRestoreProject(tempProjectPath, targetFramework, packageReferences, frameworkReferences)
+            WriteTemporaryRestoreProject(tempProjectPath, targetFramework, packageReferences, frameworkReferences, enableWindowsTargeting)
             Restore(tempProjectPath, projectDirectory, globalPackagesFolder)
 
             let assetsPath = Path.Combine(scratchDir, "obj", "project.assets.json")
@@ -198,16 +201,21 @@ internal static partial class NuGetPackageResolver {
         }
     }
 
-    private static func WriteTemporaryRestoreProject(
+    internal static func WriteTemporaryRestoreProject(
         path: string,
         targetFramework: string,
         packageReferences: ImmutableArray<PackageReferenceInfo>,
-        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>) {
+        frameworkReferences: ImmutableArray<FrameworkReferenceInfo>,
+        enableWindowsTargeting: bool) {
         use writer = XmlWriter.Create(path)
         writer.WriteStartElement("Project")
         writer.WriteAttributeString("Sdk", "Microsoft.NET.Sdk")
         writer.WriteStartElement("PropertyGroup")
         writer.WriteElementString("TargetFramework", targetFramework)
+        if enableWindowsTargeting {
+            writer.WriteElementString("EnableWindowsTargeting", "true")
+        }
+
         writer.WriteEndElement()
         writer.WriteStartElement("ItemGroup")
         for package in packageReferences {

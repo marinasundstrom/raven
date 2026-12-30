@@ -233,7 +233,7 @@ internal static class MsBuildProjectEvaluator {
             analyzerReferencePaths, generatorReferencePaths, packageReferences, frameworkReferences,
             ProjectPreludeOptions(implicitImports && !sdkProvidesImplicitImports, preludeImports),
             generatedSourceDirectory, documentationOptions, isCompilerPlugin, parseOptions,
-            useHostFrameworkReferences, inputs, generatedOutput, properties.ToImmutable())
+            useHostFrameworkReferences, GetBooleanProperty(project, "EnableWindowsTargeting") ?? false, inputs, generatedOutput, properties.ToImmutable())
     }
 
     private static func ApplyRuntimeContracts(project: MSBuildProject, options: CompilationOptions,
@@ -602,6 +602,7 @@ internal readonly record struct MsBuildProjectEvaluationResult(
     IsCompilerPlugin: bool,
     ParseOptions: ParseOptions,
     UseHostFrameworkReferences: bool,
+    EnableWindowsTargeting: bool,
     EvaluationInputPaths: ImmutableArray<string>,
     CompilerGeneratedFilesOutputPath: string?,
     TargetProperties: ImmutableDictionary<string, string>)

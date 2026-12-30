@@ -21,12 +21,13 @@ internal static partial class NuGetPackageResolver
         string targetFramework,
         ImmutableArray<PackageReferenceInfo> packageReferences,
         ImmutableArray<FrameworkReferenceInfo> frameworkReferences,
-        bool allowRestore = true)
+        bool allowRestore = true,
+        bool enableWindowsTargeting = false)
     {
         if (packageReferences.IsDefaultOrEmpty && frameworkReferences.IsDefaultOrEmpty)
             return PackageResolutionResult.Empty;
 
-        return ResolveInFolder(projectFilePath, GetGlobalPackagesFolder(), targetFramework, packageReferences, frameworkReferences, allowRestore);
+        return ResolveInFolder(projectFilePath, GetGlobalPackagesFolder(), targetFramework, packageReferences, frameworkReferences, allowRestore, enableWindowsTargeting);
     }
 
     internal static PackageResolutionResult ResolveInFolder(
@@ -35,7 +36,8 @@ internal static partial class NuGetPackageResolver
         string targetFramework,
         ImmutableArray<PackageReferenceInfo> packageReferences,
         ImmutableArray<FrameworkReferenceInfo> frameworkReferences,
-        bool allowRestore)
+        bool allowRestore,
+        bool enableWindowsTargeting = false)
     {
         var projectDirectory = Path.GetDirectoryName(projectFilePath) ?? Environment.CurrentDirectory;
         var assetsPath = Path.Combine(projectDirectory, "obj", "project.assets.json");
@@ -47,7 +49,7 @@ internal static partial class NuGetPackageResolver
             return direct;
 
         return allowRestore
-            ? RestoreAndResolveReferencesFromAssets(projectFilePath, globalPackagesFolder, targetFramework, packageReferences, frameworkReferences)
+            ? RestoreAndResolveReferencesFromAssets(projectFilePath, globalPackagesFolder, targetFramework, packageReferences, frameworkReferences, enableWindowsTargeting)
             : PackageResolutionResult.Empty;
     }
 
@@ -179,7 +181,8 @@ internal static partial class NuGetPackageResolver
         string globalPackagesFolder,
         string targetFramework,
         ImmutableArray<PackageReferenceInfo> packageReferences,
-        ImmutableArray<FrameworkReferenceInfo> frameworkReferences)
+        ImmutableArray<FrameworkReferenceInfo> frameworkReferences,
+        bool enableWindowsTargeting)
     {
         var projectDirectory = Path.GetDirectoryName(projectFilePath)
             ?? throw new InvalidOperationException($"Unable to determine project directory for '{projectFilePath}'.");
@@ -189,7 +192,7 @@ internal static partial class NuGetPackageResolver
         var tempProjectPath = Path.Combine(scratchDir, "Restore.csproj");
         try
         {
-            WriteTemporaryRestoreProject(tempProjectPath, targetFramework, packageReferences, frameworkReferences);
+            WriteTemporaryRestoreProject(tempProjectPath, targetFramework, packageReferences, frameworkReferences, enableWindowsTargeting);
             Restore(tempProjectPath, projectDirectory, globalPackagesFolder);
 
             var assetsPath = Path.Combine(scratchDir, "obj", "project.assets.json");
@@ -211,17 +214,20 @@ internal static partial class NuGetPackageResolver
         }
     }
 
-    private static void WriteTemporaryRestoreProject(
+    internal static void WriteTemporaryRestoreProject(
         string path,
         string targetFramework,
         ImmutableArray<PackageReferenceInfo> packageReferences,
-        ImmutableArray<FrameworkReferenceInfo> frameworkReferences)
+        ImmutableArray<FrameworkReferenceInfo> frameworkReferences,
+        bool enableWindowsTargeting)
     {
         using var writer = XmlWriter.Create(path);
         writer.WriteStartElement("Project");
         writer.WriteAttributeString("Sdk", "Microsoft.NET.Sdk");
         writer.WriteStartElement("PropertyGroup");
         writer.WriteElementString("TargetFramework", targetFramework);
+        if (enableWindowsTargeting)
+            writer.WriteElementString("EnableWindowsTargeting", "true");
         writer.WriteEndElement();
         writer.WriteStartElement("ItemGroup");
         foreach (var package in packageReferences)
